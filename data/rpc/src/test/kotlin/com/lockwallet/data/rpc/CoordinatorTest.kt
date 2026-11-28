@@ -273,9 +273,29 @@ class CoordinatorTest {
         f.on(FakeRpc.A, "getSlot") { "10" }; f.on(FakeRpc.A, "getBlockTime") { "2000" }
         f.on(FakeRpc.B, "getSlot") { "10" }; f.on(FakeRpc.B, "getBlockTime") { "1500" }
         assertEquals(1_500_000L, nm.networkTimeMs())
+        // Wildly divergent clocks (e.g. hostile primary returning 1970) must fail closed instead of zeroing limits.
+        f.on(FakeRpc.A, "getBlockTime") { "1" }
+        f.on(FakeRpc.B, "getBlockTime") { "1800000000" }
+        assertTrue(runCatching { nm.networkTimeMs() }.exceptionOrNull() is RpcException)
+        f.on(FakeRpc.A, "getBlockTime") { "2000" }
         f.handlers[FakeRpc.B]!!.remove("getBlockTime")
         assertEquals(2_000_000L, nm.networkTimeMs())
         f.handlers[FakeRpc.A]!!.remove("getBlockTime")
         assertTrue(runCatching { nm.networkTimeMs() }.exceptionOrNull() is RpcException)
+    }
+
+    /** Regression: an expired V1 Privacy Ring transaction must reconcile to EXPIRED (never permanently lock BUSY). */
+    @Test fun expiredPrivacyV1TransactionReconcilesAndUnblocksWallet() {
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":1000000000}""" }
+        val p = co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "Retirada pública de SOL", bob.toBase58(), 1_000L, 250L)
+        f.on(FakeRpc.A, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
+        f.on(FakeRpc.B, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
+        val r = co.submitPrivacyV1(p, sig)
+        assertEquals(TransactionState.UNKNOWN, r.state)
+        assertTrue(co.pendingFor(payer) != null)
+        height = 260
+        val expired = co.reconcile(r)
+        assertEquals(TransactionState.EXPIRED, expired.state)
+        assertEquals(null, co.pendingFor(payer))
     }
 }

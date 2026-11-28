@@ -658,9 +658,23 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
 
 // ======================================================================= animated numbers
 
+/** Compares two formatted numeric strings to choose a coherent rolling direction (up when value grew, down when shrunk). */
+internal fun numericRollDirection(previous: String, current: String): Int {
+    fun parse(s: String): java.math.BigDecimal? {
+        val clean = s.replace("−", "-").filter { it.isDigit() || it == ',' || it == '.' || it == '-' }
+        if (clean.isEmpty() || clean == "-") return null
+        val normalized = if (clean.contains(',')) clean.replace(".", "").replace(',', '.') else clean
+        return runCatching { java.math.BigDecimal(normalized) }.getOrNull()
+    }
+    val a = parse(previous); val b = parse(current)
+    if (a != null && b != null) return b.compareTo(a)
+    return current.compareTo(previous)
+}
+
 /**
- * Odometer-style number: each digit rolls up or down (spring, slight overshoot) when its value changes; other
- * characters cross-fade; width changes animate. The whole string is exposed once to accessibility / tests.
+ * Fluid odometer-style number: digits use tabular figures (`tnum`) to prevent horizontal jitter, roll coherently in
+ * the direction of the overall value change with soft depth (slide + fade + subtle scale), and auto-shrink on narrow
+ * screens or large font scales. The whole string is exposed once to accessibility / tests.
  */
 @Composable
 fun AnimatedNumber(text: String, sizeSp: Int = 44, color: Color = C.text, weight: FontWeight = FontWeight.Black, modifier: Modifier = Modifier) =
@@ -669,24 +683,43 @@ fun AnimatedNumber(text: String, sizeSp: Int = 44, color: Color = C.text, weight
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
     val maxPx = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+    val spacing = if (sizeSp >= 30) (-0.8).sp else 0.sp
     val natural = remember(text, sizeSp, weight, density) {
-        measurer.measure(text, TextStyle(fontSize = sizeSp.sp, fontWeight = weight, letterSpacing = if (sizeSp >= 30) (-1).sp else 0.sp), maxLines = 1, softWrap = false).size.width
+        measurer.measure(text, TextStyle(fontSize = sizeSp.sp, fontWeight = weight, letterSpacing = spacing, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false).size.width
     }
     val fit = if (natural > maxPx && natural > 0) (maxPx.toFloat() / natural * 0.97f).coerceAtLeast(0.2f) else 1f
-    val fitted by animateFloatAsState(fit, Motion.soft(), label = "fit")
+    val fitted by animateFloatAsState(fit, Motion.smooth(), label = "fit")
     val effSp = sizeSp * fitted
-    Row(Modifier.animateContentSize(Motion.soft()).clearAndSetSemantics { this.text = androidx.compose.ui.text.AnnotatedString(text) },
+    var previous by remember { mutableStateOf(text) }
+    val globalDir = remember(text) { numericRollDirection(previous, text) }
+    androidx.compose.runtime.SideEffect { previous = text }
+    Row(Modifier.animateContentSize(Motion.smooth()).clearAndSetSemantics { this.text = androidx.compose.ui.text.AnnotatedString(text) },
         verticalAlignment = Alignment.CenterVertically) {
         text.forEachIndexed { i, ch ->
             androidx.compose.runtime.key(text.length - i) {
                 AnimatedContent(targetState = ch, transitionSpec = {
                     if (initialState.isDigit() && targetState.isDigit()) {
-                        val up = targetState > initialState
-                        (slideInVertically(Motion.spring(0.72f, 260f)) { if (up) it else -it } + fadeIn(Motion.fade(160))) togetherWith
-                            (slideOutVertically(Motion.spring(0.72f, 260f)) { if (up) -it else it } + fadeOut(Motion.fade(120))) using SizeTransform(clip = true)
-                    } else (fadeIn(Motion.fade(180)) togetherWith fadeOut(Motion.fade(120))) using SizeTransform(clip = false)
+                        val up = if (globalDir != 0) globalDir > 0 else targetState > initialState
+                        val enter = slideInVertically(Motion.digit()) { h -> if (up) (h * 0.85f).roundToInt() else -(h * 0.85f).roundToInt() } +
+                            fadeIn(Motion.fade(200)) + scaleIn(Motion.soft(), initialScale = 0.88f)
+                        val exit = slideOutVertically(Motion.digit()) { h -> if (up) -(h * 0.85f).roundToInt() else (h * 0.85f).roundToInt() } +
+                            fadeOut(Motion.fade(150)) + androidx.compose.animation.scaleOut(Motion.soft(), targetScale = 0.88f)
+                        (enter togetherWith exit) using SizeTransform(clip = true) { _, _ -> Motion.smooth() }
+                    } else {
+                        (fadeIn(Motion.fade(200)) + scaleIn(Motion.soft(), initialScale = 0.94f) togetherWith
+                            fadeOut(Motion.fade(140))) using SizeTransform(clip = false) { _, _ -> Motion.smooth() }
+                    }
                 }, label = "digit") { ch2 ->
-                    Text(ch2.toString(), color = color, fontSize = effSp.sp, fontWeight = weight, letterSpacing = if (sizeSp >= 30) (-1).sp else 0.sp, maxLines = 1, softWrap = false)
+                    Text(
+                        ch2.toString(),
+                        color = color,
+                        fontSize = effSp.sp,
+                        fontWeight = weight,
+                        letterSpacing = spacing,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }

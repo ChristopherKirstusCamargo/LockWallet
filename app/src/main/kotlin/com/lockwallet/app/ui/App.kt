@@ -103,14 +103,14 @@ fun App(c: AppController, p: Platform) {
                             val fwd = depth(targetState) >= depth(initialState)
                             if (targetState == Screen.Lock || initialState == Screen.Lock) {
                                 // Lock: a calm zoom-through (content recedes, the lock rises).
-                                (fadeIn(Motion.fade(360)) + scaleIn(Motion.spring(0.9f, 260f), initialScale = 0.94f)) togetherWith
-                                    (fadeOut(Motion.fade(200)) + scaleOut(Motion.fade(260), targetScale = 1.05f))
+                                (fadeIn(Motion.fade(320)) + scaleIn(Motion.smooth(), initialScale = 0.95f)) togetherWith
+                                    (fadeOut(Motion.fade(190)) + scaleOut(Motion.fade(240), targetScale = 1.04f))
                             } else {
-                                // Push/pop with parallax: the new page glides a third, the old one drifts a fifth and dims.
-                                (slideInHorizontally(Motion.slide) { if (fwd) it / 3 else -it / 3 } + fadeIn(Motion.fade(300)) +
-                                    scaleIn(Motion.soft(), initialScale = 0.985f)) togetherWith
-                                    (slideOutHorizontally(Motion.slide) { if (fwd) -it / 5 else it / 5 } + fadeOut(Motion.fade(180)) +
-                                        scaleOut(Motion.soft(), targetScale = 0.985f))
+                                // Push/pop with fluid parallax: gentle glide and depth scale without harsh snapping.
+                                (slideInHorizontally(Motion.slide) { if (fwd) it / 4 else -it / 4 } + fadeIn(Motion.fade(260)) +
+                                    scaleIn(Motion.smooth(), initialScale = 0.985f)) togetherWith
+                                    (slideOutHorizontally(Motion.slide) { if (fwd) -it / 6 else it / 6 } + fadeOut(Motion.fade(170)) +
+                                        scaleOut(Motion.smooth(), targetScale = 0.985f))
                             }.using(androidx.compose.animation.SizeTransform(clip = false))
                         },
                         label = "screen",

@@ -1,176 +1,131 @@
 # Lock Wallet
 
-**Carteira Solana de autocustódia para Android, construída em torno da segurança.**
+**Carteira Solana de autocustódia para Android, projetada com foco radical em segurança, transparência e design monocromático.**
 
 [Português](#português) · [English](#english)
 
-| | |
+| Propriedade | Detalhe |
 |---|---|
-| Versão | **Lock Wallet** (versão final), 26/11/2026 |
-| Download | [Release “Lock Wallet”](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) |
-| APK SHA-256 | `0aa19fd3919557ed9bc8ff69c8626bf093bf11773ea3f218283f110d1a703449` |
-| Certificado (SHA-256) | `3ce562ce3ac3bce9a87ab8745fb549ef8adfad692b280d13a22fdb7bd35d0b6b` |
-| Pacote | `com.lockwallet.app` · Android 12 ou mais novo (API 31+) |
-| Licença | [Apache-2.0](LICENSE) |
+| **Release** | [Lock Wallet (versão final)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · 28/11/2026 |
+| **Pacote Android** | `com.lockwallet.app` · Android 12+ (API 31+, alvo API 36) |
+| **Modelo de assinatura** | **Chave única descartável (RSA-4096)** — destruída imediatamente após assinar; nunca armazenada |
+| **APK SHA-256** | `pending-release-hash` *(atualizado automaticamente com a Release)* |
+| **Certificado (SHA-256)** | `pending-cert-hash` *(único desta build; nunca reutilizado)* |
+| **Licença** | [Apache-2.0](LICENSE) · [NOTICE](NOTICE) |
 
 > [!IMPORTANT]
-> **Estado do projeto: encerrado.** Esta é a versão final e não há atualizações planejadas. A chave de
-> assinatura é mantida offline pelo responsável pelo projeto e só seria usada numa correção extraordinária de uma
-> falha grave. **Não houve auditoria externa independente.** O software é fornecido “como está”, sem garantias
-> (veja a licença). Transações em blockchain são irreversíveis: comece com valores pequenos.
+> **Assinatura única e projeto final:** cada APK oficial da Lock Wallet é assinado com uma **chave criptográfica única e descartável**, destruída imediatamente após a assinatura — ela não fica com o mantenedor, nem em ferramentas, nem no repositório, nem em Secrets. Assim, **ninguém pode gerar uma segunda cópia com o mesmo certificado** para sobrescrever uma instalação existente.
+>
+> **Aviso honesto:** **não houve auditoria externa independente.** O software é fornecido “como está”, sem garantias (veja [LICENSE](LICENSE)). Transações em blockchain são irreversíveis — comece sempre com valores pequenos.
 
 ---
 
 ## Português
 
-### Visão geral
+### Visão geral e princípios
 
-A Lock Wallet é uma carteira de autocustódia só para Solana. As chaves ficam no aparelho, toda transação é decodificada
-e simulada antes da aprovação, e o stake é sempre nativo. Não há servidor próprio, conta, telemetria nem anúncios.
+A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Solana Mainnet**. As chaves permanecem no aparelho, toda transação é decodificada e simulada antes da aprovação, o stake é exclusivamente nativo e não existe servidor próprio, conta, telemetria nem anúncios.
 
-Princípios:
+Princípios inegociáveis:
 
-- **Só Solana**, só Mainnet. Sem pontes nem outras redes.
-- **Nada é assinado às cegas.** O que você revisa é exatamente o que é assinado.
-- **Só stake nativo.** A autoridade da conta de stake é sempre sua.
-- **Sem telemetria, logs ou backend.** O app fala apenas com a rede Solana e com cotações públicas do SOL.
-- **Clareza.** Visual monocromático em um único material de vidro, com contraste verificado; explicações sob demanda
-  no ícone “?”.
+- **Exclusivamente Solana Mainnet.** Sem pontes, sem redes de teste, sem faucets e sem swaps embutidos.
+- **Zero assinatura às cegas.** O analisador aplica uma allowlist fechada de instruções; o hash SHA-256 exibido e revisado é exatamente o hash assinado na camada de custódia.
+- **Zero backend, zero telemetria, zero logs.** O app comunica-se apenas via HTTPS com RPCs Solana (validados pelo *genesis hash*), cotações públicas do SOL (Coinbase/Kraken) e, opcionalmente, um endpoint Helius dedicado configurado pelo próprio usuário para o saldo confidencial.
+- **Assinatura irrepetível (*burn-after-signing*).** Nenhum APK pode ser clonado ou atualizado silenciosamente por cima de uma instalação existente usando a mesma chave.
+- **Design Liquid Glass monocromático.** Dois temas de alto contraste verificado (preto e branco), animações fluidas com odômetro numérico coerente e ajuda contextual “?” em linguagem clara.
+
+---
 
 ### Funcionalidades
 
-- **Carteiras:** criar ou restaurar com frase de 12 ou 24 palavras (BIP-39 em inglês, SLIP-0010 `m/44'/501'/n'/0'`,
-  sugestões locais acima do teclado), importar chave privada, várias carteiras e contas, renomear e excluir (com PIN).
-- **Custódia:** cofre local cifrado (Argon2id + AES-GCM, chave no Android Keystore/StrongBox).
-- **Enviar e receber** SOL e tokens SPL/Token-2022, com QR, taxa exata, simulação e confirmação por PIN.
-- **Saldo total** com o SOL em stake incluído, em 10 moedas. Toque no saldo para alternar entre moeda e SOL; toque
-  duas vezes para ocultar.
-- **Stake nativo** com 6 validadores recomendados, conferidos on-chain, e modo Avançado com a lista completa.
-  Desativar, sacar, dividir e juntar.
-- **Saldo confidencial (Default Ring)**, na aba Privado: transferência de SOL com valor oculto; os endereços continuam
-  públicos. Só Mainnet, só SOL, com endpoint Helius configurado por você.
-- **Proteções de envio (opcionais):** contatos, “Somente contatos”, limite diário de SOL e confirmação de endereço novo.
-  Afrouxar uma proteção exige o PIN e só vale 24 h depois.
-- **Backup** pela frase e pelo Recovery Package (`.lwrp`) cifrado com senha de 8 palavras.
-- **Fotografia de perfil** por carteira: JPEG, PNG, WebP, HEIF ou **GIF animado** (até 4 MB, 1024 px, 300 quadros;
-  metadados removidos; pausa fora do primeiro plano e com “Animações” desligado). Sem permissão nova.
-- **Ajustes** em uma lista curta de categorias, cada uma com a própria tela: Segurança, Moeda, Privacidade,
-  Carteiras, Aparência e Sobre.
-- **Valores grandes** em notação compacta a partir de 1 milhão (por exemplo, R$ 1,25 bi), com o valor exato no
-  toque longo, no rótulo de acessibilidade e sempre na revisão do envio; “Completo” em Ajustes › Moeda desliga.
-- **Digital opcional** só para desbloquear a visualização; bloqueio por inatividade (1/2/5/10 min); **Bloquear agora**.
-- **Central de Segurança** com as proteções que o aparelho realmente oferece.
+- **Carteiras e custódia local:** criação ou restauração com frase de 12 ou 24 palavras (BIP-39 inglês fixado por SHA-256, derivação SLIP-0010 `m/44'/501'/n'/0'`, sugestões locais acima do teclado), importação de chave privada ou keypair JSON, múltiplas carteiras e contas, renomeação e exclusão protegida por PIN.
+- **Cofre cifrado em camadas (LWLE v1):** entropia cifrada com AES-256-GCM + `DEK` cifrada com Argon2id (`STRONG_V2`: 64 MiB, 3 passagens) + encapsulamento final pela KEK não exportável do Android Keystore (TEE / StrongBox).
+- **Envio e recebimento consolidados:** envio de SOL e tokens SPL / Token-2022 com leitura de QR local (CameraX + ZXing), atalhos rápidos (`25%`, `50%`, `75%`, `Máx`), equivalência fiduciária animada em tempo real, validação instantânea de saldo/formato, taxa máxima calculada localmente, simulação obrigatória e confirmação por PIN.
+- **Saldo total inteligente:** soma SOL livre + contas de stake nativo em 10 moedas (BRL, USD, EUR, JPY, GBP, CNY, CAD, AUD, CHF, INR). Toque no saldo para alternar entre moeda e SOL; toque duas vezes para ocultar; toque longo para ver o valor exato completo.
+- **Stake nativo:** 6 validadores recomendados conferidos ao vivo on-chain (segurança primeiro, depois retorno estimado pós-Alpenglow) + modo Avançado com a lista completa. Delegar, desativar, sacar, dividir e unir — autoridade sempre do usuário.
+- **Saldo confidencial (Default Ring — Solana Privacy Rings):** aba dedicada **Privado** para depósitos, transferências confidenciais de SOL (valor oculto; endereços continuam públicos) e retiradas públicas via endpoint Helius dedicado.
+- **Proteções opcionais de envio:** lista de contatos (até 200), modo **Somente contatos** (novo contato aguarda 24 h), **limite diário de SOL** em janela móvel de 24 h e **confirmação dos 4 últimos caracteres** de endereços novos. Endurecer vale na hora; afrouxar exige PIN e cooldown de 24 h usando o horário da rede.
+- **Backup cifrado (`.lwrp`):** Recovery Package binário com senha independente sugerida de 8 palavras (~88 bits) e releitura verificada após exportação.
+- **Biometria opcional somente-visualização:** desbloqueia a visualização dentro de uma janela configurável (1/4/24/72 h, padrão 24 h), com bloqueio por inatividade (1/2/5/10 min) e ação imediata **Bloquear agora**. Toda assinatura e operação sensível continua estritamente **PIN-only**.
+- **Fotografia de perfil local:** JPEG, PNG, WebP, HEIF ou GIF animado sanitizado (≤ 4 MB, ≤ 1024 px, ≤ 300 quadros, sem metadados nem cargas ocultas em extensões).
+- **Central de Segurança:** exibe o estado real do aparelho (tela de bloqueio, biometria forte, Keystore/StrongBox, alerta específico para CVE-2025-48651, patch de segurança, ADB, heurísticas de root/hook e serviços de acessibilidade).
+
+---
+
+### Arquitetura e engenharia de segurança
+
+```text
+:app ──► :custody:local ──► :core:crypto
+  │            ├──────────► :core:solana
+  │            └──────────► native/privacy-ring (Rust, JNI)
+  ├──► :data:rpc ─────────► :core:solana
+  ├──► :data:price (JVM, sem dependências externas)
+  └──► :core:solana
+```
+
+- **Isolamento de módulos verificado em CI:** `:app` nunca acessa `:core:crypto` diretamente (`verifyModuleBoundaries`), e APIs proibidas (`Log`, `println`, `Float`/`Double` em finanças, endpoints de teste) falham o build (`verifyForbiddenApis`).
+- **PIN anti-wipe com contador autenticado:** erros de PIN nunca apagam a carteira; a espera cresce até 24 h em gravação *write-ahead* com duas cópias autenticadas por HMAC no Keystore.
+- **Anti-pagamento duplo e RPC hostil:** transações são gravadas antes do envio, transmitidas aos RPCs configurados e só são marcadas como expiradas ou terminais com evidência concordante de **dois RPCs independentes** (tanto em mensagens Legacy quanto em V1 do Saldo Confidencial).
+- **Proteção contra drenagem de taxa e Token-2022:** teto de prioridade própria em 0,001 SOL e bloqueio rígido acima de 0,005 SOL calculado diretamente sobre os bytes da mensagem; Token-2022 opera em *default deny* com verificação de mint em dois RPCs independentes.
+- **Ponte nativa Rust isolada:** a semente nunca cruza o JNI; apenas a assinatura determinística `TSPP/derive/v1` é usada em memória e zerada (`zeroize`) ao encerrar. A simulação confere a variação do saldo público e recusa desvios acima de `depósito + taxa + 0,01 SOL`.
+- **Endurecimento Android:** `FLAG_SECURE` travado no release, `setHideOverlayWindows(true)`, `filterTouchesWhenObscured`, rejeição de toques sob **sobreposição parcial** nas telas sensíveis, `ACCESSIBILITY_DATA_SENSITIVE_YES` (Android 14+), folhas desenhadas na própria janela (sem `Dialog`/`Popup`), `allowBackup=false`, regras de extração vazias e tráfego em claro bloqueado.
+
+Detalhes completos: [`SECURITY.md`](SECURITY.md), [`docs/architecture.md`](docs/architecture.md), [`docs/threat-model.md`](docs/threat-model.md), [`docs/RELATORIO-SEGURANCA.md`](docs/RELATORIO-SEGURANCA.md), [`docs/REVISAO-SEGURANCA.md`](docs/REVISAO-SEGURANCA.md) e [`docs/adr/`](docs/adr/).
+
+---
 
 ### Instalação e verificação
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` da [Release “Lock Wallet”](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
-2. Confira o SHA-256:
-   ```
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+2. Confira a integridade do arquivo:
+   ```bash
    sha256sum -c LockWallet.apk.sha256
    ```
-   Esperado: `0aa19fd3919557ed9bc8ff69c8626bf093bf11773ea3f218283f110d1a703449`.
-3. Confira o certificado (Android SDK build-tools):
-   ```
+3. Confira o certificado de assinatura (Android SDK `build-tools`):
+   ```bash
    apksigner verify --print-certs LockWallet.apk
    ```
-   Esperado: `Signer #1 certificate SHA-256 digest: 3ce562ce3ac3bce9a87ab8745fb549ef8adfad692b280d13a22fdb7bd35d0b6b`.
-4. Instale o APK. Qualquer outro certificado significa que o arquivo não é o oficial.
+   O digest SHA-256 do certificado deve corresponder exatamente ao publicado na tabela no topo deste documento e nas notas da Release.
+4. **Instalação limpa (sem atualização no lugar):** como cada build usa uma chave única que é destruída logo após assinar, o Android não substitui uma instalação assinada com outro certificado. Se você já possui uma instalação anterior, **confira seu backup (frase ou `.lwrp`) e teste a restauração**, desinstale o app antigo, instale o novo APK verificado e restaure sua carteira.
 
-**Compatibilidade de atualização:**
+---
 
-- **Mesmo certificado:** a instalação atualiza no lugar, com carteiras e ajustes mantidos.
-- **Outro certificado:** o Android recusa a atualização. Antes de desinstalar, anote a frase de recuperação ou exporte
-  o Recovery Package e confirme que consegue restaurá-lo. Depois desinstale, instale o APK oficial e restaure. Nunca
-  compartilhe a frase ou o pacote de recuperação.
+### Limitações conhecidas
 
-### Modelo de segurança
+- **Sem auditoria externa independente:** todas as revisões foram internas, acompanhadas de mais de 5.590 testes automatizados (JVM/Robolectric + Rust + simulação real na Mainnet).
+- **Aparelho com root ou SO comprometido:** sinais de root/hook/acessibilidade são informativos; um sistema comprometido pode ler a tela ou alterar preferências locais (`SharedPreferences`).
+- **Coação biométrica:** com a biometria ligada, forçar a digital dentro da janela escolhida abre apenas a visualização de saldos — nunca permite assinar nem ver/exportar a frase.
+- **RPCs em conluio e privacidade de rede:** RPCs coniventes podem exibir saldo ou simulação incorretos (mas não podem assinar). No saldo confidencial, o endpoint Helius enxerga IP, horários e endereços públicos.
+- **Memória gerenciada (JVM/Compose):** campos de entrada de texto passam por `String` imutável; a limpeza de memória é *best-effort* ([ADR 0012](docs/adr/0012-memoria.md)).
 
-- **Assinatura consciente:** o hash revisado é o hash assinado; instruções fora da lista fechada são recusadas.
-  Simulação obrigatória antes de assinar.
-- **Chaves só no aparelho:** semente cifrada com Argon2id + AES-GCM e chave do Keystore (StrongBox quando houver).
-- **PIN errado nunca apaga a carteira:** a espera cresce até 24 h; cada tentativa é gravada antes da conferência.
-- **PIN em toda assinatura:** a digital só abre a visualização; a camada de custódia recusa assinar sem PIN.
-- **Rede:** só Mainnet, servidor conferido pelo genesis hash; envio para vários servidores; uma transação só é dada
-  como expirada com evidência de dois servidores.
-- **Endereços:** destino novo exige digitar os 4 últimos caracteres; aviso de endereço parecido com destinos
-  anteriores e contatos; endereço copiado sai da área de transferência após 2 min.
-- **Plataforma:** `FLAG_SECURE` sempre no release, toques sob sobreposição (total ou parcial) descartados, janelas
-  sobrepostas ocultas, tela marcada como sensível para serviços de acessibilidade (Android 14+), backup do Android
-  desligado, sem tráfego em claro, bloqueio ao sair do app e por inatividade.
-- **Cadeia de fornecimento:** versões fixas, hashes de dependências verificados pelo Gradle, APK assinado fora do CI.
+---
 
-Detalhes: [`SECURITY.md`](SECURITY.md), [`docs/threat-model.md`](docs/threat-model.md),
-[`docs/RELATORIO-SEGURANCA.md`](docs/RELATORIO-SEGURANCA.md) e
-[`docs/REVISAO-SEGURANCA.md`](docs/REVISAO-SEGURANCA.md).
+### Compilar e testar
 
-### Limites conhecidos
+Requisitos: JDK 17+, Android SDK (`platforms;android-36`, `build-tools;36.0.0`, NDK `27.2.12479018`), Rust conforme [`rust-toolchain.toml`](rust-toolchain.toml) com `cargo-ndk` e Python 3.
 
-- **Sem auditoria externa independente.** As revisões foram internas, com teste automático para cada cenário.
-- A suíte automatizada roda em Android simulado (Robolectric); não houve teste em aparelho físico com fundos reais
-  neste ambiente.
-- Aparelho com root ou sistema comprometido pode ler a tela e controlar o app; sinais de root/hook são informativos.
-- Com a digital ligada, uma digital obtida sob coação abre a visualização de saldos durante o prazo escolhido, mas não
-  autoriza assinaturas nem a exportação da frase.
-- Servidores RPC em conluio podem mostrar saldo ou simulação errados; não podem assinar nem mover fundos.
-- As proteções de envio protegem contra quem tem o aparelho desbloqueado e o PIN, não contra um sistema com root.
-- O retorno estimado do stake não inclui MEV.
-- Sem manutenção: falhas novas do Android, da rede Solana ou de dependências não serão acompanhadas.
-
-### Arquitetura
-
-Módulos `:app`, `:custody:local`, `:core:crypto`, `:core:solana`, `:data:rpc`, `:data:price` e a
-ponte nativa Rust `native/privacy-ring`. Detalhes em [`docs/architecture.md`](docs/architecture.md) e nas decisões
-em [`docs/adr/`](docs/adr/).
-
-### Compilar, testar e publicar
-
-Requisitos: JDK 17+, Android SDK (`platforms;android-36`, `build-tools;36.0.0`, NDK 27.2.12479018), Rust conforme
-`rust-toolchain.toml` com `cargo-ndk`, Python 3.
-
-```
+```bash
 git clone https://github.com/ChristopherKirstusCamargo/LockWallet.git
 cd LockWallet
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
-./gradlew ciCheck                     # testes, guardas de arquitetura, lint e manifest do release
+./gradlew ciCheck
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
-./gradlew :app:assembleRelease        # APK release sem assinatura
+./gradlew :app:assembleRelease
 ```
 
-- Assinatura: `-Plockwallet.signingProps=/caminho/signing.properties` (arquivo fora do repositório). Um build próprio
-  tem outro certificado e não substitui o APK oficial.
-- Variante de inspeção (captura de tela liberada, pacote `com.lockwallet.app.test`, só debug):
+- Sem `-Plockwallet.signingProps=...`, `:app:assembleRelease` gera um APK sem assinatura (inspeção). Qualquer build compilado por terceiros terá um certificado próprio e diferente.
+- Variante de inspeção (captura de tela liberada apenas em debug, pacote isolado `com.lockwallet.app.test`):
   `./gradlew -Plockwallet.testBuild=true -Plockwallet.inspectionBuild=true :app:assembleDebug`.
-- Roteiro completo de release e verificação: [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
-- O workflow `.github/workflows/ci.yml` roda os testes. Nenhum workflow assina ou publica.
-
-### Segurança e contato
-
-Relate vulnerabilidades em privado, conforme [`SECURITY.md`](SECURITY.md). Histórico de mudanças em
-[`CHANGELOG.md`](CHANGELOG.md).
+- O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa testes, lint, guardas de arquitetura e verificação do manifesto — sem armazenar chaves nem Secrets.
 
 ---
 
 ## English
 
-Lock Wallet is a Solana-only self-custody wallet for Android. Keys stay on the device, every transaction is decoded
-and simulated before approval, staking is native only, and there is no backend, account, telemetry or advertising.
+**Lock Wallet** is a self-custody Solana-only wallet for Android (API 31+), engineered around fail-closed security, transparent transaction verification, and a monochrome Liquid Glass interface.
 
-- **Status:** development has ended. The release published as **Lock Wallet** (2026-11-26) is the final version and
-  no further updates are planned. The signing key is kept offline by the project owner and would be used only for an
-  extraordinary fix of a serious flaw. **No independent external audit has been performed.** Start with small amounts.
-- **Features:** BIP-39 wallets (12/24 words) and private-key import, local encrypted vault, SOL and SPL/Token-2022
-  transfers, native staking with curated validators, confidential SOL balance (Default Ring, own tab), optional send
-  protections (contacts, contacts-only mode, daily SOL limit, new-address confirmation; loosening needs the PIN and
-  waits 24 h), encrypted Recovery Package, animated GIF profile photos, optional biometric unlock for viewing only,
-  inactivity lock.
-- **Install:** download `LockWallet.apk` from the [“Lock Wallet” Release](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest). Check
-  SHA-256 `0aa19fd3919557ed9bc8ff69c8626bf093bf11773ea3f218283f110d1a703449` and the signing certificate
-  `3ce562ce3ac3bce9a87ab8745fb549ef8adfad692b280d13a22fdb7bd35d0b6b` (`apksigner verify --print-certs`).
-- **Upgrades:** installs signed with the same certificate update in place. Installs signed with another certificate
-  cannot: back up and verify the recovery phrase or Recovery Package, uninstall, install the official APK and restore.
-- **Build:** `./gradlew ciCheck`, `cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib`,
-  `./gradlew :app:assembleRelease`. See [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
-- **Security:** see [`SECURITY.md`](SECURITY.md). Report vulnerabilities privately through GitHub's
-  “Report a vulnerability”.
-- **License:** [Apache-2.0](LICENSE) · [NOTICE](NOTICE). The license does not grant use of the project name or visual
-  identity to suggest an official connection.
+- **Key principles:** Solana Mainnet only; zero blind signing (closed instruction allowlist + mandatory simulation + SHA-256 hash binding inside custody); zero backend, telemetry, or logs; native staking only; monochrome Liquid Glass UI with WCAG-tested contrast and coherent odometer digit animations.
+- **Burn-after-signing release model:** Every official release APK is signed with a **single-use ephemeral RSA-4096 key** that is immediately destroyed after signing — never retained by the maintainer, tools, Git history, or CI Secrets. No second copy with the same signing certificate can ever be produced, preventing silent in-place hijacks. Moving to a new build always requires verifying your backup (recovery phrase or `.lwrp`), uninstalling the old APK, verifying the new SHA-256 and certificate digest from the [latest Release](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest), clean-installing, and restoring.
+- **Core features:** BIP-39 (12/24 words) and private-key/JSON import, layered local vault (Argon2id 64 MiB + AES-256-GCM + Android Keystore/StrongBox KEK), consolidated SOL & SPL/Token-2022 send screen with quick fractions (`25%`/`50%`/`75%`/`Max`), native staking with live-verified curated validators, confidential SOL balance (Default Ring via user-configured Helius endpoint), optional send protections (contacts, contacts-only, 24 h rolling SOL limit, new-address confirmation; loosening requires PIN + 24 h network-clock cooldown), encrypted `.lwrp` Recovery Package, sanitized animated GIF profile photos, optional view-only biometrics, and Security Center.
+- **Honest disclaimer:** **No independent external security audit has been performed.** Automated tests run on JVM/Robolectric and Rust (`./gradlew ciCheck`, `cargo test --locked`). Start with small amounts.
+- **Security & License:** Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md). Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE).

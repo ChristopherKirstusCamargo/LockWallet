@@ -132,6 +132,14 @@ object WireTransaction {
     fun unsignedV1(message: ByteArray): ByteArray =
         assembleV1(message, listOf(ByteArray(64)))
 
+    /** Splits a single-signer Solana V1 wire transaction (message || signature(64)) back into signatures and message. */
+    fun splitV1(tx: ByteArray): Pair<List<ByteArray>, ByteArray> {
+        if (tx.size <= 64 || tx.size > 4_096 || (tx[0].toInt() and 0xff) != 0x81) throw MalformedException("not a V1 wire transaction")
+        val msg = tx.copyOfRange(0, tx.size - 64)
+        val sig = tx.copyOfRange(tx.size - 64, tx.size)
+        return listOf(sig) to msg
+    }
+
     fun assemble(message: ByteArray, signatures: List<ByteArray>): ByteArray {
         require(signatures.all { it.size == 64 })
         val w = ByteWriter().shortVec(signatures.size)

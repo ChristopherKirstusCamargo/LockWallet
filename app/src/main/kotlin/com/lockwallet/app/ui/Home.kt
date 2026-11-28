@@ -477,16 +477,38 @@ private fun BalanceHeader(c: AppController) {
                 .testTag("price"),
             contentAlignment = Alignment.Center,
         ) {
-            when {
-                loading -> Skeleton(Modifier.fillMaxWidth(0.66f).height(50.dp), RoundedCornerShape(16.dp))
-                hidden -> Text("••••••", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Black)
-                c.balanceInSol -> when {
-                    solAmount != null -> AnimatedNumber(formatSolEquivalent(solAmount), HERO_SIZE - 2)
+            val heroMode = when {
+                loading -> "loading"
+                hidden -> "hidden"
+                c.balanceInSol && solAmount != null -> "value"
+                !c.balanceInSol && ((v.value != null && v.fiat != null) || (v.total ?: v.lamports) != null) -> "value"
+                else -> "empty"
+            }
+            val heroText = when {
+                c.balanceInSol -> solAmount?.let { formatSolEquivalent(it) }
+                v.value != null && v.fiat != null -> formatFiat(v.value, v.fiat)
+                (v.total ?: v.lamports) != null -> Compact.sol(v.total ?: v.lamports!!, Compact.enabled)
+                else -> null
+            }
+            val heroSp = when {
+                c.balanceInSol -> HERO_SIZE - 2
+                v.value != null && v.fiat != null -> HERO_SIZE
+                else -> HERO_SIZE - 4
+            }
+            AnimatedContent(
+                targetState = heroMode,
+                transitionSpec = {
+                    (fadeIn(Motion.fade(220)) + scaleIn(Motion.smooth(), initialScale = 0.96f)) togetherWith
+                        (fadeOut(Motion.fade(160)) + scaleOut(Motion.smooth(), targetScale = 0.96f))
+                },
+                label = "heroMode",
+            ) { mode ->
+                when (mode) {
+                    "loading" -> Skeleton(Modifier.fillMaxWidth(0.66f).height(50.dp), RoundedCornerShape(16.dp))
+                    "hidden" -> Text("••••••", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Black)
+                    "value" -> AnimatedNumber(heroText ?: "—", heroSp)
                     else -> Text("—", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Black)
                 }
-                v.value != null && v.fiat != null -> AnimatedNumber(formatFiat(v.value, v.fiat), HERO_SIZE)
-                (v.total ?: v.lamports) != null -> AnimatedNumber(Compact.sol(v.total ?: v.lamports!!, Compact.enabled), HERO_SIZE - 4)
-                else -> Text("—", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Black)
             }
         }
         val secondaryLine = when {

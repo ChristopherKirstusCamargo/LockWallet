@@ -133,19 +133,42 @@ fun SendToken(c: AppController, p: Platform, account: String) {
     var amount by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     val name = h?.let { c.chain.tokenName(it) } ?: "token"
-    Screen("Enviar $name", onBack = { c.go(Screen.Token(account)) }, bottom = {
+    val mintDecimals = h?.mint?.decimals
+    val parsedUnits = if (mintDecimals != null && amount.isNotBlank()) runCatching { com.lockwallet.app.UserAmount.units(amount, mintDecimals) }.getOrNull() else null
+    val warning = when {
+        amount.isBlank() -> null
+        com.lockwallet.app.UserAmount.ambiguous(amount) -> "Use vírgula para decimais (ex.: 1,5)."
+        h != null && parsedUnits != null && parsedUnits > h.state.amount -> "Acima do saldo disponível."
+        else -> null
+    }
+    val quickActions: List<Pair<String, () -> Unit>> = if (h != null && mintDecimals != null && h.state.amount >= 4L && !c.hideBalance) {
+        listOf(
+            "25%" to { amount = Fmt.units(h.state.amount / 4L, mintDecimals) },
+            "50%" to { amount = Fmt.units(h.state.amount / 2L, mintDecimals) },
+            "75%" to { amount = Fmt.units((h.state.amount / 4L) * 3L, mintDecimals) },
+        )
+    } else emptyList()
+    Screen("Enviar $name", onBack = { c.go(Screen.Token(account)) }, imeAware = true, bottom = {
         ErrorText(c.error)
-        if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), tag = "review") { c.chain.reviewToken(account, to, amount) }
+        if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewToken(account, to, amount) }
     }) {
         if (h == null || h.mint == null) { Body(S.TOKEN_GONE); return@Screen }
         c.chain.wallet()?.let { w ->
             FromCard(w.name, w.id, name, if (c.hideBalance) "•••• disponíveis" else "${shownAmountOf(h)} disponíveis") {
-                TokenAvatar(name, 40.dp, Modifier.shared("logo-$account"))
+                TokenAvatar(name, 42.dp, Modifier.shared("logo-$account"))
             }
         }
-        AddressField(to, { to = it }, "token-to", c, p, "Carteira de destino") { scanning = true }
+        AmountEntry(
+            value = amount,
+            onChange = { amount = it; if (c.error != null) c.error = null },
+            unit = h.symbol?.take(8) ?: "",
+            tag = "token-amount",
+            warning = warning,
+            quickActions = quickActions,
+            onMax = { amount = amountOf(h) },
+        )
+        AddressField(to, { to = it; if (c.error != null) c.error = null }, "token-to", c, p, "Carteira de destino") { scanning = true }
         if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
-        AmountEntry(amount, { amount = it }, h.symbol?.take(8) ?: "", "token-amount") { amount = amountOf(h) }
         PrivacyDisclosureCard()
         Row(verticalAlignment = Alignment.CenterVertically) { Body("Conta de token", modifier = Modifier.weight(1f)); HelpIcon(Help.ATA, 16.dp) }
     }

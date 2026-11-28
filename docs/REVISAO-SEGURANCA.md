@@ -27,6 +27,14 @@ conformidade; as áreas do OWASP MASVS serviram de roteiro.
 | F-15 | RPC malicioso | Um blockhash malformado em `getLatestBlockhash` escapava como `IllegalArgumentException` em vez de erro de rede tratado. | Baixa | 🔧 Vira `RpcException` (resposta inválida). `HostileRpcResultTest` (720), `HostileRpcEnvelopeTest` (360). |
 | F-16 | PIN / adulteração | O contador de tentativas tem duas cópias. Restaurar uma cópia antiga ao lado de outra apagada ou corrompida zerava o contador. | Média | 🔧 Com o cofre presente, uma cópia ausente ou inválida bloqueia por 24 h (estado gravado). `PinStateTamperTest` (183), `PinBruteForcePropertyTest` (200). Substituir as **duas** cópias por versões antigas exige root (limite abaixo). |
 | F-17 | RPC / disponibilidade | O servidor secundário padrão recusa `getMultipleAccounts` com mais de 10 contas. Com o primário limitado (HTTP 429), a lista de stakes e os metadados de tokens falhavam. | Baixa | 🔧 Lotes de 10 contas; um primário com 429 recebe até três novas tentativas (0,9 s, 1,8 s, 3,6 s) quando o secundário não responde. Encontrado pelo teste real na Mainnet. `FallbackBatchTest` (100), `NetworkTest`. |
+| F-18 | Saldo confidencial / reconciliação | `TxCoordinator.reconcile()` tentava decodificar o blockhash via `LegacyMessage.parse(WireTransaction.split(...))`, o que sempre falhava em transações V1 (`0x81`). Uma operação confidencial expirada sem confirmar nunca virava `EXPIRED` e travava a carteira permanentemente (`BUSY`). | Alta | 🔧 Adicionados `WireTransaction.splitV1` e `V1MessageFee.blockhash` para reconciliação e expiração com evidência dupla também em transações V1. `CoordinatorTest.expiredPrivacyV1TransactionReconcilesAndUnblocksWallet`. |
+| F-19 | Saldo confidencial / proteções de envio | `ChainModel.signPrivacyAndSubmit()` não reaplicava `enforcePrivacyPolicy` imediatamente antes da assinatura (diferente de `signAndSubmit`) e lia `privacyReview?.counterparty` em vez do `prepared.publicCounterparty` imutável. | Alta | 🔧 Revalidação obrigatória de `enforcePrivacyPolicy` imediatamente antes de `signPrivacyPrepared` (fechando a sessão em caso de bloqueio) e uso exclusivo de `prepared.publicCounterparty`. |
+| F-20 | Proteções de envio / relógio | (a) Um RPC primário hostil retornando `blockTime = 1` vencia `answers.min()` e fazia `spentInWindow` descartar gastos reais; (b) `recordPolicySpend` e `addContact` caíam no relógio local do aparelho em falha transitória, permitindo retroagir a data para zerar limite/cooldown. | Alta | 🔧 `NetworkManager.networkTimeMs()` falha fechado quando dois RPCs divergem além de 1 h; `ChainModel` mantém piso monotônico `lastNetworkTimeMs` nas gravações de fallback. `CoordinatorTest`. |
+| F-21 | Saldo confidencial / taxa V1 | Em `V1MessageFee.maxFeeLamports()`, `u64le` retornava `Long` com sinal: uma taxa de prioridade `>= 2^63` virava negativa e contornava a saturação de teto. | Média | 🔧 Qualquer `priorityFee < 0L` satura imediatamente em `Long.MAX_VALUE`, bloqueando a operação. `V1MessageFeeTest`. |
+| F-22 | Transações / aritmética | Somas diretas (`fee + ataRent`, `amount + rent + fee`, `rent + fee`) em `ChainModel` podiam sofrer overflow de `Long` sob respostas hostis de RPC. | Média | 🔧 Checagens reescritas por subtração com guarda de valores negativos e saturação segura. |
+| F-23 | Fotografia GIF / sanitização | `GifSanitizer` copiava qualquer cadeia de sub-blocos em extensões `NETSCAPE2.0`/`ANIMEXTS1.0` (até 4 MB), permitindo contrabando de payload oculto. | Média | 🔧 Mantém exclusivamente o sub-bloco canônico de loop de 3 bytes (`03 01 lo hi 00`); qualquer carga extra é descartada. `GifProfilePhotoTest`. |
+| F-24 | RPC / explorador | `getSignaturesForAddress` aceitava strings arbitrárias como assinatura, concatenadas diretamente na URL do explorador (`explorer.solana.com/tx/<sig>`). | Baixa/Média | 🔧 Validação estrita Base58 (1–128 caracteres) em `RpcClient.getSignaturesForAddress`, `Cluster.explorerTx` e `Cluster.explorerAddress`. `NetworkTest`. |
+| F-25 | Central de Segurança | Rótulo padrão residual `"Devnet"` em `DeviceSecurityCapabilityManager` num app exclusivamente Mainnet. | Baixa | 🔧 Padrão ajustado para `"Solana"`. |
 
 ## Áreas conferidas sem achado novo
 
@@ -87,10 +95,8 @@ daria uma sensação de segurança que o app não pode garantir.
 
 ## Assinatura e repositório
 
-- O APK é assinado com a chave de produção mantida offline (certificado
-  `3ce562ce3ac3bce9a87ab8745fb549ef8adfad692b280d13a22fdb7bd35d0b6b`). A chave não está no GitHub, no CI nem no Git.
-- O repositório foi publicado como um único commit com os arquivos finais. Nenhuma chave privada, keystore,
-  `signing.properties`, `local.properties` ou token está no conteúdo versionado (ver `docs/RELEASE-CHECKLIST.md`).
+- **Assinatura única descartável (*burn-after-signing*):** cada APK final publicado nasce com uma chave RSA-4096 efêmera, destruída imediatamente após a assinatura. Nenhuma chave privada, keystore, `signing.properties`, `local.properties` ou token permanece com o autor, em agentes, no Git ou em Secrets do GitHub.
+- O SHA-256 do APK e do certificado único desta Release ficam publicados nas notas da Release e no `README.md`. Instalações anteriores com outro certificado exigem backup conferido, desinstalação, instalação limpa e restauração.
 
 ## Testes
 

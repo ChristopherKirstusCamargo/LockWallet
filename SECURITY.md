@@ -10,14 +10,11 @@ testes automáticos rodam em Android simulado. Comece com valores pequenos.
   GitHub. Não abra issue pública com detalhes exploráveis.
 - Inclua o SHA-256 do APK, aparelho/Android e passos para reproduzir.
 - Escopo: app Android, `:core:*`, `:custody:*`, `:data:*`, `native/privacy-ring`, ferramentas de build e scripts em `tools/`.
-- Não há prazo de resposta garantido. A chave de assinatura fica guardada offline e só seria usada numa correção
-  extraordinária de uma falha grave.
+- Não há prazo de resposta garantido. O projeto adota **chave de assinatura única e descartável**: a chave usada para assinar o APK de uma Release é destruída imediatamente após a assinatura e não fica guardada em nenhum lugar. Em caso de correção extraordinária, uma nova Release nasce com certificado próprio (exigindo backup conferido, desinstalação e instalação limpa).
 
 ## Versões com suporte
 
-Só a Release **Lock Wallet** publicada neste repositório tem suporte, assinada com a chave de produção (certificado
-abaixo). Instalações assinadas com esse mesmo certificado atualizam no lugar. Instalações assinadas com outro
-certificado não atualizam: confira o backup (frase ou Recovery Package), desinstale, instale o APK oficial e restaure.
+Só a Release **Lock Wallet** publicada neste repositório é oficial, verificada pelo SHA-256 do APK e pelo digest SHA-256 do certificado publicados nas notas da Release e no `README.md`. Como cada build oficial utiliza uma assinatura única que é descartada após gerar o APK, nenhuma versão substitui outra no lugar: sempre confira o backup (frase ou Recovery Package) e teste a restauração antes de desinstalar e instalar uma nova build.
 
 ## Garantias do desenho (resumo)
 - **Sem backend, sem telemetria, sem analytics.** O app só fala com RPCs públicos da Mainnet (ou um RPC HTTPS
@@ -61,11 +58,8 @@ certificado não atualizam: confira o backup (frase ou Recovery Package), desins
 
 ## Cadeia de fornecimento e release
 - Versões exatas em `gradle/libs.versions.toml`; hashes SHA-256 verificados (`gradle/verification-metadata.xml`).
-- O único workflow (`.github/workflows/ci.yml`) roda testes, lint e a inspeção do manifest. Não assina, não usa
-  Secrets e não publica.
-- O APK oficial é assinado fora do CI, com a chave de produção mantida offline. Nenhuma chave, keystore (cifrado ou
-  não) ou senha fica no Git, em artefatos de CI ou em Secrets do GitHub.
-- O repositório é publicado como um único commit com os arquivos finais; o histórico anterior não faz parte dele.
+- O workflow contínuo (`.github/workflows/ci.yml`) roda testes, lint e a inspeção do manifest. Não assina, não usa Secrets e não publica.
+- **Assinatura descartável (*burn-after-signing*):** cada Release oficial é assinada com uma chave RSA-4096 gerada exclusivamente para aquele APK e imediatamente destruída após assinar. Nenhuma chave privada, keystore (cifrado ou não) ou senha permanece com o mantenedor, em ferramentas, no Git, em artefatos ou em Secrets do GitHub.
 
 ## Limites conhecidos
 Ver `docs/threat-model.md`, `docs/RELATORIO-SEGURANCA.md` e `docs/REVISAO-SEGURANCA.md`:
@@ -78,6 +72,4 @@ Ver `docs/threat-model.md`, `docs/RELATORIO-SEGURANCA.md` e `docs/REVISAO-SEGURA
 - Contatos ficam em texto claro no armazenamento privado; não contêm segredos, mas revelam endereços.
 
 ## Verificação do release
-- Certificado de assinatura (SHA-256):
-  `3ce562ce3ac3bce9a87ab8745fb549ef8adfad692b280d13a22fdb7bd35d0b6b`.
-- SHA-256 do APK: publicado na Release “Lock Wallet” (arquivo `LockWallet.apk.sha256`) e no README.
+- Confira sempre o **SHA-256 do APK** (`LockWallet.apk.sha256`) e o **SHA-256 do certificado** publicados na Release oficial e na tabela do `README.md`. Qualquer certificado divergente indica um APK não oficial.

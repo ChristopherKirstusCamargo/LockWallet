@@ -134,4 +134,11 @@ class DesignUiTest {
         val distinct = px.map { it and 0xFF }.toSet().size
         assertTrue("grain too flat: $distinct", distinct > 32)
     }
+
+    @Test fun numericRollDirectionIsCoherentAcrossCarryAndDecimalChanges() {
+        assertTrue(com.lockwallet.app.ui.numericRollDirection("R$ 99,99", "R$ 100,00") > 0)
+        assertTrue(com.lockwallet.app.ui.numericRollDirection("R$ 100,00", "R$ 99,99") < 0)
+        assertTrue(com.lockwallet.app.ui.numericRollDirection("1,25 SOL", "1,30 SOL") > 0)
+        assertEquals(0, com.lockwallet.app.ui.numericRollDirection("2,00 SOL", "2,00 SOL"))
+    }
 }

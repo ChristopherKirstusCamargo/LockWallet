@@ -43,7 +43,7 @@ data class DeviceFacts(
     val hookIndicators: List<String> = emptyList(),
     /** Enabled accessibility services that do not declare themselves accessibility tools (can read and act on screens). */
     val nonToolAccessibility: List<String> = emptyList(),
-    val cluster: String = "Devnet",
+    val cluster: String = "Solana",
 )
 
 /**
@@ -52,7 +52,7 @@ data class DeviceFacts(
  */
 class DeviceSecurityCapabilityManager(private val context: Context, private val provider: LocalSecureProvider) {
     /** Set by the app: selected cluster label (informational). */
-    var clusterLabel: () -> String = { "Devnet" }
+    var clusterLabel: () -> String = { "Solana" }
 
     /** Lightweight gate for local-vault creation; do not run the full root/hooking scan during Compose. */
     fun hasSecureLockScreen(): Boolean =
@@ -86,7 +86,7 @@ class DeviceSecurityCapabilityManager(private val context: Context, private val 
         appDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
         hookIndicators = hookIndicators(),
         nonToolAccessibility = nonToolAccessibilityServices(),
-        cluster = runCatching { clusterLabel() }.getOrDefault("Devnet"),
+        cluster = runCatching { clusterLabel() }.getOrDefault("Solana"),
     )
 
     fun checks(): List<SecurityCheck> = evaluate(facts())

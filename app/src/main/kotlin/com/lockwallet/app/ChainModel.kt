@@ -358,7 +358,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             privacyReview = null
             throw UserError(S.BLOCKHASH_EXPIRED)
         }
-        enforcePrivacyPolicy(p.operation, privacyReview?.counterparty, p.amountLamports)
+        enforcePrivacyPolicy(p.operation, p.publicCounterparty, p.amountLamports)
         c.go(Screen.Authorize(AuthPurpose.PrivacySign(w.id)))
     }
 
@@ -379,6 +379,13 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             privacyPrepared = null
             privacyReview = null
             throw UserError(S.BLOCKHASH_EXPIRED)
+        }
+        // Re-check optional send protections right before signing, matching signAndSubmit().
+        try {
+            enforcePrivacyPolicy(prepared.operation, prepared.publicCounterparty, prepared.amountLamports)
+        } catch (e: Exception) {
+            session.close()
+            throw e
         }
         val signature = try {
             val handle = net { opened.privacySessionHandle() }
@@ -406,7 +413,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             signature.fill(0)
         }
         records[record.signature] = record
-        if (privacyCounts(prepared.operation, privacyReview?.counterparty)) recordPolicySpend(prepared.amountLamports)
+        if (privacyCounts(prepared.operation, prepared.publicCounterparty)) recordPolicySpend(prepared.amountLamports)
         privacyPrepared = null
         privacyReview = null
         privacyAddress = null
@@ -501,9 +508,16 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     /** Bumped after every policy change so Compose re-reads it. */
     var policyVersion by mutableStateOf(0)
         private set
+    /** Highest verified network clock observed in this session; prevents device-clock rollbacks on fallback paths. */
+    @Volatile private var lastNetworkTimeMs: Long = 0L
+
+    private suspend fun fetchNetworkTimeOrNull(): Long? =
+        runCatching { net { net.networkTimeMs() } }.getOrNull()?.also { t -> if (t > lastNetworkTimeMs) lastNetworkTimeMs = t }
 
     /** Network time (finalized block time). Policy decisions fail closed without it. */
-    private suspend fun policyNow(): Long = try { net { net.networkTimeMs() } } catch (_: RpcException) {
+    private suspend fun policyNow(): Long = try {
+        net { net.networkTimeMs() }.also { t -> if (t > lastNetworkTimeMs) lastNetworkTimeMs = t }
+    } catch (_: RpcException) {
         throw UserError("Não foi possível confirmar o horário da rede para aplicar as proteções de envio. Tente de novo.")
     }
 
@@ -543,7 +557,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     private suspend fun recordPolicySpend(lamports: Long) {
         if (lamports <= 0L) return
         // Always recorded (even with no limit set) so a limit enabled later already sees today's sends.
-        val now = runCatching { net { net.networkTimeMs() } }.getOrElse { System.currentTimeMillis() }
+        // Never allow a transient RPC glitch + rolled-back device clock to stamp the spend in the past.
+        val now = fetchNetworkTimeOrNull() ?: maxOf(lastNetworkTimeMs, System.currentTimeMillis())
         policy.recordSpend(lamports, now)
         policyVersion++
     }
@@ -593,7 +608,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     fun addContact(address: String, name: String) = c.launchOp {
         val k = SolanaPublicKey.fromBase58OrNull(address.trim()) ?: throw UserError(S.BAD_ADDRESS)
-        val now = if (policy.allowlistOnly) policyNow() else runCatching { net { net.networkTimeMs() } }.getOrElse { System.currentTimeMillis() }
+        val now = if (policy.allowlistOnly) policyNow() else (fetchNetworkTimeOrNull() ?: maxOf(lastNetworkTimeMs, System.currentTimeMillis()))
         try { policy.addContact(k.toBase58(), name, now) } catch (e: IllegalArgumentException) { throw UserError(e.message ?: S.BAD_ADDRESS) }
         policyVersion++
     }
@@ -828,7 +843,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         ixs += TokenIx.transferChecked(program, h.account, h.state.mint, destTokenAccount, me, amount, mint.decimals)
         val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
         val bal = reader.balance(me)
-        if (fee + ataRent > bal) throw UserError(S.insufficient(bal, fee + ataRent))
+        if (fee < 0L || ataRent < 0L || fee > bal || ataRent > bal - fee) {
+            throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - ataRent) Long.MAX_VALUE else fee + ataRent))
+        }
         val name = tokenName(h)
         val isNew = isNewDestination(to.toBase58())
         val ctx = AnalysisContext(ctxAccounts, mapOf(h.state.mint to h.mintFacts()!!))
@@ -859,7 +876,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 ReviewInfo("Fechar conta de token", listOf(
                     "Token" to tokenName(h),
                     "Depósito devolvido a você" to "${Fmt.sol(acc.lamports)} SOL",
-                    "Ganho líquido" to "${Fmt.sol(acc.lamports - fee)} SOL",
+                    "Ganho líquido" to "${Fmt.sol((acc.lamports - fee).coerceAtLeast(0L))} SOL",
                 ), listOf(S.CLOSE_NOTE), null)
         }
         prepare(intent, info) { doReviewClose(account) }
@@ -933,12 +950,15 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val seedIdx = reader.nextStakeSeed(me)
             val seed = ChainReader.stakeSeed(seedIdx)
             val addr = ChainReader.stakeAddress(me, seedIdx)
+            if (rent < 0L || amount > Long.MAX_VALUE - rent) throw UserError(S.BAD_AMOUNT)
             val lamports = amount + rent
             val ixs = listOf(SystemIx.createAccountWithSeed(me, addr, seed, lamports, StakeIx.STAKE_ACCOUNT_SIZE, ProgramIds.STAKE),
                 StakeIx.initialize(addr, me), StakeIx.delegate(addr, voteKey, me))
             val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
             val bal = reader.balance(me)
-            if (lamports + fee > bal) throw UserError(S.insufficient(bal, fee + rent))
+            if (fee < 0L || lamports > bal || fee > bal - lamports) {
+                throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - rent) Long.MAX_VALUE else fee + rent))
+            }
             val remaining = bal - lamports - fee
             if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - fee - rent))
             val warnings = mutableListOf(S.STAKE_WARMUP)
@@ -1006,15 +1026,19 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val delegated = v.state.kind == 2 && v.lifecycle != StakeLifecycle.INACTIVE
             val minDel = if (delegated) reader.minimumDelegation() else 0L
             if (delegated && amount < minDel) throw UserError(S.minDelegation(Fmt.sol(minDel)))
+            if (rent < 0L || minDel < 0L || v.state.rentExemptReserve > Long.MAX_VALUE - minDel) throw UserError(S.BAD_AMOUNT)
+            val minLeft = v.state.rentExemptReserve + minDel
+            if (amount > v.lamports || v.lamports - amount < minLeft) throw UserError(S.splitTooMuch(Fmt.sol((v.lamports - minLeft).coerceAtLeast(0L))))
             val left = v.lamports - amount
-            if (left < v.state.rentExemptReserve + minDel) throw UserError(S.splitTooMuch(Fmt.sol(v.lamports - v.state.rentExemptReserve - minDel)))
             val seedIdx = reader.nextStakeSeed(me)
             val seed = ChainReader.stakeSeed(seedIdx)
             val dest = ChainReader.stakeAddress(me, seedIdx)
             val ixs = listOf(SystemIx.createAccountWithSeed(me, dest, seed, rent, StakeIx.STAKE_ACCOUNT_SIZE, ProgramIds.STAKE), StakeIx.split(v.address, dest, me, amount))
             val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
             val bal = reader.balance(me)
-            if (rent + fee > bal) throw UserError(S.insufficient(bal, fee + rent))
+            if (fee < 0L || rent > bal || fee > bal - rent) {
+                throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - rent) Long.MAX_VALUE else fee + rent))
+            }
             stakeIntent(TxKind.STAKE_SPLIT, me, "Dividir ${Fmt.sol(amount)} SOL de ${TxText.short(v.address)}", amount, ixs) to ReviewInfo("Dividir stake", listOf(
                 "Movido para a nova conta" to "${Fmt.sol(amount)} SOL",
                 "Fica na conta original" to "${Fmt.sol(left)} SOL",

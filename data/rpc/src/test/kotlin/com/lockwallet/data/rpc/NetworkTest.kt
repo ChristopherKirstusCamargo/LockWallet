@@ -191,5 +191,15 @@ class NetworkTest {
     @Test fun explorerLinksAreMainnet() {
         assertEquals("https://explorer.solana.com/tx/abc", Cluster.MAINNET.explorerTx("abc"))
         assertEquals("https://explorer.solana.com/address/x", Cluster.MAINNET.explorerAddress("x"))
+        for (bad in listOf("", "../evil", "abc?foo=1", "abc#frag", "abc/def", "a b", "0OIl")) {
+            assertNull(bad, Cluster.MAINNET.explorerTx(bad))
+            assertNull(bad, Cluster.MAINNET.explorerAddress(bad))
+        }
+        // Hostile RPC returning a path-injection signature in getSignaturesForAddress must be rejected.
+        val hostileSig = RpcClient(FakeRpc.A) { _, _, _ ->
+            """{"jsonrpc":"2.0","id":1,"result":[{"signature":"../../evil?x=1","slot":1,"err":null,"blockTime":1800000000,"confirmationStatus":"finalized"}]}"""
+        }
+        try { hostileSig.getSignaturesForAddress(com.lockwallet.core.solana.ProgramIds.SYSTEM); fail("non-Base58 signature accepted") }
+        catch (e: RpcException) { assertEquals(RpcException.Kind.MALFORMED, e.kind) }
     }
 }

@@ -15,13 +15,11 @@ Rust conforme `rust-toolchain.toml` com `cargo-ndk`, Python 3. Nos comandos, `$B
       `gradle/verification-metadata.xml`.
 - [ ] Threat model, revisão de segurança e CHANGELOG atualizados.
 
-## 2. Chave de assinatura
+## 2. Chave de assinatura (modelo descartável / *burn-after-signing*)
 
-- A chave de produção fica **offline**, fora do repositório, do GitHub e do CI. Certificado:
-  `3ce562ce3ac3bce9a87ab8745fb549ef8adfad692b280d13a22fdb7bd35d0b6b`.
-- `signing.properties` (fora do repositório) contém `storeFile`, `storePassword`, `keyAlias`, `keyPassword`,
-  `storeType`. Nunca versionar `.p12`, `.p12.enc`, `.jks`, `signing.properties` ou `local.properties`.
-- Nunca assinar no CI e nunca gerar chave nova: uma chave diferente impede a atualização no lugar.
+- Cada Release final é assinada com uma **chave RSA-4096 efêmera e única** (PKCS12), gerada exclusivamente para aquele APK e **destruída imediatamente (`shred -u`) após a assinatura**.
+- Nenhuma chave privada, `.p12`, `.jks`, `signing.properties` ou senha fica com o responsável, em máquinas locais, no Git, em artefatos ou em Secrets do GitHub.
+- Como cada build possui certificado próprio e irrepetível, nunca há atualização no lugar sobre instalações antigas: o usuário sempre confere o backup, desinstala, verifica o SHA-256 do APK e do certificado na Release, instala do zero e restaura.
 
 ## 3. Build
 

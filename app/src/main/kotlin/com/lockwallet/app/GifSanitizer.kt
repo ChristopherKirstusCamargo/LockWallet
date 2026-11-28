@@ -64,8 +64,15 @@ object GifSanitizer {
                         0xFF -> {
                             val n = u8(); if (p + n > input.size) throw Invalid("truncated")
                             val id = String(input, p, n, Charsets.US_ASCII); p += n
+                            val subStart = p
                             skipSubBlocks()
-                            if (n == 11 && (id == "NETSCAPE2.0" || id == "ANIMEXTS1.0")) copy(start, p)
+                            val subLen = p - subStart
+                            // Only the canonical 3-byte loop-count sub-block (0x03 0x01 <lo> <hi> 0x00) is kept.
+                            if (n == 11 && (id == "NETSCAPE2.0" || id == "ANIMEXTS1.0") &&
+                                subLen == 5 && (input[subStart].toInt() and 0xff) == 3 &&
+                                (input[subStart + 1].toInt() and 0xff) == 1 &&
+                                (input[subStart + 4].toInt() and 0xff) == 0
+                            ) copy(start, p)
                         }
                         else -> skipSubBlocks() // comments (0xFE), plain text (0x01), unknown: dropped
                     }

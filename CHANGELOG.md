@@ -1,7 +1,25 @@
 # Changelog
 
 Todas as mudanças relevantes de cada versão. Datas no formato AAAA-MM-DD. A versão publicada como **Lock Wallet**
-(26/11/2026) é a versão final do projeto e não tem número público.
+(28/11/2026) é a versão final do projeto e não tem número público.
+
+## Lock Wallet — 2026-11-28 — endurecimento de segurança e evolução de design (versionCode 23)
+
+### Segurança (revisão F-18 a F-25)
+- **Saldo confidencial (reconciliação V1):** transações V1 expiradas sem confirmação agora reconciliam corretamente para `EXPIRED` com evidência dupla de RPCs (`WireTransaction.splitV1` + `V1MessageFee.blockhash`), impedindo bloqueio permanente (`BUSY`) da carteira.
+- **Saldo confidencial (proteções de envio):** `signPrivacyAndSubmit` agora reaplica `enforcePrivacyPolicy` imediatamente antes da assinatura usando o `prepared.publicCounterparty` imutável.
+- **Relógio de rede e proteções de envio:** `NetworkManager.networkTimeMs()` falha fechado quando primário e secundário divergem acima de 1 h; `ChainModel` mantém piso monotônico `lastNetworkTimeMs` para impedir gravação retroativa de gastos/contatos por relógio local.
+- **Taxa V1 e aritmética sem overflow:** corrigido o overflow signed/unsigned de `priorityFee >= 2^63` em `V1MessageFee` (saturação imediata em `Long.MAX_VALUE`) e reescritas as comparações de taxa/aluguel em `ChainModel` sem soma sujeita a overflow.
+- **GIF e URLs do explorador:** `GifSanitizer` restringe `NETSCAPE2.0`/`ANIMEXTS1.0` estritamente ao sub-bloco canônico de loop de 3 bytes; `RpcClient.getSignaturesForAddress` e `Cluster.explorerTx`/`explorerAddress` exigem Base58 estrito.
+- **Central de Segurança:** removido rótulo padrão residual `"Devnet"`.
+
+### Interface e animações
+- **Movimento mais fluido:** curvas `Motion` recalibradas (`smooth`, `digit`, `soft`, `bouncy`, `slide`, `sheet`) para transições mais orgânicas entre telas, abas e cartões, respeitando integralmente a opção “Animações”.
+- **Odômetro numérico evoluído (`AnimatedNumber`):** rolagem de dígitos com direção global coerente (valor cresceu vs. diminuiu), algarismos tabulares (`tnum`) contra trepidação horizontal e profundidade sutil (deslocamento + fade + micro-escala), além de transição suave ao alternar unidade ou ocultar saldo.
+- **Tela de envio consolidada (`SendSol` e `SendToken`):** cartões Liquid Glass integrados para origem, valor (com dimensionamento fluido, equivalência fiduciária animada em tempo real, atalhos rápidos `25%`, `50%`, `75%`, `Máx` e aviso imediato de valor ambíguo ou saldo insuficiente) e destinatário (chips de contatos, validação instantânea, limpeza rápida e conferência agrupada 4-em-4 com expansão suave).
+
+### Assinatura e documentação
+- **Chave única descartável (*burn-after-signing*):** documentação (`README.md`, `SECURITY.md`, `docs/REVISAO-SEGURANCA.md`, `docs/RELEASE-CHECKLIST.md`) alinhada ao modelo real de assinatura efêmera e irrepetível; README reestruturado em pt-BR e EN.
 
 ## Lock Wallet — 2026-11-26 — versão final
 

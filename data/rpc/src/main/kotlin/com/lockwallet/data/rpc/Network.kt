@@ -19,10 +19,14 @@ enum class Cluster(val label: String, val genesisHash: String, val defaultUrl: S
     /** Only Mainnet can be used for real transactions. */
     val usable: Boolean get() = this == MAINNET
 
-    fun explorerTx(signature: String): String? = if (usable) "https://explorer.solana.com/tx/$signature" else null
-    fun explorerAddress(address: String): String? = if (usable) "https://explorer.solana.com/address/$address" else null
+    fun explorerTx(signature: String): String? =
+        if (usable && isSafeBase58Token(signature)) "https://explorer.solana.com/tx/$signature" else null
+    fun explorerAddress(address: String): String? =
+        if (usable && isSafeBase58Token(address)) "https://explorer.solana.com/address/$address" else null
 
     companion object {
+        private const val BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        internal fun isSafeBase58Token(s: String): Boolean = s.length in 1..128 && s.all { it in BASE58 }
         fun byGenesis(g: String): Cluster? = entries.firstOrNull { it.genesisHash == g }
     }
 }
@@ -53,6 +57,8 @@ class NetworkManager(config: NetworkConfig, private val transport: RpcTransport,
         const val RATE_LIMIT_BACKOFF_MS = 900L
         const val RATE_LIMIT_RETRIES = 3
         const val GENESIS_REVERIFY_MS = 60_000L
+        /** Maximum allowed divergence between primary and secondary finalized block clocks (seconds). */
+        const val MAX_CLOCK_DIVERGENCE_SEC = 3_600L
     }
     @Volatile var config: NetworkConfig = config
         private set
@@ -80,6 +86,9 @@ class NetworkManager(config: NetworkConfig, private val transport: RpcTransport,
             runCatching { secondaryOrNull()?.let { c -> c.getBlockTime(c.getSlot()) } }.getOrNull(),
         ).filter { it > 0L }
         if (answers.isEmpty()) throw RpcException(RpcException.Kind.TRANSPORT, "horário da rede indisponível")
+        if (answers.size >= 2 && answers.max() - answers.min() > MAX_CLOCK_DIVERGENCE_SEC) {
+            throw RpcException(RpcException.Kind.MALFORMED, "horários da rede divergentes")
+        }
         return answers.min() * 1000L
     }
 

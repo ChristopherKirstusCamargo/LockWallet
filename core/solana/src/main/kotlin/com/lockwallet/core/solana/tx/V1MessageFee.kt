@@ -78,7 +78,17 @@ object V1MessageFee {
         }
         if (o != message.size.toLong()) return null
         val base = FeeMath.LAMPORTS_PER_SIGNATURE * numSigs
-        return if (priorityFee > Long.MAX_VALUE - base) Long.MAX_VALUE else base + priorityFee
+        // priorityFee is an unsigned u64 read into a signed Long: negative means >= 2^63, which must saturate.
+        return if (priorityFee < 0L || priorityFee > Long.MAX_VALUE - base) Long.MAX_VALUE else base + priorityFee
+    }
+
+    /**
+     * Extracts the 32-byte recent blockhash (lifetime specifier, bytes [8, 40)) from a structurally valid
+     * Solana V1 message. Returns null for any malformed or non-V1 input.
+     */
+    fun blockhash(message: ByteArray): Blockhash? {
+        if (maxFeeLamports(message) == null) return null
+        return Blockhash(message.copyOfRange(8, 40))
     }
 
     private fun u32le(b: ByteArray, o: Int): Long =

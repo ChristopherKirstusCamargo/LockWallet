@@ -64,6 +64,18 @@ class V1MessageFeeTest {
     fun `saturates instead of overflowing`() {
         val m = v1(mask = 0b11, priorityFee = Long.MAX_VALUE)
         assertEquals(Long.MAX_VALUE, V1MessageFee.maxFeeLamports(m))
+        // Unsigned u64 with high bit set (e.g. -1L = 2^64-1, Long.MIN_VALUE = 2^63) must saturate, never wrap negative.
+        assertEquals(Long.MAX_VALUE, V1MessageFee.maxFeeLamports(v1(mask = 0b11, priorityFee = -1L)))
+        assertEquals(Long.MAX_VALUE, V1MessageFee.maxFeeLamports(v1(mask = 0b11, priorityFee = Long.MIN_VALUE)))
+    }
+
+    @Test
+    fun `extracts blockhash from valid V1 messages and rejects malformed ones`() {
+        val m = v1(mask = 0b11, priorityFee = 10_000L)
+        val bh = V1MessageFee.blockhash(m)
+        assertEquals(ByteArray(32) { it.toByte() }.toList(), bh!!.toByteArray().toList())
+        assertNull(V1MessageFee.blockhash(m.copyOf(m.size - 1)))
+        assertNull(V1MessageFee.blockhash(m.copyOf().also { it[0] = 0x80.toByte() }))
     }
 
     @Test

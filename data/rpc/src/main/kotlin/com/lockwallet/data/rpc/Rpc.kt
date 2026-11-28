@@ -164,7 +164,9 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
     fun getSignaturesForAddress(k: SolanaPublicKey, limit: Int = 25): List<SignatureInfo> =
         J.arr(call("getSignaturesForAddress", """[${q(k)},{"limit":$limit,"commitment":"confirmed"}]""")).map {
             val o = J.obj(it)
-            SignatureInfo(J.str(o["signature"]), J.long(o["slot"]), o["err"]?.let { e -> errText(e) }, J.longOrNull(o["blockTime"]), o["confirmationStatus"] as? String)
+            val sig = J.str(o["signature"])
+            if (!Cluster.isSafeBase58Token(sig)) J.bad("signature")
+            SignatureInfo(sig, J.long(o["slot"]), o["err"]?.let { e -> errText(e) }, J.longOrNull(o["blockTime"]), o["confirmationStatus"] as? String)
         }
 
     fun getTransaction(sig: String): TransactionDetail? {

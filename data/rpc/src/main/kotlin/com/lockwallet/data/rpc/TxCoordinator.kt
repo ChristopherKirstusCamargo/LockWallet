@@ -395,7 +395,15 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         if (height <= lvbh) return base
         // Both sources returned no inclusion. Expiry still requires both to report height past the blockhash
         // and blockhash invalidity; no single-source negative status can authorize a replacement payment.
-        val bh = tx?.let { b -> runCatching { LegacyMessage.parse(WireTransaction.split(b).second).recentBlockhash }.getOrNull() } ?: return base
+        val bh = tx?.let { b ->
+            runCatching {
+                if (b.isNotEmpty() && (b[0].toInt() and 0xff) == 0x81) {
+                    V1MessageFee.blockhash(WireTransaction.splitV1(b).second)
+                } else {
+                    LegacyMessage.parse(WireTransaction.split(b).second).recentBlockhash
+                }
+            }.getOrNull()
+        } ?: return base
         val primaryDead = try { !primary.isBlockhashValid(bh) } catch (_: RpcException) { return base }
         if (!primaryDead) return base
         val secondaryHeight: Long

@@ -2,6 +2,7 @@ package com.lockwallet.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -11,6 +12,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockwallet.app.AppController
@@ -70,21 +73,48 @@ fun SendSol(c: AppController, p: Platform) {
     LaunchedEffect(Unit) { if (c.scanOnOpen) { c.scanOnOpen = false; c.requestCamera { scanning = true } } }
     val w = c.chain.wallet()
     val v = valuation(c)
-    Screen("Enviar", onBack = { c.home() }, bottom = {
+    val avail = v.lamports
+    val parsedLamports = com.lockwallet.app.UserAmount.solOrNull(amount)
+    val amountWarning = when {
+        amount.isBlank() -> null
+        com.lockwallet.app.UserAmount.ambiguous(amount) -> "Use vírgula para decimais (ex.: 1,5)."
+        parsedLamports == null -> null
+        avail != null && parsedLamports > avail -> "Acima do saldo disponível."
+        else -> null
+    }
+    val fiatHint = parsedLamports?.let { lam -> v.price?.let { pr -> formatFiat(Amounts.toDecimal(lam, 9).multiply(pr), v.fiat!!) } }
+    val quickFractions: List<Pair<String, () -> Unit>> = if (avail != null && avail > 10_000L && !c.hideBalance) {
+        listOf(
+            "25%" to { amount = Fmt.sol(avail / 4L) },
+            "50%" to { amount = Fmt.sol(avail / 2L) },
+            "75%" to { amount = Fmt.sol((avail / 4L) * 3L) },
+        )
+    } else emptyList()
+    Screen("Enviar", onBack = { c.home() }, imeAware = true, bottom = {
         ErrorText(c.error)
-        if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), tag = "review") { c.chain.reviewSol(to, amount, max = false) }
+        if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewSol(to, amount, max = false) }
     }) {
         w?.let {
-            FromCard(it.name, it.id, "Solana", if (c.hideBalance) "•••• disponíveis" else v.lamports?.let { b -> Compact.sol(b, Compact.enabled) + " disponíveis" }) {
-                SolLogo(40.dp, Modifier.shared("logo-sol"))
+            FromCard(
+                it.name, it.id, "Solana",
+                if (c.hideBalance) "•••• disponíveis" else avail?.let { b -> Compact.sol(b, Compact.enabled) + " disponíveis" },
+                subtitle = if (!c.hideBalance && v.liquidValue != null && v.fiat != null) formatFiat(v.liquidValue, v.fiat) else null,
+            ) {
+                SolLogo(42.dp, Modifier.shared("logo-sol"))
             }
         }
-        AddressField(to, { to = it }, "send-to", c, p) { scanning = true }
+        AmountEntry(
+            value = amount,
+            onChange = { amount = it; if (c.error != null) c.error = null },
+            unit = "SOL",
+            tag = "send-amount",
+            fiatHint = fiatHint,
+            warning = amountWarning,
+            quickActions = quickFractions,
+            onMax = { if (to.isNotBlank()) c.chain.reviewSol(to, "", max = true) else c.error = S.MAX_NEEDS_DEST },
+        )
+        AddressField(to, { to = it; if (c.error != null) c.error = null }, "send-to", c, p) { scanning = true }
         if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
-        AmountEntry(amount, { amount = it }, "SOL", "send-amount",
-            fiatHint = com.lockwallet.app.UserAmount.solOrNull(amount)?.let { lam -> v.price?.let { pr -> formatFiat(Amounts.toDecimal(lam, 9).multiply(pr), v.fiat!!) } }) {
-            if (to.isNotBlank()) c.chain.reviewSol(to, "", max = true) else c.error = S.MAX_NEEDS_DEST
-        }
         PrivacyDisclosureCard()
     }
 }
@@ -97,8 +127,8 @@ fun SendSol(c: AppController, p: Platform) {
 @Composable
 fun PrivacyDisclosureCard(review: Boolean = false) {
     if (!review) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.GLOBE, C.dim, 16.dp); Spacer(Modifier.width(8.dp))
+        Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.GLOBE, C.dim, 16.dp); Spacer(Modifier.width(10.dp))
             Text("Transferência pública: endereços e valor ficam visíveis na rede.", color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
             HelpIcon(Help.PRIVACY_RING, 16.dp)
         }
@@ -123,63 +153,191 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
 }
 
 @Composable
-fun FromCard(name: String, id: String, asset: String, balance: String?, logo: @Composable () -> Unit) =
-    Row(Modifier.fillMaxWidth().glass().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle: String? = null, logo: @Composable () -> Unit) =
+    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         logo(); Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(asset, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(balance ?: "Carregando saldo…", color = C.dim, fontSize = 13.sp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(asset, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Row(
+                    Modifier.clip(CircleShape).background(C.glass).padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Avatar(name, 16.dp, Modifier.shared("avatar-$id"))
+                    Text(name.take(14), color = C.dim, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Text(balance ?: "Carregando saldo…", color = C.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Avatar(name, 28.dp, Modifier.shared("avatar-$id"))
-        Spacer(Modifier.width(6.dp)); Text(name.take(14), color = C.dim, fontSize = 13.sp)
+        if (subtitle != null) {
+            Spacer(Modifier.width(8.dp))
+            AnimatedNumber(subtitle, 14, C.text, FontWeight.SemiBold)
+        }
     }
 
 @Composable
 fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço de destino", onScan: () -> Unit) {
-    Field(value, { onChange(it.filterNot(Char::isWhitespace).take(64)) }, label, tag = tag, mono = value.isNotEmpty(), keyboard = KeyboardType.Ascii,
-        trailing = {
-            Row(Modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip("Colar", icon = Ic.PASTE) { p.paste()?.let { onChange(it.trim().take(64)) } }
-                Box(Modifier.size(34.dp).glass(CircleShape).pressable { c.requestCamera(onScan) }.testTag("scan-qr"), contentAlignment = Alignment.Center) { Icon(Ic.SCAN, size = 18.dp) }
-            }
-        })
     @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
     val contacts = c.chain.policy.contacts()
     val match = contacts.firstOrNull { it.address == value }
-    if (value.isEmpty() && contacts.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("contact-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            contacts.sortedBy { it.name.lowercase() }.take(20).forEach { ct -> Chip(ct.name, icon = Ic.PERSON) { onChange(ct.address) } }
+    val validAddr = value.length >= 32 && com.lockwallet.core.solana.SolanaPublicKey.fromBase58OrNull(value) != null
+    val blockedByAllowlist = value.length >= 32 && match == null && c.chain.policy.allowlistOnly && c.wallets.none { it.address.toBase58() == value }
+    Column(
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("Destinatário", modifier = Modifier.weight(1f))
+            if (match != null) {
+                Chip(match.name.take(16), icon = Ic.PERSON)
+            } else if (validAddr) {
+                Chip("Endereço válido", icon = Ic.CHECK)
+            }
+            HelpIcon(Help.POISONING, 16.dp)
+        }
+        Field(value, { onChange(it.filterNot(Char::isWhitespace).take(64)) }, label, tag = tag, mono = value.isNotEmpty(), keyboard = KeyboardType.Ascii,
+            trailing = {
+                Row(Modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (value.isNotEmpty()) {
+                        Box(Modifier.size(30.dp).glass(CircleShape).pressable(haptic = Haptic.TICK) { onChange("") }, contentAlignment = Alignment.Center) {
+                            Icon(Ic.CLOSE, C.dim, 14.dp)
+                        }
+                    } else {
+                        Chip("Colar", icon = Ic.PASTE) { p.paste()?.let { onChange(it.trim().take(64)) } }
+                    }
+                    Box(Modifier.size(34.dp).glass(CircleShape).pressable { c.requestCamera(onScan) }.testTag("scan-qr"), contentAlignment = Alignment.Center) { Icon(Ic.SCAN, size = 18.dp) }
+                }
+            })
+        AnimatedVisibility(
+            visible = value.isEmpty() && contacts.isNotEmpty(),
+            enter = expandVertically(Motion.smooth()) + fadeIn(Motion.fade(200)),
+            exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Contatos salvos", color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("contact-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contacts.sortedBy { it.name.lowercase() }.take(20).forEach { ct -> Chip(ct.name, icon = Ic.PERSON) { onChange(ct.address) } }
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = value.length >= 32,
+            enter = expandVertically(Motion.smooth()) + fadeIn(Motion.fade(200)),
+            exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (match != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic.PERSON, C.text, 14.dp); Spacer(Modifier.width(6.dp))
+                    Text("Contato: ${match.name}", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                } else Text("Confira o endereço completo:", color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Mono(groupedAddress(value), C.text, 12)
+            }
+        }
+        AnimatedVisibility(
+            visible = blockedByAllowlist,
+            enter = expandVertically(Motion.smooth()) + fadeIn(Motion.fade(200)),
+            exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
+        ) {
+            Notice("“Somente contatos” está ativo: este endereço não está nos contatos.", Ic.LIST_CHECK, Help.ALLOWLIST)
         }
     }
-    if (value.length >= 32) Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            if (match != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Ic.PERSON, C.text, 14.dp); Spacer(Modifier.width(6.dp))
-                Text("Contato: ${match.name}", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            } else Body("Confira o endereço completo:")
-            Mono(groupedAddress(value), C.text, 12)
-        }
-        HelpIcon(Help.POISONING, 16.dp)
-    }
-    if (value.length >= 32 && match == null && c.chain.policy.allowlistOnly && c.wallets.none { it.address.toBase58() == value })
-        Notice("“Somente contatos” está ativo: este endereço não está nos contatos.", Ic.LIST_CHECK, Help.ALLOWLIST)
 }
 
-/** Big centred amount entry with unit, fiat equivalent and a "Máx" chip. */
+/** Consolidated amount entry card with fluid sizing, live animated fiat preview, quick fractions and inline validation. */
 @Composable
-fun AmountEntry(value: String, onChange: (String) -> Unit, unit: String, tag: String, fiatHint: String? = null, onMax: (() -> Unit)?) {
-    Column(Modifier.fillMaxWidth().glass().padding(vertical = 22.dp, horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            BasicTextField(value, { onChange(it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' }.take(24)) },
-                Modifier.weight(1f, fill = false).testTag(tag), singleLine = true, cursorBrush = SolidColor(C.text),
-                textStyle = TextStyle(color = C.text, fontSize = 44.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.End),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterEnd) { if (value.isEmpty()) Text("0", color = C.faint, fontSize = 44.sp, fontWeight = FontWeight.Black); inner() } })
-            Spacer(Modifier.width(8.dp))
-            Text(unit, color = C.dim, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+fun AmountEntry(
+    value: String,
+    onChange: (String) -> Unit,
+    unit: String,
+    tag: String,
+    fiatHint: String? = null,
+    warning: String? = null,
+    quickActions: List<Pair<String, () -> Unit>> = emptyList(),
+    onMax: (() -> Unit)?,
+) {
+    val targetFont = when {
+        value.length >= 16 -> 26f
+        value.length >= 12 -> 32f
+        value.length >= 8 -> 38f
+        else -> 44f
+    }
+    val fontSize by animateFloatAsState(targetFont, Motion.smooth(), label = "amtSize")
+    Column(
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(horizontal = 16.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("Valor", modifier = Modifier.weight(1f))
+            if (unit.isNotBlank()) Chip(unit)
         }
-        Text(fiatHint ?: " ", color = C.dim, fontSize = 14.sp)
-        if (onMax != null) Row(verticalAlignment = Alignment.CenterVertically) { Chip("Máx", icon = Ic.BOLT, onClick = onMax); HelpIcon(Help.SEND_MAX, 16.dp) }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = { onChange(it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' }.take(24)) },
+                modifier = Modifier.weight(1f, fill = false).testTag(tag),
+                singleLine = true,
+                cursorBrush = SolidColor(C.text),
+                textStyle = TextStyle(
+                    color = C.text,
+                    fontSize = fontSize.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                    fontFeatureSettings = "tnum",
+                ),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (value.isEmpty()) Text("0", color = C.faint, fontSize = 44.sp, fontWeight = FontWeight.Black, style = TextStyle(fontFeatureSettings = "tnum"))
+                        inner()
+                    }
+                },
+            )
+            if (unit.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(unit, color = C.dim, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+            }
+        }
+        if (fiatHint != null) {
+            AnimatedNumber(fiatHint, 15, C.dim, FontWeight.Medium)
+        } else {
+            Text(if (value.isEmpty()) "Digite o valor para enviar" else " ", color = C.dim, fontSize = 13.sp)
+        }
+        AnimatedVisibility(
+            visible = warning != null,
+            enter = expandVertically(Motion.smooth()) + fadeIn(Motion.fade(180)),
+            exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(120)),
+        ) {
+            Row(
+                Modifier.clip(CircleShape).background(C.glassStrong).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Ic.WARN, C.text, 14.dp)
+                Text(warning ?: "", color = C.text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        if (quickActions.isNotEmpty() || onMax != null) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                quickActions.forEach { (label, action) -> Chip(label, onClick = action) }
+                if (onMax != null) {
+                    Chip("Máx", icon = Ic.BOLT, onClick = onMax)
+                    HelpIcon(Help.SEND_MAX, 16.dp)
+                }
+            }
+        }
     }
 }
 

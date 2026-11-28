@@ -50,6 +50,18 @@ class GifProfilePhotoTest {
         assertEquals(0x3B, g.bytes.last().toInt())
         // Idempotent: a sanitized file passes unchanged.
         assertTrue(g.bytes.contentEquals(GifSanitizer.sanitize(g.bytes).bytes))
+
+        // Smuggled payload inside NETSCAPE2.0 application extension sub-blocks must be dropped.
+        val smuggled = ByteArrayOutputStream().apply {
+            write("GIF89a".toByteArray()); write(byteArrayOf(1, 0, 1, 0, 0x80.toByte(), 0, 0))
+            write(byteArrayOf(0, 0, 0, -1, -1, -1))
+            write(byteArrayOf(0x21, 0xFF.toByte(), 11)); write("NETSCAPE2.0".toByteArray())
+            write(byteArrayOf(3, 1, 0, 0, 7)); write("SMUGGLE".toByteArray()); write(0)
+            write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0, 10, 0, 0, 0))
+            write(byteArrayOf(0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3B))
+        }.toByteArray()
+        val cleaned = GifSanitizer.sanitize(smuggled)
+        assertFalse(String(cleaned.bytes, Charsets.ISO_8859_1).contains("SMUGGLE"))
     }
 
     @Test fun sanitizerRejectsMalformedOrExcessiveFiles() {
