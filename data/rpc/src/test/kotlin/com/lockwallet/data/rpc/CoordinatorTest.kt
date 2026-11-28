@@ -286,7 +286,8 @@ class CoordinatorTest {
 
     /** Regression: an expired V1 Privacy Ring transaction must reconcile to EXPIRED (never permanently lock BUSY). */
     @Test fun expiredPrivacyV1TransactionReconcilesAndUnblocksWallet() {
-        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":1000000000}""" }
+        // Simulated post-balance in setUp() is 900 lamports; set pre-balance to 900 + fee so the balance-delta guard passes.
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
         val p = co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "Retirada pública de SOL", bob.toBase58(), 1_000L, 250L)
         f.on(FakeRpc.A, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
         f.on(FakeRpc.B, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
