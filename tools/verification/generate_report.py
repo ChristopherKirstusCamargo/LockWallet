@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import html
 import json
 import os
 import pathlib
@@ -197,7 +198,7 @@ def render_svg(report: dict) -> str:
                 f'<text x="{cx:.1f}" y="{cy + dy:.1f}" fill="#e5e5e5" font-size="11" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">{v_str}</text>'
             )
         node_elems.append(
-            f'<text x="{cx:.1f}" y="{bottom + 22}" fill="#a3a3a3" font-size="10.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">{lbl}</text>'
+            f'<text x="{cx:.1f}" y="{bottom + 22}" fill="#a3a3a3" font-size="10.5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">{html.escape(lbl)}</text>'
         )
 
     total_fmt = f"{total_samples:,}".replace(",", ".")
@@ -214,7 +215,7 @@ def render_svg(report: dict) -> str:
   </defs>
   <rect x="0" y="0" width="{w}" height="{h}" rx="12" fill="#0a0a0a" stroke="#262626" stroke-width="1"/>
   <text x="36" y="40" fill="#fafafa" font-size="15" font-weight="700" letter-spacing="1.4" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">LOCK WALLET — SECURITY VERIFICATION CURVE</text>
-  <text x="36" y="61" fill="#8c8c8c" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">ENGINE: DETERMINISTIC VERIFICATION CAMPAIGN · COMMIT {commit_short} · {date_iso}</text>
+  <text x="36" y="61" fill="#8c8c8c" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">ENGINE: DETERMINISTIC VERIFICATION CAMPAIGN · COMMIT {html.escape(commit_short)} · {html.escape(date_iso)}</text>
   <rect x="{right - 178}" y="22" width="178" height="40" rx="8" fill="#141414" stroke="#2e2e2e" stroke-width="1"/>
   <text x="{right - 89}" y="38" fill="#8c8c8c" font-size="9.5" letter-spacing="1" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">SAMPLES VERIFIED</text>
   <text x="{right - 89}" y="55" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">{total_fmt}</text>

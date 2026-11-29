@@ -2,11 +2,46 @@
 
 **Carteira Solana de autocustódia para Android, projetada com foco radical em segurança, transparência e design monocromático.**
 
-[Português](#português) · [English](#english)
+[Português](#português) · [English](#english) · [Curva e Verificação (100.000 amostras)](#security-verification) · [Download Oficial (`v5.3.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)
+
+---
+
+## Security Verification
+
+![Curva cumulativa de verificação de segurança — Lock Wallet](docs/verification/verification-curve.svg)
+
+> [!NOTE]
+> **Status oficial: 100% APROVADO — ZERO FALHAS** no commit [`6c5ea80cbbe4cf949b8346938c2337685f64ff51`](https://github.com/ChristopherKirstusCamargo/LockWallet/commit/6c5ea80cbbe4cf949b8346938c2337685f64ff51) (`2026-11-29T14:58:16Z`). Todas as **100.000 amostras determinísticas**, todos os **5.619 testes JUnit/Robolectric** e todos os **4 testes nativos Rust** passaram integralmente nos servidores do GitHub Actions (`ubuntu-24.04`).
+
+| Camada de verificação | Executados | Aprovados | Falhas | Pulados | Tempo total | Execução CI |
+|---|---:|---:|---:|---:|---:|---|
+| **Campanha Determinística (Fuzzing + Propriedades)** | **100.000** | **100.000** | **0** | **0** | 104,778 s | [Run `46274802834`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/runs/46274802834) |
+| **Testes JUnit / Robolectric (Android + JVM)** | **5.619** | **5.619** | **0** | **0** | 254,326 s | [Run `46274803001`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/runs/46274803001) |
+| **Testes Nativos Rust (`privacy-ring`)** | **4** | **4** | **0** | **0** | — | [Run `46274802834`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/runs/46274802834) |
+
+### Detalhamento completo dos 6 domínios (100.000 / 100.000 aprovados)
+
+| Domínio | Módulo | Ambiente | Semente | Fuzzing | Propriedades | Total | JUnit módulo | Status |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| **A. Cryptography** | `:core:crypto` | JVM | `0xA10C41` | 13.000 | 7.000 | **20.000** | **216 / 216** | Aprovado (0 falhas) |
+| **B. Custody & Auth** | `:custody:local` | Robolectric | `0xB20C42` | 9.334 | 10.666 | **20.000** | **472 / 472** | Aprovado (0 falhas) |
+| **C. Solana & TX Integrity** | `:core:solana` | JVM | `0xC30C43` | 13.200 | 8.800 | **22.000** | **835 / 835** | Aprovado (0 falhas) |
+| **D. RPC Communication** | `:data:rpc` | JVM | `0xD40C44` | 6.000 | 8.000 | **14.000** | **1.307 / 1.307** | Aprovado (0 falhas) |
+| **E. Policies & States** | `:app` | JVM | `0xE50C45` | 2.500 | 13.500 | **16.000** | **2.781 / 2.781** *(total `:app`)* | Aprovado (0 falhas) |
+| **F. App & Integrity** | `:app` | JVM | `0xF60C46` | 4.000 | 4.000 | **8.000** | *incluído em `:app`* | Aprovado (0 falhas) |
+| **Preços** | `:data:price` | JVM | — | — | — | — | **8 / 8** | Aprovado (0 falhas) |
+| **TOTAL GERAL** | Todos | JVM / Robolectric / Rust | Determinístico | **48.034** | **51.966** | **100.000** | **5.619 / 5.619** (+4 Rust) | **100% Aprovado (0 falhas)** |
+
+- Metodologia, invariantes e reprodução: [`docs/verification/methodology.md`](docs/verification/methodology.md) · Dados brutos em JSON: [`docs/verification/final-report.json`](docs/verification/final-report.json).
+- **Limitações declaradas:** todos os testes automatizados rodam em JVM, Robolectric e Rust host (não em hardware físico com StrongBox/TEE ou leitor biométrico real); testes online na Mainnet (`:data:rpc:mainnetTest`) são separados das suítes offline; contagem de amostras não equivale a auditoria externa independente nem garante ausência absoluta de vulnerabilidades.
+
+---
+
+### Release oficial e assinatura
 
 | Propriedade | Detalhe |
 |---|---|
-| **Release** | [Lock Wallet v5.3.0 (`versionCode 24`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · 29/11/2026 |
+| **Release** | [Lock Wallet `v5.3.0` (`versionCode 24`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · 29/11/2026 |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (API 31+, alvo API 36) |
 | **Modelo de assinatura** | **Chave RSA-4096 offline (PKCS12)** — custodiada exclusivamente pelo mantenedor, ausente do Git, GitHub e CI Secrets; habilita atualizações no lugar verificadas por SHA-256 e pinning de certificado |
 | **APK SHA-256** | `9f20b9e5cc1fa9c985a86072ee600979e9558429f8ea1d3f5297057ad6ccbf14` |
@@ -14,7 +49,7 @@
 | **Licença** | [Apache-2.0](LICENSE) · [NOTICE](NOTICE) |
 
 > [!IMPORTANT]
-> **Assinatura offline e atualizações verificadas:** cada APK oficial da Lock Wallet v5.3.0 é assinado offline com chave **RSA-4096 PKCS12** mantida exclusivamente pelo mantenedor fora do repositório, fora de ferramentas e fora de Secrets de CI. O atualizador interno (`AppUpdater`) só aceita releases HTTPS do repositório oficial com incremento estrito de `versionCode`, conferência SHA-256 em tempo constante e **pinning em tempo constante do certificado SHA-256** acima.
+> **Assinatura offline e atualizações verificadas:** cada APK oficial da Lock Wallet `v5.3.0` é assinado offline com chave **RSA-4096 PKCS12** mantida exclusivamente pelo mantenedor fora do repositório, fora de ferramentas e fora de Secrets de CI. O atualizador interno (`AppUpdater`) só aceita releases HTTPS do repositório oficial com incremento estrito de `versionCode`, conferência SHA-256 em tempo constante e **pinning em tempo constante do certificado SHA-256** acima.
 >
 > **Aviso honesto:** **não houve auditoria externa independente.** O software é fornecido “como está”, sem garantias (veja [LICENSE](LICENSE)). Transações em blockchain são irreversíveis — comece sempre com valores pequenos.
 
@@ -78,7 +113,7 @@ Detalhes completos: [`SECURITY.md`](SECURITY.md), [`docs/architecture.md`](docs/
 
 ### Instalação e verificação
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.3.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
 2. Confira a integridade do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256
@@ -124,46 +159,12 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 
 ---
 
-## Security Verification
-
-A **Lock Wallet** inclui o motor reproduzível **LOCK WALLET — SECURITY VERIFICATION ENGINE** executando testes unitários, fuzzing determinístico e verificação baseada em propriedades em 6 domínios críticos no GitHub Actions (`ubuntu-24.04`).
-
-![Curva cumulativa de verificação de segurança — Lock Wallet](docs/verification/verification-curve.svg)
-
-| Métrica verificada | Resultado observado |
-|---|---|
-| **Commit verificado** | [`6c5ea80cbbe4cf949b8346938c2337685f64ff51`](https://github.com/ChristopherKirstusCamargo/LockWallet/commit/6c5ea80cbbe4cf949b8346938c2337685f64ff51) (`2026-11-29T14:58:16Z`) |
-| **Testes JUnit / Robolectric** | **5.619 executados · 5.619 aprovados · 0 falhas · 0 pulados** (`254,326 s`) |
-| **Testes nativos Rust (`privacy-ring`)** | **4 executados · 4 aprovados · 0 falhas** |
-| **Amostras da campanha** | **100.000 verificadas** (**48.034** *fuzz samples* + **51.966** *property ops*, `104.778 ms`) |
-| **Execuções no GitHub Actions** | [CI Run `46274803001`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/runs/46274803001) · [Verification Campaign Run `46274802834`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/runs/46274802834) |
-
-<details>
-<summary>Detalhamento por domínio (100.000 amostras) e por módulo JUnit (5.619 testes)</summary>
-
-| Domínio / Módulo | Ambiente | Semente | Fuzzing | Propriedades | Total verificado | JUnit módulo |
-|---|---|---:|---:|---:|---:|---:|
-| **A. Cryptography** (`:core:crypto`) | JVM | `0xA10C41` | 13.000 | 7.000 | **20.000** | 216 / 216 |
-| **B. Custody & Auth** (`:custody:local`) | Robolectric | `0xB20C42` | 9.334 | 10.666 | **20.000** | 472 / 472 |
-| **C. Solana & TX Integrity** (`:core:solana`) | JVM | `0xC30C43` | 13.200 | 8.800 | **22.000** | 835 / 835 |
-| **D. RPC Communication** (`:data:rpc`) | JVM | `0xD40C44` | 6.000 | 8.000 | **14.000** | 1.307 / 1.307 |
-| **E. Policies & States** (`:app`) | JVM | `0xE50C45` | 2.500 | 13.500 | **16.000** | 2.781 / 2.781 (`:app` total) |
-| **F. App & Integrity** (`:app`) | JVM | `0xF60C46` | 4.000 | 4.000 | **8.000** | *incluído em `:app`* |
-| **Preços** (`:data:price`) | JVM | — | — | — | — | 8 / 8 |
-
-</details>
-
-- Metodologia, invariantes e reprodução: [`docs/verification/methodology.md`](docs/verification/methodology.md) · Dados brutos em JSON: [`docs/verification/final-report.json`](docs/verification/final-report.json).
-- **Limitações declaradas:** todos os testes automatizados rodam em JVM, Robolectric e Rust host (não em hardware físico com StrongBox/TEE ou leitor biométrico real); testes online na Mainnet (`:data:rpc:mainnetTest`) são separados das suítes offline; contagem de amostras não equivale a auditoria externa nem garante ausência de vulnerabilidades.
-
----
-
 ## English
 
 **Lock Wallet** is a self-custody Solana-only wallet for Android (API 31+), engineered around fail-closed security, transparent transaction verification, and a monochrome Liquid Glass interface.
 
 - **Key principles:** Solana Mainnet only; zero blind signing (closed instruction allowlist + mandatory simulation + SHA-256 hash binding inside custody); zero backend, telemetry, or logs; native staking only; monochrome Liquid Glass UI with WCAG-tested contrast and coherent odometer digit animations.
-- **Offline signing key & verified updates:** Official v5.3.0 releases are signed offline with an **RSA-4096 PKCS12 key** kept strictly outside Git, GitHub repositories, and CI Secrets. The built-in `AppUpdater` downloads over HTTPS only from pinned GitHub origins and enforces strict `longVersionCode` anti-downgrade, `packageName` matching, and constant-time SHA-256 digest and signing-certificate pinning via `PackageInstaller.Session`.
+- **Offline signing key & verified updates:** Official `v5.3.0` releases are signed offline with an **RSA-4096 PKCS12 key** kept strictly outside Git, GitHub repositories, and CI Secrets. The built-in `AppUpdater` downloads over HTTPS only from pinned GitHub origins and enforces strict `longVersionCode` anti-downgrade, `packageName` matching, and constant-time SHA-256 digest and signing-certificate pinning via `PackageInstaller.Session`.
 - **Core features:** BIP-39 (12/24 words) and private-key/JSON import, layered local vault (Argon2id 64 MiB + AES-256-GCM + Android Keystore/StrongBox KEK), consolidated SOL & SPL/Token-2022 send screen with quick fractions (`25%`/`50%`/`75%`/`Max`), **Envio Relâmpago (Carga Rápida)** fast transfer flow restricted to trusted addresses with PIN+biometric setup, mandatory persistent dual-clock 1-hour onboarding cooldown, isolated Compute Budget priority multipliers (`2x`–`5x`), biometric per-transfer authorization (or PIN capped strictly at `0.5 SOL` without biometrics), native staking with live-verified curated validators, confidential SOL balance (Default Ring via user-configured Helius endpoint), optional send protections, encrypted `.lwrp` Recovery Package, sanitized animated GIF profile photos, and Security Center.
-- **Verification & honest disclaimer:** Backed by **5,619 JUnit/Robolectric tests**, **4 Rust tests**, and the deterministic **100,000-sample** [Security Verification Campaign](docs/verification/final-report.json) on commit `6c5ea80c`. **No independent external security audit has been performed.** Start with small amounts.
+- **Verification & honest disclaimer:** **100% passed (0 failures)** across **5,619 JUnit/Robolectric tests**, **4 Rust tests**, and the deterministic **100,000-sample** [Security Verification Campaign](docs/verification/final-report.json) on commit `6c5ea80c`. **No independent external security audit has been performed.** Start with small amounts.
 - **Security & License:** Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md). Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE).
