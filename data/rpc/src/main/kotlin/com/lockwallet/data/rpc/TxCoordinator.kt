@@ -138,22 +138,6 @@ class PreparedTx internal constructor(
 class TxCoordinator(private val net: NetworkManager, private val journal: TxJournal, private val now: () -> Long = System::currentTimeMillis) {
     private val enc = Base64.getEncoder()
 
-    companion object {
-        /** Rent the public wallet may fund for protocol accounts in one confidential operation (0.01 SOL). */
-        const val PRIVACY_RENT_ALLOWANCE = 10_000_000L
-        /** Micro-lamports per compute unit. Floor keeps landing when fee markets report 0; cap bounds cost. */
-        const val PRICE_FLOOR = 20_000L
-        const val PRICE_CAP = 2_000_000L
-        /** Ceiling of the priority fee on traditional wallet transactions: 0.001 SOL. */
-        const val MAX_OWN_PRIORITY = 1_000_000L
-        /** Ceiling of the priority fee on Envio Relâmpago transactions: 0.005 SOL (matches TransactionAnalyzer.MAX_PRIORITY_LAMPORTS). */
-        const val MAX_LIGHTNING_PRIORITY = 5_000_000L
-        /** Limit used when the probe simulation does not report consumed units. */
-        const val DEFAULT_UNITS = 200_000L
-        /** Fixed limit for a plain SOL transfer (system transfer + 2 compute-budget instructions ≈ 450 CU). */
-        const val SOL_TRANSFER_UNITS = 1_500L
-    }
-
     fun pendingFor(wallet: SolanaPublicKey): TxRecord? =
         journal.all().lastOrNull { it.wallet == wallet.toBase58() && it.cluster == net.config.cluster && it.unresolved }
 
@@ -190,16 +174,67 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
     ): ComputeBudget {
         require(unitLimit in 1..com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS)
         val fees = net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) }
+        return computeLightningBudgetFromFees(unitLimit, fees, multiplier)
+    }
+
+    /**
+     * Queries recent prioritization fees once and computes exact isolated budgets for all four
+     * Envio Relâmpago multipliers (2x..5x) from the same snapshot so fee comparisons are monotonic.
+     */
+    fun lightningBudgetsForAll(
+        unitLimit: Long,
+        writable: List<SolanaPublicKey>,
+    ): Map<LightningMultiplier, ComputeBudget> {
+        require(unitLimit in 1..com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS)
+        val fees = net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) }
+        return LightningMultiplier.entries.associateWith { m ->
+            computeLightningBudgetFromFees(unitLimit, fees, m)
+        }
+    }
+
+    private fun computeLightningBudgetFromFees(
+        unitLimit: Long,
+        fees: List<Long>,
+        multiplier: LightningMultiplier,
+    ): ComputeBudget {
         val nz = fees.filter { it > 0 }.sorted()
         val p75 = if (nz.isEmpty()) 0L else nz[minOf(nz.size * 3 / 4, nz.size - 1)]
         val referencePrice = p75.coerceIn(PRICE_FLOOR, PRICE_CAP)
-        val multiplied = java.math.BigInteger.valueOf(referencePrice)
-            .multiply(java.math.BigInteger.valueOf(multiplier.factor.toLong()))
-        val maxPrice = java.math.BigInteger.valueOf(MAX_LIGHTNING_PRIORITY)
-            .multiply(java.math.BigInteger.valueOf(1_000_000L))
-            .divide(java.math.BigInteger.valueOf(unitLimit))
-        val clamped = multiplied.min(maxPrice).longValueExact()
-        return ComputeBudget(unitLimit, clamped)
+        return budgetAtReferencePrice(unitLimit, referencePrice, multiplier)
+    }
+
+    companion object {
+        /** Rent the public wallet may fund for protocol accounts in one confidential operation (0.01 SOL). */
+        const val PRIVACY_RENT_ALLOWANCE = 10_000_000L
+        /** Micro-lamports per compute unit. Floor keeps landing when fee markets report 0; cap bounds cost. */
+        const val PRICE_FLOOR = 20_000L
+        const val PRICE_CAP = 2_000_000L
+        /** Ceiling of the priority fee on traditional wallet transactions: 0.001 SOL. */
+        const val MAX_OWN_PRIORITY = 1_000_000L
+        /** Ceiling of the priority fee on Envio Relâmpago transactions: 0.005 SOL (matches TransactionAnalyzer.MAX_PRIORITY_LAMPORTS). */
+        const val MAX_LIGHTNING_PRIORITY = 5_000_000L
+        /** Limit used when the probe simulation does not report consumed units. */
+        const val DEFAULT_UNITS = 200_000L
+        /** Fixed limit for a plain SOL transfer (system transfer + 2 compute-budget instructions ≈ 450 CU). */
+        const val SOL_TRANSFER_UNITS = 1_500L
+
+        /** Minimum-floor budgets when live RPC prioritization quotes have not loaded yet. */
+        fun floorLightningBudgets(unitLimit: Long = SOL_TRANSFER_UNITS): Map<LightningMultiplier, ComputeBudget> =
+            LightningMultiplier.entries.associateWith { m -> budgetAtReferencePrice(unitLimit, PRICE_FLOOR, m) }
+
+        private fun budgetAtReferencePrice(
+            unitLimit: Long,
+            referencePrice: Long,
+            multiplier: LightningMultiplier,
+        ): ComputeBudget {
+            val multiplied = java.math.BigInteger.valueOf(referencePrice)
+                .multiply(java.math.BigInteger.valueOf(multiplier.factor.toLong()))
+            val maxPrice = java.math.BigInteger.valueOf(MAX_LIGHTNING_PRIORITY)
+                .multiply(java.math.BigInteger.valueOf(1_000_000L))
+                .divide(java.math.BigInteger.valueOf(unitLimit))
+            val clamped = multiplied.min(maxPrice).longValueExact()
+            return ComputeBudget(unitLimit, clamped)
+        }
     }
 
     private fun writableKeys(ixs: List<Instruction>, payer: SolanaPublicKey) =
@@ -302,14 +337,36 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         // cannot under-report what the message can cost. Unpriceable layout ⇒ refuse to prepare.
         val localFee = V1MessageFee.maxFeeLamports(message)
             ?: throw RpcException(RpcException.Kind.RPC_ERROR, "orçamento da operação confidencial não pôde ser calculado localmente")
-        val rpcFee = net.withFallback { it.getFeeForMessage(message) }
+        // Dual-RPC independent verification (LW-RT-06.1): both primary and an independent secondary endpoint
+        // must confirm fee bounds, clean execution, and bounded public-wallet lamport loss.
+        val primary = net.primary()
+        val secondary = net.secondaryOrNull()
+            ?: throw RpcException(RpcException.Kind.TRANSPORT, "confirmação independente indisponível para operação confidencial")
+        val primaryFee = primary.getFeeForMessage(message)
             ?: throw RpcException(RpcException.Kind.RPC_ERROR, "taxa de rede indisponível")
-        val fee = maxOf(rpcFee.coerceAtLeast(0L), localFee)
+        val secondaryFee = secondary.getFeeForMessage(message)
+            ?: throw RpcException(RpcException.Kind.RPC_ERROR, "taxa secundária indisponível")
+        val fee = maxOf(localFee, primaryFee.coerceAtLeast(0L), secondaryFee.coerceAtLeast(0L))
         if (fee > MAX_OWN_PRIORITY + 5_000L) {
             throw RpcException(RpcException.Kind.RPC_ERROR, "taxa da operação confidencial excede o limite")
         }
-        val before = net.withFallback { it.getBalance(wallet) }
-        val simulation = net.withFallback { it.simulate(WireTransaction.unsignedV1(message), listOf(wallet)) }
+        val unsignedTx = WireTransaction.unsignedV1(message)
+        verifyPrivacySimulation(primary, wallet, unsignedTx, operation, amountLamports, fee)
+        verifyPrivacySimulation(secondary, wallet, unsignedTx, operation, amountLamports, fee)
+        if (net.config.cluster != cluster) throw RpcException(RpcException.Kind.WRONG_NETWORK, "rede alterada")
+        return PreparedPrivacyTx(wallet, cluster, message, operation, summary, publicCounterparty, amountLamports, fee, lastValidBlockHeight)
+    }
+
+    private fun verifyPrivacySimulation(
+        client: RpcClient,
+        wallet: SolanaPublicKey,
+        unsignedTx: ByteArray,
+        operation: String,
+        amountLamports: Long,
+        fee: Long,
+    ) {
+        val beforeSnap = client.getBalanceSnapshot(wallet)
+        val simulation = client.simulateSnapshot(unsignedTx, listOf(wallet), minContextSlot = beforeSnap.slot).value
         if (simulation.err != null || simulation.accounts.size != 1 || simulation.unitsConsumed == null) {
             throw RpcException(RpcException.Kind.RPC_ERROR, "simulação da operação confidencial recusada")
         }
@@ -318,11 +375,9 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         val after = simulation.accounts.first()?.lamports
             ?: throw RpcException(RpcException.Kind.MALFORMED, "simulação sem o saldo resultante da carteira")
         val allowed = (if (operation == "deposit_sol") amountLamports else 0L) + fee + PRIVACY_RENT_ALLOWANCE
-        if (before - after > allowed) {
+        if (beforeSnap.value - after > allowed) {
             throw RpcException(RpcException.Kind.RPC_ERROR, "a operação confidencial retiraria mais SOL do que o revisado")
         }
-        if (net.config.cluster != cluster) throw RpcException(RpcException.Kind.WRONG_NETWORK, "rede alterada")
-        return PreparedPrivacyTx(wallet, cluster, message, operation, summary, publicCounterparty, amountLamports, fee, lastValidBlockHeight)
     }
 
     fun stillValidPrivacy(p: PreparedPrivacyTx): Boolean = try {

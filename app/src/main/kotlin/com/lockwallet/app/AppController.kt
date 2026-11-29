@@ -194,9 +194,26 @@ class AppController(
         private set
     var compactAmounts by mutableStateOf(prefs.compactAmounts)
         private set
-    init { com.lockwallet.app.ui.Compact.enabled = prefs.compactAmounts }
+    var languageTag by mutableStateOf(prefs.languageTag)
+        private set
+    init {
+        com.lockwallet.app.ui.Compact.enabled = prefs.compactAmounts
+        if (prefs.languageTag != null) com.lockwallet.app.ui.I18n.applyLanguage(prefs.languageTag, null)
+    }
     fun setCompactAmountsPref(on: Boolean) { prefs.compactAmounts = on; compactAmounts = on; com.lockwallet.app.ui.Compact.enabled = on }
     fun setAnimationsPref(on: Boolean) { prefs.animations = on; animations = on; com.lockwallet.app.ui.Motion.enabled = on }
+    fun setLanguagePref(tag: String?, context: android.content.Context? = null) {
+        val normalized = com.lockwallet.app.ui.AppLanguage.fromTag(tag)?.tag
+        prefs.languageTag = normalized
+        languageTag = normalized
+        com.lockwallet.app.ui.I18n.applyLanguage(normalized, context)
+    }
+
+    /** Optional contextual biometric authenticator wired by MainActivity (passes recipient & amount into PromptInfo). */
+    var biometricWithContext: (suspend (Cipher, String, String, String?) -> Boolean)? = null
+    /** Recorded last contextual prompt subtitle/description for Envio Relâmpago (verified in tests). */
+    var lastLightningPromptContext: Pair<String, String>? = null
+        internal set
 
     var profilePhotoRevision by mutableStateOf(0)
         private set
@@ -410,6 +427,21 @@ class AppController(
         go(Screen.Authorize(AuthPurpose.SetLightningMultiplier(m)))
     }
 
+    /**
+     * Persists a new Envio Relâmpago multiplier inside an already-authorized Lightning settings session
+     * (PIN + Biometric already verified on entry) without navigating away or clearing authorization (§3.1–3.3).
+     */
+    fun setLightningMultiplierInSettings(m: com.lockwallet.data.rpc.LightningMultiplier) {
+        if (!lightningSettingsAuthorized) {
+            requestSetLightningMultiplier(m)
+            return
+        }
+        launchOp {
+            io { chain.applyLightningMultiplier(m) }
+            chain.refreshLightningAllEstimates(chain.lightningSelectedDest)
+        }
+    }
+
     /** True when Envio Relâmpago can authorize transfers directly via hardware-backed biometrics (no PIN per tx). */
     val lightningBiometricReady: Boolean get() = bioCapable && bioEnabled && canUseBiometric
 
@@ -433,6 +465,14 @@ class AppController(
     }
 
     private suspend fun authorizeLightningWithBiometric(walletId: String) {
+        val p = chain.lightningPrepared ?: run { error = "Prepare a transferência antes de confirmar."; return }
+        val dest = chain.lightningSelectedDest ?: run { error = "Destinatário inválido."; return }
+        val trusted = chain.lightningPolicy.trustedAddress(dest) ?: run { error = "O destinatário não consta nos Endereços confiáveis."; return }
+        val amountLamports = p.intent.amountUnits ?: 0L
+        val feeLamports = p.feeLamports ?: 0L
+        val promptSub = "${com.lockwallet.app.ui.Fmt.sol(amountLamports)} SOL → ${trusted.label}"
+        val promptDesc = "${com.lockwallet.app.ui.groupedAddress(dest)}\nTaxa: ${com.lockwallet.app.ui.Fmt.sol(feeLamports)} SOL"
+        lastLightningPromptContext = promptSub to promptDesc
         val requestEpoch = lifecycleEpoch
         val t = try {
             io { provider.beginBiometricUnlock(walletId) }
@@ -447,7 +487,9 @@ class AppController(
             }
             return
         }
-        if (!biometric(t.cipher, S.PROMPT_LIGHTNING_SEND)) {
+        val approved = biometricWithContext?.invoke(t.cipher, S.PROMPT_LIGHTNING_SEND, promptSub, promptDesc)
+            ?: biometric(t.cipher, S.PROMPT_LIGHTNING_SEND)
+        if (!approved) {
             error = S.BIO_CANCELLED
             return
         }
@@ -490,17 +532,22 @@ class AppController(
     /**
      * “Bloquear agora” is an explicit emergency action: the session closes immediately and the
      * authenticated biometric policy is changed to PIN-only until the next correct PIN.
-     * Persist after any in-flight operation so a late completion cannot undo the lockdown.
+     * Bounds the wait on any in-flight operation (BF-11) and fails closed until persisted.
      */
     private fun lockAndRequirePin() {
         if (manualLockPersisting) return
         manualLockPersisting = true
         finalizingManualLock = true
+        manualLockFailClosed = true
+        bioReady = false
         lockNow()
         scope.launch {
             try {
-                while (busy) kotlinx.coroutines.delay(16)
+                kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                    while (busy) kotlinx.coroutines.delay(16)
+                }
                 io { provider.biometricLockdown() }
+                manualLockFailClosed = false
             } catch (_: Exception) {
                 // Fail closed in this process even if a subsequent gate refresh still reports READY.
                 manualLockFailClosed = true
@@ -876,39 +923,59 @@ class AppController(
             }
             is AuthPurpose.AddLightningAddress -> {
                 s.close()
+                var opError: String? = null
                 try {
                     chain.applyAddLightningAddress(purpose.address, purpose.label)
-                } finally {
-                    lightningSettingsAuthorized = true
-                    go(Screen.Settings(SettingsSection.LIGHTNING))
+                } catch (e: ChainModel.UserError) {
+                    opError = e.message
+                } catch (e: Exception) {
+                    opError = S.UNEXPECTED
                 }
+                lightningSettingsAuthorized = true
+                go(Screen.Settings(SettingsSection.LIGHTNING))
+                if (opError != null) error = opError
             }
             is AuthPurpose.RenameLightningAddress -> {
                 s.close()
+                var opError: String? = null
                 try {
-                    chain.applyRenameLightningAddress(purpose.address, purpose.label)
-                } finally {
-                    lightningSettingsAuthorized = true
-                    go(Screen.Settings(SettingsSection.LIGHTNING))
+                    io { chain.applyRenameLightningAddress(purpose.address, purpose.label) }
+                } catch (e: ChainModel.UserError) {
+                    opError = e.message
+                } catch (e: Exception) {
+                    opError = S.UNEXPECTED
                 }
+                lightningSettingsAuthorized = true
+                go(Screen.Settings(SettingsSection.LIGHTNING))
+                if (opError != null) error = opError
             }
             is AuthPurpose.RemoveLightningAddress -> {
                 s.close()
+                var opError: String? = null
                 try {
-                    chain.applyRemoveLightningAddress(purpose.address)
-                } finally {
-                    lightningSettingsAuthorized = true
-                    go(Screen.Settings(SettingsSection.LIGHTNING))
+                    io { chain.applyRemoveLightningAddress(purpose.address) }
+                } catch (e: ChainModel.UserError) {
+                    opError = e.message
+                } catch (e: Exception) {
+                    opError = S.UNEXPECTED
                 }
+                lightningSettingsAuthorized = true
+                go(Screen.Settings(SettingsSection.LIGHTNING))
+                if (opError != null) error = opError
             }
             is AuthPurpose.SetLightningMultiplier -> {
                 s.close()
+                var opError: String? = null
                 try {
-                    chain.applyLightningMultiplier(purpose.multiplier)
-                } finally {
-                    lightningSettingsAuthorized = true
-                    go(Screen.Settings(SettingsSection.LIGHTNING))
+                    io { chain.applyLightningMultiplier(purpose.multiplier) }
+                } catch (e: ChainModel.UserError) {
+                    opError = e.message
+                } catch (e: Exception) {
+                    opError = S.UNEXPECTED
                 }
+                lightningSettingsAuthorized = true
+                go(Screen.Settings(SettingsSection.LIGHTNING))
+                if (opError != null) error = opError
             }
             is AuthPurpose.LightningSign -> chain.signLightningAndSubmit(s, pinOnlyMode = true)
             is AuthPurpose.Sign -> chain.signAndSubmit(s)

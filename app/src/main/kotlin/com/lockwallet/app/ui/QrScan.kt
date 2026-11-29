@@ -38,9 +38,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 @Composable
 fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose: () -> Unit) {
-    val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val done = AtomicBoolean(false)
+    val done = androidx.compose.runtime.remember { AtomicBoolean(false) }
+    val disposed = androidx.compose.runtime.remember { AtomicBoolean(false) }
+    val boundProvider = androidx.compose.runtime.remember { java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>(null) }
     val executor = androidx.compose.runtime.remember { Executors.newSingleThreadExecutor() }
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
       androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp))) {
@@ -49,25 +50,32 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
             val future = ProcessCameraProvider.getInstance(c)
             future.addListener({
                 val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
+                if (disposed.get()) {
+                    runCatching { provider.unbindAll() }
+                    return@addListener
+                }
+                boundProvider.set(provider)
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 val reader = QRCodeReader()
                 val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))
                 analysis.setAnalyzer(executor) { img ->
                     try {
-                        if (done.get()) return@setAnalyzer
+                        if (done.get() || disposed.get()) return@setAnalyzer
                         val plane = img.planes[0]
                         val buf = plane.buffer
                         val data = ByteArray(buf.remaining()).also { buf.get(it) }
                         val src = PlanarYUVLuminanceSource(data, plane.rowStride, img.height, 0, 0, img.width, img.height, false)
                         val text = try { reader.decode(BinaryBitmap(HybridBinarizer(src)), hints).text } catch (_: ReaderException) { null } finally { reader.reset() }
-                        if (text != null && done.compareAndSet(false, true)) {
+                        if (text != null && !disposed.get() && done.compareAndSet(false, true)) {
                             val r = SolanaUri.parse(text)
                             ContextCompat.getMainExecutor(c).execute {
-                                when (r) {
-                                    is SolanaUri.Result.Address -> onAddress(r.key.toBase58())
-                                    SolanaUri.Result.TransactionRequest -> onMessage(S.QR_TX_REQUEST)
-                                    SolanaUri.Result.Invalid -> onMessage(S.QR_INVALID)
+                                if (!disposed.get()) {
+                                    when (r) {
+                                        is SolanaUri.Result.Address -> onAddress(r.key.toBase58())
+                                        SolanaUri.Result.TransactionRequest -> onMessage(S.QR_TX_REQUEST)
+                                        SolanaUri.Result.Invalid -> onMessage(S.QR_INVALID)
+                                    }
                                 }
                             }
                         }
@@ -76,8 +84,13 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
                 }
                 runCatching {
                     provider.unbindAll()
-                    provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                }.onFailure { ContextCompat.getMainExecutor(c).execute { onMessage(S.QR_CAMERA_FAILED) } }
+                    if (!disposed.get()) {
+                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    }
+                    if (disposed.get()) provider.unbindAll()
+                }.onFailure {
+                    if (!disposed.get()) ContextCompat.getMainExecutor(c).execute { onMessage(S.QR_CAMERA_FAILED) }
+                }
             }, ContextCompat.getMainExecutor(c))
             view
         }, modifier = Modifier.fillMaxWidth().height(300.dp))
@@ -97,8 +110,9 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
     }
     DisposableEffect(Unit) {
         onDispose {
+            disposed.set(true)
             done.set(true)
-            runCatching { ProcessCameraProvider.getInstance(ctx).get().unbindAll() }
+            boundProvider.getAndSet(null)?.let { p -> runCatching { p.unbindAll() } }
             executor.shutdown()
         }
     }

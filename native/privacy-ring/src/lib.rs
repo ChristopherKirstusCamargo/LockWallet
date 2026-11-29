@@ -61,6 +61,8 @@ struct Prepared {
     operation: Operation,
     amount: u64,
     counterparty: String,
+    /// Canonical 97-byte Base58 shielded recipient for TransferSol; None for public operations.
+    shielded_counterparty: Option<String>,
     /// The destination exactly as the user typed it (shielded address for private transfers).
     typed_counterparty: Option<String>,
     message: Vec<u8>,
@@ -73,6 +75,7 @@ impl Drop for Prepared {
         // freed heap pages after approval, replacement, or session close.
         self.message.zeroize();
         self.counterparty.zeroize();
+        self.shielded_counterparty.zeroize();
         self.typed_counterparty.zeroize();
         self.amount = 0;
     }
@@ -174,11 +177,91 @@ fn scan_sol(wallet: &WalletContext, rpc_url: &str) -> Result<(u64, usize), Strin
     Ok((balance, count))
 }
 
+fn is_v1_writable(v1: &solana_message::v1::Message, index: usize) -> bool {
+    let total = v1.account_keys.len();
+    if index >= total {
+        return false;
+    }
+    let num_sig = v1.header.num_required_signatures as usize;
+    let ro_sig = v1.header.num_readonly_signed_accounts as usize;
+    let ro_unsig = v1.header.num_readonly_unsigned_accounts as usize;
+    if index < num_sig {
+        index < num_sig.saturating_sub(ro_sig)
+    } else {
+        index < total.saturating_sub(ro_unsig)
+    }
+}
+
+fn validate_v1_semantics(
+    v1: &solana_message::v1::Message,
+    wallet_pubkey: [u8; 32],
+    operation: Operation,
+    amount: u64,
+    counterparty: &str,
+    shielded_counterparty: Option<&str>,
+) -> Result<(), String> {
+    if v1.header.num_required_signatures != 1
+        || v1.account_keys.first().map(|key| key.to_bytes()) != Some(wallet_pubkey)
+    {
+        return Err("A mensagem não pertence ao único signatário/pagador autorizado da carteira".to_owned());
+    }
+    if v1.config.priority_fee.unwrap_or(0) > 1_000_000 {
+        return Err("Taxa de prioridade V1 excede o teto permitido".to_owned());
+    }
+    if v1.instructions.len() != 1 {
+        return Err("A mensagem confidencial deve conter exatamente uma instrução do Shielded Pool".to_owned());
+    }
+    let ix = &v1.instructions[0];
+    let prog = v1.account_keys.get(ix.program_id_index as usize)
+        .ok_or_else(|| "Índice de programa inválido na mensagem V1".to_owned())?;
+    if prog.to_bytes() != PROGRAM_ID_PUBKEY.to_bytes() {
+        return Err("Instrução confidencial aponta para programa não autorizado".to_owned());
+    }
+    match operation {
+        Operation::DepositSol => {
+            let expected_tree = pda::tree(0).to_bytes();
+            let tree_writable = ix.accounts.iter().any(|&idx| {
+                let i = idx as usize;
+                v1.account_keys.get(i).map(|k| k.to_bytes()) == Some(expected_tree) && is_v1_writable(v1, i)
+            });
+            if !tree_writable {
+                return Err("Árvore padrão ausente ou somente-leitura na mensagem de depósito".to_owned());
+            }
+            let amount_bytes = amount.to_le_bytes();
+            if !ix.data.windows(amount_bytes.len()).any(|w| w == amount_bytes) {
+                return Err("Valor de depósito divergente nos dados da instrução V1".to_owned());
+            }
+        }
+        Operation::WithdrawSol => {
+            let expected_dest = Address::from_str(counterparty)
+                .map_err(|_| "Endereço público de retirada inválido".to_owned())?;
+            let dest_writable = ix.accounts.iter().any(|&idx| {
+                let i = idx as usize;
+                v1.account_keys.get(i) == Some(&expected_dest) && is_v1_writable(v1, i)
+            });
+            if !dest_writable {
+                return Err("Conta pública de destino ausente ou somente-leitura na retirada".to_owned());
+            }
+        }
+        Operation::TransferSol => {
+            let shielded_str = shielded_counterparty
+                .ok_or_else(|| "Identidade confidencial completa ausente na transferência".to_owned())?;
+            let parsed = ShieldedAddress::from_str(shielded_str)
+                .map_err(|_| "Identidade confidencial inválida na revisão".to_owned())?;
+            if parsed.to_string() != shielded_str {
+                return Err("Identidade confidencial fora do formato canônico".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn save_prepared(
     wallet: &mut WalletContext,
     operation: Operation,
     amount: u64,
     counterparty: String,
+    shielded_counterparty: Option<String>,
     typed_counterparty: Option<String>,
     message: solana_message::VersionedMessage,
     last_valid_block_height: u64,
@@ -187,14 +270,14 @@ fn save_prepared(
         solana_message::VersionedMessage::V1(v1) => v1,
         _ => return Err("O SDK não produziu uma mensagem Solana V1".to_owned()),
     };
-    // In Solana messages the first account key is the fee payer. The
-    // Default Ring submission requires exactly one signer, and that first
-    // key must be the currently PIN-authorized wallet.
-    if v1.header.num_required_signatures != 1 ||
-        v1.account_keys.first().map(|key| key.to_bytes()) != Some(wallet.public_key)
-    {
-        return Err("A mensagem não pertence ao único signatário/pagador autorizado da carteira".to_owned());
-    }
+    validate_v1_semantics(
+        v1,
+        wallet.public_key,
+        operation,
+        amount,
+        &counterparty,
+        shielded_counterparty.as_deref(),
+    )?;
     let bytes = message.serialize();
     if bytes.is_empty() || bytes.len() + 64 > 4_096 {
         return Err("A mensagem excede o limite do Default Ring".to_owned());
@@ -203,6 +286,7 @@ fn save_prepared(
         operation,
         amount,
         counterparty,
+        shielded_counterparty,
         typed_counterparty,
         message: bytes.clone(),
         last_valid_block_height,
@@ -261,6 +345,7 @@ fn prepare_deposit_sol(
         wallet, Operation::DepositSol, amount,
         bs58::encode(wallet.public_key).into_string(),
         None,
+        None,
         message, last_valid_block_height,
     )
 }
@@ -275,6 +360,7 @@ fn prepare_private_sol(
     if amount == 0 {
         return Err("Informe um valor maior que zero".to_owned());
     }
+    let trimmed = recipient.trim();
     let client = make_client(rpc_url)?;
     let payer = Address::new_from_array(wallet.public_key);
     let slot = client.rpc().get_slot()
@@ -295,28 +381,39 @@ fn prepare_private_sol(
         .map_err(|_| "Não foi possível preparar os UTXOs para gasto".to_owned())?;
     let settlement_transfers: Vec<TransactInterfaceTransferAccounts>;
     let review_counterparty: String;
+    let review_shielded: Option<String>;
     let review_typed: Option<String>;
     match operation {
         Operation::TransferSol => {
-            let shielded = ShieldedAddress::from_str(recipient)
+            let shielded = ShieldedAddress::from_str(trimmed)
                 .map_err(|_| "Endereço confidencial de destino inválido".to_owned())?;
+            let canonical = shielded.to_string();
+            if canonical != trimmed {
+                return Err("Endereço confidencial de destino fora do formato canônico".to_owned());
+            }
             let public_address = shielded.solana_address()
                 .map_err(|_| "Endereço confidencial de destino inválido".to_owned())?;
             transaction.transfer_sol(&shielded, amount)
                 .map_err(|_| "Não foi possível construir a transferência confidencial".to_owned())?;
             settlement_transfers = Vec::new();
             review_counterparty = public_address.to_string();
-            // What the user typed (shielded), so the review can show it verbatim.
-            review_typed = Some(shielded.to_string());
+            review_shielded = Some(canonical);
+            // Exact canonical shielded string entered by the user.
+            review_typed = Some(trimmed.to_owned());
         }
         Operation::WithdrawSol => {
-            let destination = Address::from_str(recipient)
+            let destination = Address::from_str(trimmed)
                 .map_err(|_| "Endereço Solana de destino inválido".to_owned())?;
+            let canonical_dest = destination.to_string();
+            if canonical_dest != trimmed {
+                return Err("Endereço Solana de destino fora do formato canônico".to_owned());
+            }
             let settlement = transaction.withdraw_to(SOL_MINT, amount, destination, None)
                 .map_err(|_| "Não foi possível construir a retirada pública".to_owned())?;
             settlement_transfers = vec![settlement];
-            review_counterparty = destination.to_string();
-            review_typed = Some(destination.to_string());
+            review_counterparty = canonical_dest;
+            review_shielded = None;
+            review_typed = Some(trimmed.to_owned());
         }
         Operation::DepositSol => return Err("Operação inválida".to_owned()),
     }
@@ -332,7 +429,7 @@ fn prepare_private_sol(
         .map_err(|_| "O provador TEE ou o indexador Helius não concluiu a prova; nada foi assinado".to_owned())?;
 
     save_prepared(
-        wallet, operation, amount, review_counterparty, review_typed,
+        wallet, operation, amount, review_counterparty, review_shielded, review_typed,
         unsigned.message, unsigned.last_valid_block_height,
     )
 }
@@ -341,13 +438,14 @@ fn prepared_review(wallet: &mut WalletContext) -> Result<String, String> {
     let prepared = wallet.prepared.as_ref().ok_or_else(|| "Nenhuma operação preparada".to_owned())?;
     let visibility = match prepared.operation {
         Operation::DepositSol => "Público: endereço, ativo e valor visíveis",
-        Operation::TransferSol => "Confidencial: ativo e valor ocultos; endereço público",
+        Operation::TransferSol => "Confidencial: ativo e valor ocultos; identidade de 97 bytes verificada",
         Operation::WithdrawSol => "Retirada pública: endereço, ativo e valor visíveis",
     };
     serde_json::to_string(&json!({
         "operation": prepared.operation.as_str(),
         "amountLamports": prepared.amount,
         "counterparty": prepared.counterparty,
+        "shieldedCounterparty": prepared.shielded_counterparty,
         "counterpartyTyped": prepared.typed_counterparty,
         "visibility": visibility,
         "lastValidBlockHeight": prepared.last_valid_block_height,
@@ -670,6 +768,7 @@ mod tests {
             operation: Operation::TransferSol,
             amount: 250_000_000,
             counterparty: "shielded-destination".to_owned(),
+            shielded_counterparty: Some("shielded-destination".to_owned()),
             typed_counterparty: Some("shielded-destination".to_owned()),
             message: message.clone(),
             last_valid_block_height: 99,
@@ -693,6 +792,7 @@ mod tests {
             operation: Operation::DepositSol,
             amount: 500_000_000,
             counterparty: "wallet".to_owned(),
+            shielded_counterparty: None,
             typed_counterparty: None,
             message: vec![0x81, 1],
             last_valid_block_height: 100,
@@ -705,5 +805,86 @@ mod tests {
             Ok(())
         }).expect("session remains active");
         lock_wallets().expect("wallet map").remove(&handle);
+    }
+
+    #[test]
+    fn v1_semantic_guard_rejects_unauthorized_program_and_missing_destination() {
+        let (wallet, pk) = fixture_wallet();
+        let payer = Address::new_from_array(pk);
+        let rogue_prog = Address::new_from_array([99u8; 32]);
+        let official_prog = Address::new_from_array(PROGRAM_ID_PUBKEY.to_bytes());
+        let dest = Address::new_from_array([42u8; 32]);
+        let other = Address::new_from_array([43u8; 32]);
+        let header = solana_message::MessageHeader {
+            num_required_signatures: 1,
+            num_readonly_signed_accounts: 0,
+            num_readonly_unsigned_accounts: 1,
+        };
+        let bh = solana_hash::Hash::default();
+        let rogue_msg = solana_message::v1::Message::new(
+            header,
+            solana_message::v1::TransactionConfig::empty(),
+            bh,
+            vec![payer, dest, rogue_prog],
+            vec![solana_message::compiled_instruction::CompiledInstruction::new_from_raw_parts(
+                2,
+                vec![0, 1],
+                vec![1, 2, 3],
+            )],
+        );
+        assert!(validate_v1_semantics(
+            &rogue_msg,
+            pk,
+            Operation::WithdrawSol,
+            100_000,
+            &dest.to_string(),
+            None,
+        ).is_err());
+
+        let valid_withdraw = solana_message::v1::Message::new(
+            header,
+            solana_message::v1::TransactionConfig::empty(),
+            bh,
+            vec![payer, dest, official_prog],
+            vec![solana_message::compiled_instruction::CompiledInstruction::new_from_raw_parts(
+                2,
+                vec![0, 1],
+                vec![1, 2, 3],
+            )],
+        );
+        assert!(validate_v1_semantics(
+            &valid_withdraw,
+            pk,
+            Operation::WithdrawSol,
+            100_000,
+            &dest.to_string(),
+            None,
+        ).is_ok());
+        // Wrong counterparty in review must fail closed!
+        assert!(validate_v1_semantics(
+            &valid_withdraw,
+            pk,
+            Operation::WithdrawSol,
+            100_000,
+            &other.to_string(),
+            None,
+        ).is_err());
+        // TransferSol without full canonical 97-byte shielded address must fail closed!
+        assert!(validate_v1_semantics(
+            &valid_withdraw,
+            pk,
+            Operation::TransferSol,
+            100_000,
+            &dest.to_string(),
+            None,
+        ).is_err());
+        assert!(validate_v1_semantics(
+            &valid_withdraw,
+            pk,
+            Operation::TransferSol,
+            100_000,
+            &dest.to_string(),
+            Some(&wallet.shielded_address.to_string()),
+        ).is_ok());
     }
 }

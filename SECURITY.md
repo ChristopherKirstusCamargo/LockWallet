@@ -1,75 +1,94 @@
 # Política de segurança
 
-Lock Wallet é uma carteira Solana de autocustódia para a rede principal (Mainnet, dinheiro real). A versão publicada
-como **Lock Wallet** é a versão final; não há novas versões planejadas. Todas as revisões de segurança foram internas
-(`docs/RELATORIO-SEGURANCA.md` e `docs/REVISAO-SEGURANCA.md`). **Não houve auditoria externa independente**, e os
-testes automáticos rodam em Android simulado. Comece com valores pequenos.
+Lock Wallet é uma carteira Solana de autocustódia para a rede principal (Mainnet, dinheiro real). As revisões de segurança
+combinam auditorias internas (`docs/RELATORIO-SEGURANCA.md`, `docs/REVISAO-SEGURANCA.md`), análise adversária automatizada
+assistida por IA e suítes determinísticas de verificação em CI. **Não houve auditoria externa independente contratada por firma
+terceirizada**, e os testes automatizados rodam em JVM, Robolectric e Rust host (sem hardware StrongBox/TEE físico em CI).
+Comece sempre com valores pequenos.
 
 ## Como relatar
 - Relate vulnerabilidades **em privado**, pelo recurso “Report a vulnerability” (aba *Security*) do repositório no
   GitHub. Não abra issue pública com detalhes exploráveis.
 - Inclua o SHA-256 do APK, aparelho/Android e passos para reproduzir.
 - Escopo: app Android, `:core:*`, `:custody:*`, `:data:*`, `native/privacy-ring`, ferramentas de build e scripts em `tools/`.
-- Não há prazo de resposta garantido. O projeto adota **chave de assinatura única e descartável**: a chave usada para assinar o APK de uma Release é destruída imediatamente após a assinatura e não fica guardada em nenhum lugar. Em caso de correção extraordinária, uma nova Release nasce com certificado próprio (exigindo backup conferido, desinstalação e instalação limpa).
+- Não há prazo de resposta garantido.
 
-## Versões com suporte
-
-Só a Release **Lock Wallet** publicada neste repositório é oficial, verificada pelo SHA-256 do APK e pelo digest SHA-256 do certificado publicados nas notas da Release e no `README.md`. Como cada build oficial utiliza uma assinatura única que é descartada após gerar o APK, nenhuma versão substitui outra no lugar: sempre confira o backup (frase ou Recovery Package) e teste a restauração antes de desinstalar e instalar uma nova build.
+## Versões com suporte e chave de assinatura
+- Apenas a Release mais recente publicada neste repositório (`releases/latest`) recebe suporte, verificada pelo **SHA-256 do APK**
+  (`LockWallet.apk.sha256`) e pelo **digest SHA-256 fixo do certificado de assinatura**:
+  `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
+- **Chave RSA-4096 PKCS12 offline persistente:** a chave privada de assinatura permanece **estritamente offline** sob posse
+  exclusiva do mantenedor — nunca entra no repositório Git, em artefatos de CI nem em Secrets do GitHub Actions. Manter a
+  mesma chave offline permite atualizações seguras no lugar (*in-place*) via `AppUpdater`, que exige correspondência em tempo
+  constante desse certificado único (`hasMultipleSigners() == false`) antes de instalar qualquer pacote.
 
 ## Garantias do desenho (resumo)
-- **Sem backend, sem telemetria, sem analytics.** O app só fala com RPCs públicos da Mainnet (ou um RPC HTTPS
-  escolhido pelo usuário, conferido pelo genesis hash) e com a cotação pública do SOL (Coinbase/Kraken).
-- **Sem assinatura às cegas.** Envio e stake passam pelo analisador com allowlist fechada; programas fora dela são
-  recusados. As operações confidenciais têm validação própria dos bytes (ADR 0023). Em todos os casos, o hash
-  revisado é o hash assinado e a simulação é obrigatória antes de assinar.
-- **Segredos nunca saem do aparelho** nem aparecem em logs ou estado de UI persistente. Nenhum `Log`, `println`,
-  `printStackTrace` no código (verificado em CI; R8 remove `android.util.Log` de dependências no release).
-- **Janela protegida:** `FLAG_SECURE`, `filterTouchesWhenObscured`, `HIDE_OVERLAY_WINDOWS`; toques sob sobreposição
-  parcial descartados nas telas sensíveis; janela marcada como dado sensível para acessibilidade (Android 14+);
-  `allowBackup=false`, regras de extração vazias, sem tráfego em claro.
-- **Custódia local:** semente cifrada (Argon2id + AES-GCM) com chave do Android Keystore; PIN com limitador de
-  tentativas que **nunca apaga** a carteira; alias do Keystore nunca recriado em silêncio.
-- **Biometria (opcional):** chave RSA no Keystore só com biometria forte por uso (CryptoObject), invalidada
-  com nova digital; estado da política autenticado por HMAC Keystore; PIN após reboot (ou contador de boot
-  indisponível), após erro e a cada 1/4/24/72 h (padrão 24 h; aumentar exige PIN); “Bloquear agora” força o PIN.
-  A biometria só autoriza desbloqueio de visualização; toda assinatura é PIN-only e essa regra também é aplicada
-  diretamente pelos métodos de assinatura da camada de custódia.
-- **Proteções de envio (opcionais):** contatos, “Somente contatos”, limite diário de SOL e confirmação de endereço
-  novo (padrão ligado). Endurecer vale na hora; afrouxar exige PIN e espera 24 h. As regras usam o horário da rede
-  (o menor entre dois servidores) e falham fechadas sem ele.
-- **Saldo confidencial:** endpoint Helius dedicado e conferido; simulação confere a variação do saldo público; o
-  resultado da ponte nativa precisa corresponder ao pedido (ADR 0023).
-- **Dinheiro real:** taxa de prioridade própria limitada a 0,001 SOL; acima de 0,005 SOL o analisador bloqueia; envio para todos os RPCs; uma transação só é dada
-  como expirada com evidência de dois RPCs independentes (evita pagamento duplo); `id` JSON-RPC conferido.
-- **Interface:** folhas e avisos desenhados dentro da janela protegida (nunca diálogos/popups separados); com o app
-  bloqueado nada além da tela de bloqueio é desenhado; colar a frase apaga a área de transferência; o endereço copiado
-  sai dela após 2 min.
-- **StrongBox:** se a chave ativa do cofre estiver confirmada como StrongBox e o patch Android for anterior a
-  05/04/2026, a Central de Segurança marca o patch como **Risco** por causa da CVE-2025-48651. A correção exige
-  atualizar o Android; o app não desativa nem migra silenciosamente uma chave existente.
-- **Captura de tela:** o release sempre ativa `FLAG_SECURE`. A única exceção é a variante de inspeção, um build
-  debug com pacote próprio (`com.lockwallet.app.test`) e duas opções de build explícitas; um teste fixa essa regra.
-- **Sessão:** bloqueio ao sair do primeiro plano, ao apagar a tela e após inatividade (1/2/5/10 min, padrão 5).
-- **Dados locais:** preferências, contatos, proteções de envio e fotografia (JPEG/PNG/WebP/HEIF ou GIF limpo e
-  limitado) ficam no armazenamento privado do app, sem backup do Android. A fotografia é apagada com a carteira.
-- **Sinais de risco** (root, incluindo Magisk/KernelSU/APatch, depurador, hooking como Frida/Xposed e serviços de
-  acessibilidade que não são ferramentas de acessibilidade) são **informativos** na Central de Segurança;
-  nada é apagado automaticamente. Esses sinais são heurísticos e contornáveis por um atacante com root.
+- **Sem backend, sem telemetria, sem analytics.** O app fala apenas via HTTPS com RPCs da Solana Mainnet (conferidos pelo
+  *genesis hash*), cotações públicas do SOL (Coinbase/Kraken), Releases oficiais do GitHub (no atualizador opcional) e,
+  opcionalmente, um endpoint Helius dedicado configurado pelo usuário para o saldo confidencial.
+- **Proteção contra DNS rebinding e SSRF em RPC personalizado:** `HttpsRpcTransport` resolve e valida todos os endereços IP
+  contra faixas privadas, loopback, link-local, CGNAT, ULA, IPv4-mapped e NAT64, fixando o IP público validado diretamente no
+  socket TCP (`PinnedIpSslSocketFactory`) enquanto preserva SNI e verificação X.509 estrita do hostname TLS. Leituras críticas
+  de saldo e contas cruzam dois RPCs independentes (`balanceVerified` / `accountVerified`), alertando caso apenas uma fonte
+  esteja disponível e bloqueando divergências ativas.
+- **Sem assinatura às cegas.** Envio tradicional, Envio Relâmpago e stake passam pelo analisador com allowlist fechada;
+  programas fora dela são recusados. Em todos os fluxos, o hash SHA-256 revisado é exatamente o hash assinado na camada de
+  custódia e a simulação prévia é obrigatória.
+- **Segredos nunca saem do aparelho** nem aparecem em logs ou estado persistente de UI. Nenhum `Log`, `println` ou
+  `printStackTrace` no código de produção (`verifyForbiddenApis`; R8 remove `android.util.Log` de dependências no release).
+- **Janela protegida:** `FLAG_SECURE`, `filterTouchesWhenObscured`, `HIDE_OVERLAY_WINDOWS`; toques sob sobreposição parcial
+  descartados nas telas sensíveis; janela marcada como dado sensível para acessibilidade (Android 14+); `allowBackup=false`,
+  regras de extração vazias e zero tráfego em texto claro.
+- **Custódia local:** semente cifrada (`Argon2id` 64 MiB + `AES-256-GCM`) encapsulada por KEK não exportável do Android
+  Keystore (TEE / StrongBox); PIN com atraso progressivo autenticado por HMAC que **nunca apaga** a carteira; alias do Keystore
+  jamais recriado silenciosamente.
+- **Papéis estritos da biometria (`BIOMETRIC_STRONG` + `CryptoObject`):**
+  1. **Desbloqueio de visualização (`BioVault`, opcional):** libera apenas leitura por `1/4/24/72 h` (padrão `24 h`); exige PIN
+     após reboot, erro ou “Bloquear agora” (que desativa imediatamente o desbloqueio biométrico em modo *fail-closed*). Nunca
+     autoriza envio tradicional, stake, saldo confidencial nem exportação.
+  2. **2FA administrativo do Envio Relâmpago:** abrir `Ajustes → Envio Relâmpago` ou cadastrar endereços confiáveis exige
+     **PIN + biometria forte**.
+  3. **Confirmação contextual por transferência no Envio Relâmpago:** autoriza envios rápidos **exclusivamente** para endereços
+     já aprovados em `lightning-policy.json` (protegido por HMAC `LWLP1` no Keystore e intervalo mínimo de 1 h em relógio
+     duplo), exibindo valor exato, apelido e endereço completo de 44 caracteres no `BiometricPrompt` e revalidando destino na
+     camada de custódia (`signLightningApproved`). Sem biometria utilizável, o Envio Relâmpago exige PIN por envio e impõe
+     teto rígido de `0,5 SOL`.
+  4. **Demais assinaturas são exclusivamente por PIN:** envio tradicional, tokens SPL/Token-2022, stake nativo, operações do
+     Saldo Confidencial, afrouxamento de políticas e exportação de frase/backup exigem sempre o PIN do cofre.
+- **Separação de domínios de política e relógio duplo anti-coerção:**
+  - A lista `Contatos` (`SendPolicy`, espera de 24 h no modo “Somente contatos”) e a lista confiável do `Envio Relâmpago`
+    (`LightningPolicy`, espera de 1 h com PIN + biometria) são domínios independentes; porém, o **limite diário móvel de 24 h
+    (`dailyLimitLamports`)** é compartilhado por todos os fluxos de saída e revalidado imediatamente antes da assinatura sob
+    exclusão mútua (`spendMutex`).
+  - O horário da rede (`networkTimeMs`) exige resposta concordante (divergência máxima de `600 s`) de **dois endpoints RPC em
+    domínios independentes**, retornando `min(primário, secundário)` e falhando fechado se qualquer um falhar.
+- **Saldo confidencial (Default Ring — V1):**
+  - Identidades confidenciais (`ShieldedAddress`) são validadas e fixadas pelos **97 bytes canônicos completos** em Base58
+    (`curve_tag || signing_pk || nullifier_pk || viewing_pk`), impedindo falsificação por chave pública Solana de 32 bytes
+    embutida (`SendPolicy.checkShielded`).
+  - `TxCoordinator.preparePrivacyV1` exige simulação e verificação de variação máxima de saldo público em **dois RPCs
+    independentes**; a ponte nativa Rust valida localmente a prova Groth16 e a semântica da mensagem V1 (programa autorizado,
+    único signatário igual à carteira, teto de taxa de prioridade, árvore Merkle e conta de destino).
+  - Retiradas públicas para endereços de terceiros exibem alerta explícito de correlação on-chain de valor e tempo.
+- **Atualizador interno (`AppUpdater`):** consulta apenas hosts HTTPS fixados do GitHub, rejeita APKs com múltiplos
+  signatários, faz hash SHA-256 em *streaming* diretamente na escrita de `PackageInstaller.Session` (zero janela TOCTOU em
+  disco), fixa o certificado oficial em tempo constante e usa `PendingIntent` explícito restrito ao próprio pacote.
+- **Internacionalização segura:** 10 idiomas (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`)
+  com detecção automática via `LocaleList` do Android (sem GPS, IP ou operadora), suporte RTL completo com proteção LTR em
+  endereços/hashes/PIN/frase e frase BIP-39 mantida invariavelmente na wordlist canônica inglesa de 2.048 palavras.
 
 ## Cadeia de fornecimento e release
 - Versões exatas em `gradle/libs.versions.toml`; hashes SHA-256 verificados (`gradle/verification-metadata.xml`).
-- O workflow contínuo (`.github/workflows/ci.yml`) roda testes, lint e a inspeção do manifest. Não assina, não usa Secrets e não publica.
-- **Assinatura descartável (*burn-after-signing*):** cada Release oficial é assinada com uma chave RSA-4096 gerada exclusivamente para aquele APK e imediatamente destruída após assinar. Nenhuma chave privada, keystore (cifrado ou não) ou senha permanece com o mantenedor, em ferramentas, no Git, em artefatos ou em Secrets do GitHub.
+- Os workflows `.github/workflows/ci.yml` e `.github/workflows/verification-campaign.yml` compilam, testam e inspecionam o APK
+  *unsigned* sem armazenar chaves privadas ou Secrets. A assinatura final é executada offline pelo mantenedor.
 
 ## Limites conhecidos
-Ver `docs/threat-model.md`, `docs/RELATORIO-SEGURANCA.md` e `docs/REVISAO-SEGURANCA.md`:
-- Sem auditoria externa e sem teste com fundos reais em aparelho físico neste ambiente.
-- Aparelho com root ou sistema comprometido pode ler a tela e controlar o app; sinais de root/hook são informativos.
-- Biometria (opcional, desligada por padrão) só abre a visualização dentro do prazo escolhido (padrão 24 h, máximo
-  72 h). Coação nessa janela pode expor saldos, mas não autoriza assinaturas: a camada de custódia exige PIN.
-- Servidores RPC em conluio podem mostrar saldo ou simulação errados; não podem assinar nem mover fundos.
-- As proteções de envio ficam no armazenamento privado do app; quem tem root pode alterá-las.
-- Contatos ficam em texto claro no armazenamento privado; não contêm segredos, mas revelam endereços.
+- Sem auditoria externa contratada e sem execução automatizada em hardware StrongBox físico no CI.
+- Aparelho com root ou sistema operacional comprometido pode observar a tela ou interagir com a UI; sinais da Central de
+  Segurança são heurísticos e informativos.
+- Servidores RPC em conluio podem omitir transações ou simular estados incorretos, embora nunca possam assinar mensagens; no
+  Saldo Confidencial, o provedor Helius enxerga metadados de rede (IP, horário e contas públicas de entrada/saída).
 
 ## Verificação do release
-- Confira sempre o **SHA-256 do APK** (`LockWallet.apk.sha256`) e o **SHA-256 do certificado** publicados na Release oficial e na tabela do `README.md`. Qualquer certificado divergente indica um APK não oficial.
+- Confira sempre o **SHA-256 do APK** (`LockWallet.apk.sha256`) e o **SHA-256 do certificado**
+  (`1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`) publicados na Release oficial e no `README.md`.

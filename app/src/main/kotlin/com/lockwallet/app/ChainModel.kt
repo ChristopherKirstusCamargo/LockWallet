@@ -48,7 +48,9 @@ import com.lockwallet.core.solana.ix.TokenIx
 import com.lockwallet.core.solana.analyzer.AnalysisContext
 import com.lockwallet.core.solana.state.TokenState
 import com.lockwallet.core.solana.MalformedException
+import com.lockwallet.core.solana.ParsedShieldedAddress
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import org.json.JSONObject
@@ -70,7 +72,15 @@ fun <T> Loadable<T>.valueOrNull(): T? = when (this) { is Loadable.Ready -> value
 data class ReviewInfo(val title: String, val lines: List<Pair<String, String>>, val warnings: List<String>, val ackText: String?,
                       val confirmSuffix: String? = null)
 
-data class PrivacyReviewInfo(val operation: String, val amountLamports: Long, val counterparty: String, val visibility: String, val lastValidBlockHeight: Long, val typedCounterparty: String? = null)
+data class PrivacyReviewInfo(
+    val operation: String,
+    val amountLamports: Long,
+    val counterparty: String,
+    val visibility: String,
+    val lastValidBlockHeight: Long,
+    val typedCounterparty: String? = null,
+    val shieldedCounterparty: String? = null,
+)
 
 data class Activity(val signature: String, val title: String, val amount: String?, val status: String, val timeMs: Long?, val url: String?, val failed: Boolean, val local: TxRecord?)
 
@@ -107,7 +117,13 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     var lightningPrepared by mutableStateOf<PreparedTx?>(null)
     var lightningSelectedDest by mutableStateOf<String?>(null)
     var lightningEstimatedBudget by mutableStateOf<com.lockwallet.data.rpc.ComputeBudget?>(null)
+    var lightningAllBudgets by mutableStateOf<Map<com.lockwallet.data.rpc.LightningMultiplier, com.lockwallet.data.rpc.ComputeBudget>>(
+        com.lockwallet.data.rpc.TxCoordinator.floorLightningBudgets()
+    )
+    var lightningQuotesLive by mutableStateOf(false)
     var lightningFeeError by mutableStateOf<String?>(null)
+    /** Serializes final policy check + signing + spend recording across all send paths (LW-RT-02). */
+    private val spendMutex = kotlinx.coroutines.sync.Mutex()
     var privacyAddress by mutableStateOf<String?>(null)
         private set
     var privacyBalanceLamports by mutableStateOf<Long?>(null)
@@ -121,6 +137,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     var privacyNotice by mutableStateOf<String?>(null)
         private set
     private var privacySession: UnlockedWallet? = null
+    private var privacyShieldedDest: String? = null
     /** Invalidates an in-flight Default Ring open whenever the app locks or the screen is left. */
     private val privacyLifecycleEpoch = AtomicLong(0L)
     var notice by mutableStateOf<String?>(null)
@@ -156,7 +173,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         prepared?.let { coordinator.cancel(it) }
         lightningPrepared?.let { coordinator.cancel(it) }
         leavePrivacy()
-        prepared = null; review = null; lightningPrepared = null; lightningSelectedDest = null; lightningEstimatedBudget = null; lightningFeeError = null; retry = null
+        prepared = null; review = null; lightningPrepared = null; lightningSelectedDest = null
+        lightningEstimatedBudget = null; lightningQuotesLive = false; lightningFeeError = null; retry = null
     }
 
     private fun closePrivacySession() {
@@ -175,6 +193,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         privacyUtxoCount = null
         privacyPrepared = null
         privacyReview = null
+        privacyShieldedDest = null
         privacyNotice = null
     }
 
@@ -262,6 +281,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         privacyPrepared?.let { coordinator.cancelPrivacy(it) }
         privacyPrepared = null
         privacyReview = null
+        privacyShieldedDest = null
         session.privacyCancelPrepared()
     }
 
@@ -280,11 +300,17 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val amount = UserAmount.sol(amountText)
         val session = privacySession ?: throw UserError("A sessão confidencial foi encerrada.")
         val to = recipient.trim()
-        if (to.isEmpty()) throw UserError(S.BAD_ADDRESS)
+        val parsedShielded = ParsedShieldedAddress.parseOrNull(to)
+            ?.takeIf { it.canonicalBase58 == to }
+            ?: throw UserError("Endereço confidencial inválido (esperado Base58 canônico de 97 bytes).")
         discardPendingPrivacy(session)
         preparePrivacyOperation(
-            session.privacyPrepareTransferSol(sprUrl(), to, amount),
-            amount, "transfer_sol",
+            session.privacyPrepareTransferSol(sprUrl(), parsedShielded.canonicalBase58, amount),
+            amount,
+            "transfer_sol",
+            expectedCounterparty = parsedShielded.embeddedSolanaAddress.toBase58(),
+            expectedShielded = parsedShielded.canonicalBase58,
+            expectedTyped = parsedShielded.canonicalBase58,
         )
     }
 
@@ -296,19 +322,21 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         discardPendingPrivacy(session)
         preparePrivacyOperation(
             session.privacyPrepareWithdrawSol(sprUrl(), to.toBase58(), amount),
-            amount, "withdraw_sol", expectedCounterparty = to.toBase58(),
+            amount, "withdraw_sol", expectedCounterparty = to.toBase58(), expectedTyped = to.toBase58(),
         )
     }
 
     /**
      * Binds what the native side reports back to what the user asked for: the same operation, the same amount and,
-     * when known, the same public counterparty or typed shielded destination. Any mismatch discards the message.
+     * when known, the same public counterparty or full 97-byte shielded destination. Any mismatch discards the message.
      */
     private suspend fun preparePrivacyOperation(
         message: ByteArray,
         amountLamports: Long,
         expectedOperation: String,
         expectedCounterparty: String? = null,
+        expectedShielded: String? = null,
+        expectedTyped: String? = null,
     ) {
         val session = privacySession ?: run { message.fill(0); throw UserError("A sessão confidencial foi encerrada.") }
         try {
@@ -316,6 +344,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val operation = parsed.getString("operation")
             val amount = parsed.getLong("amountLamports")
             val counterparty = parsed.optString("counterparty").takeIf { it.isNotBlank() }
+            val shieldedCounterparty = parsed.optString("shieldedCounterparty").takeIf { it.isNotBlank() }
             // The destination exactly as the user typed it (shielded address), so the review can show it verbatim.
             val typedCounterparty = parsed.optString("counterpartyTyped").takeIf { it.isNotBlank() }
             val visibility = parsed.getString("visibility")
@@ -323,7 +352,12 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (amount != amountLamports || amount <= 0L) throw UserError("O valor preparado não corresponde ao pedido.")
             if (operation != expectedOperation) throw UserError("A operação preparada não corresponde ao pedido.")
             if (expectedCounterparty != null && counterparty != expectedCounterparty) throw UserError("O endereço preparado não corresponde ao pedido.")
-            if (expectedOperation == "transfer_sol" && typedCounterparty.isNullOrBlank()) throw UserError("O destino preparado não pôde ser conferido.")
+            if (expectedTyped != null && typedCounterparty != expectedTyped) throw UserError("O endereço digitado diverge da revisão preparada.")
+            if (expectedOperation == "transfer_sol") {
+                if (shieldedCounterparty.isNullOrBlank() || shieldedCounterparty != expectedShielded || typedCounterparty != shieldedCounterparty) {
+                    throw UserError("A identidade confidencial completa (97 bytes) diverge do pedido.")
+                }
+            }
             val w = wallet() ?: throw UserError(S.NO_WALLET)
             if (w.id != session.info.id) throw UserError("A carteira ativa mudou durante a preparação.")
             val title = when (operation) {
@@ -337,9 +371,15 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                     w.address, message, operation, title, counterparty, amount, lastValid,
                 )
             }
-            try { enforcePrivacyPolicy(operation, counterparty, amount) } catch (e: Exception) { coordinator.cancelPrivacy(prepared); throw e }
+            try {
+                enforcePrivacyPolicy(operation, counterparty, shieldedCounterparty, amount)
+            } catch (e: Exception) {
+                coordinator.cancelPrivacy(prepared)
+                throw e
+            }
             privacyPrepared = prepared
-            privacyReview = PrivacyReviewInfo(operation, amount, counterparty ?: "", visibility, lastValid, typedCounterparty)
+            privacyShieldedDest = shieldedCounterparty
+            privacyReview = PrivacyReviewInfo(operation, amount, counterparty ?: "", visibility, lastValid, typedCounterparty, shieldedCounterparty)
             privacyNotice = null
         } catch (e: Exception) {
             // The native side retains the exact reviewed message until it is
@@ -356,6 +396,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         privacyPrepared?.let { coordinator.cancelPrivacy(it) }
         privacyPrepared = null
         privacyReview = null
+        privacyShieldedDest = null
         privacySession?.let { session -> runCatching { session.privacyCancelPrepared() } }
     }
 
@@ -367,15 +408,17 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             coordinator.cancelPrivacy(p)
             privacyPrepared = null
             privacyReview = null
+            privacyShieldedDest = null
             throw UserError(S.BLOCKHASH_EXPIRED)
         }
-        enforcePrivacyPolicy(p.operation, p.publicCounterparty, p.amountLamports)
+        enforcePrivacyPolicy(p.operation, p.publicCounterparty, privacyShieldedDest, p.amountLamports)
         c.go(Screen.Authorize(AuthPurpose.PrivacySign(w.id)))
     }
 
-    internal suspend fun signPrivacyAndSubmit(session: UnlockedWallet) {
+    internal suspend fun signPrivacyAndSubmit(session: UnlockedWallet) = spendMutex.withLock {
         val prepared = privacyPrepared
         val opened = privacySession
+        val shieldedDest = privacyShieldedDest
         val w = wallet()
         if (prepared == null || opened == null || w == null ||
             session.info.id != w.id ||
@@ -389,11 +432,12 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             coordinator.cancelPrivacy(prepared)
             privacyPrepared = null
             privacyReview = null
+            privacyShieldedDest = null
             throw UserError(S.BLOCKHASH_EXPIRED)
         }
         // Re-check optional send protections right before signing, matching signAndSubmit().
         try {
-            enforcePrivacyPolicy(prepared.operation, prepared.publicCounterparty, prepared.amountLamports)
+            enforcePrivacyPolicy(prepared.operation, prepared.publicCounterparty, shieldedDest, prepared.amountLamports)
         } catch (e: Exception) {
             session.close()
             throw e
@@ -427,6 +471,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (privacyCounts(prepared.operation, prepared.publicCounterparty)) recordPolicySpend(prepared.amountLamports)
         privacyPrepared = null
         privacyReview = null
+        privacyShieldedDest = null
         privacyAddress = null
         privacyBalanceLamports = null
         privacyUtxoCount = null
@@ -547,10 +592,28 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     private fun privacyCounts(operation: String, counterparty: String?): Boolean =
         operation == "transfer_sol" || (operation == "withdraw_sol" && counterparty !in ownAddresses)
 
-    private suspend fun enforcePrivacyPolicy(operation: String, counterparty: String?, amount: Long) {
+    private suspend fun enforcePrivacyPolicy(
+        operation: String,
+        counterparty: String?,
+        shieldedCounterparty: String?,
+        amount: Long,
+    ) {
         if (!policyActive() || operation == "deposit_sol") return
-        val dest = counterparty ?: throw UserError("O destino da operação não pôde ser conferido.")
-        verdict(policy.check(dest, if (privacyCounts(operation, dest)) amount else 0L, policyNow(), ownAddresses))
+        val now = policyNow()
+        when (operation) {
+            "transfer_sol" -> {
+                val fullShielded = shieldedCounterparty
+                    ?.let { ParsedShieldedAddress.parseOrNull(it)?.takeIf { p -> p.canonicalBase58 == it }?.canonicalBase58 }
+                    ?: throw UserError("A identidade confidencial completa (97 bytes) não pôde ser conferida.")
+                val ownShielded = setOfNotNull(privacyAddress)
+                verdict(policy.checkShielded(fullShielded, amount, now, ownShielded))
+            }
+            "withdraw_sol" -> {
+                val dest = counterparty ?: throw UserError("O destino da operação não pôde ser conferido.")
+                verdict(policy.check(dest, if (privacyCounts(operation, dest)) amount else 0L, now, ownAddresses))
+            }
+            else -> throw UserError("Operação confidencial não reconhecida.")
+        }
     }
 
     private fun verdict(v: com.lockwallet.app.policy.SendPolicy.Verdict) {
@@ -618,9 +681,24 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     fun addContact(address: String, name: String) = c.launchOp {
-        val k = SolanaPublicKey.fromBase58OrNull(address.trim()) ?: throw UserError(S.BAD_ADDRESS)
+        val trimmed = address.trim()
+        val pub = SolanaPublicKey.fromBase58OrNull(trimmed)?.takeIf { it.toBase58() == trimmed }
+        val shielded = if (pub == null) {
+            ParsedShieldedAddress.parseOrNull(trimmed)?.takeIf { it.canonicalBase58 == trimmed }
+        } else null
+        if (pub == null && shielded == null) throw UserError(S.BAD_ADDRESS)
+        val canonical = pub?.toBase58() ?: shielded!!.canonicalBase58
+        val kind = if (shielded != null) {
+            com.lockwallet.app.policy.SendPolicy.ContactKind.SHIELDED
+        } else {
+            com.lockwallet.app.policy.SendPolicy.ContactKind.PUBLIC
+        }
         val now = if (policy.allowlistOnly) policyNow() else (fetchNetworkTimeOrNull() ?: maxOf(lastNetworkTimeMs, System.currentTimeMillis()))
-        try { policy.addContact(k.toBase58(), name, now) } catch (e: IllegalArgumentException) { throw UserError(e.message ?: S.BAD_ADDRESS) }
+        try {
+            policy.addContact(canonical, name, now, kind)
+        } catch (e: IllegalArgumentException) {
+            throw UserError(e.message ?: S.BAD_ADDRESS)
+        }
         policyVersion++
     }
     fun renameContact(address: String, name: String) {
@@ -642,9 +720,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     private fun buildSol(w: WalletInfo, to: SolanaPublicKey, amountText: String, max: Boolean): Pair<TxIntent, ReviewInfo> {
         val me = w.address
-        val bal = reader.balance(me)
+        val balRead = reader.balanceVerified(me)
+        val bal = balRead.value
         val rent0 = reader.rentExempt(0)
-        val dest = reader.account(to)
+        val destRead = reader.accountVerified(to)
+        val dest = destRead.value
         if (dest?.executable == true) throw UserError(S.DEST_EXECUTABLE)
         // Fixed compute budget so the exact fee (base + priority) is known before the amount ("send max").
         val budget = coordinator.budgetFor(com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS, listOf(me, to))
@@ -656,6 +736,20 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - fee))
         if (dest == null && amount < rent0) throw UserError(S.newAccountMin(rent0))
         val warnings = mutableListOf<String>()
+        if (!balRead.crossChecked || !destRead.crossChecked || prefs.customRpc) {
+            warnings += com.lockwallet.app.ui.tr(
+                en = "State read from a single RPC or custom primary without independent cross-verification.",
+                zh = "状态来自单一 RPC 或自定义主节点，未经独立交叉验证。",
+                hi = "स्वतंत्र क्रॉस-सत्यापन के बिना एकल RPC या कस्टम प्राथमिक नोड से स्थिति पढ़ी गई।",
+                es = "Estado leído de un solo RPC o primario personalizado sin verificación cruzada independiente.",
+                ar = "تمت قراءة الحالة من خادم RPC واحد أو خادم مخصص دون تحقق مستقل متقاطع.",
+                fr = "État lu depuis un seul RPC ou un nœud personnalisé sans vérification croisée indépendante.",
+                bn = "স্বতন্ত্র ক্রস-যাচাই ছাড়াই একক RPC বা কাস্টম প্রাইমারি থেকে অবস্থা পড়া হয়েছে।",
+                pt = "Estado lido de um único RPC ou servidor personalizado sem confirmação independente.",
+                id = "Status dibaca dari satu RPC atau server kustom tanpa verifikasi silang independen.",
+                ur = "آزاد کراس تصدیق کے بغیر واحد RPC یا کسٹم سرور سے اسٹیٹ پڑھی گئی۔",
+            )
+        }
         poisoning(to, w)?.let { warnings += it }
         if (dest != null && dest.owner != ProgramIds.SYSTEM) warnings += S.destOwnedBy(dest.owner.toBase58())
         if (!Ed25519Curve.isOnCurve(to.toByteArray())) warnings += S.DEST_OFF_CURVE
@@ -797,21 +891,52 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
     }
 
+    /**
+     * Queries live prioritization quotes once for all four multipliers (2x..5x), working even when
+     * no trusted addresses are registered yet so Settings and Send always show real fees (§3.4).
+     */
+    suspend fun refreshLightningAllEstimates(trustedAddress: String? = null) {
+        val w = wallet()
+        val writable = buildList {
+            if (w != null) add(w.address)
+            trustedAddress?.let { SolanaPublicKey.fromBase58OrNull(it) }?.let { add(it) }
+        }
+        lightningFeeError = null
+        try {
+            val all = net {
+                coordinator.lightningBudgetsForAll(
+                    com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS,
+                    writable,
+                )
+            }
+            lightningAllBudgets = all
+            lightningQuotesLive = true
+            lightningEstimatedBudget = all[lightningPolicy.multiplier()]
+        } catch (_: RpcException) {
+            lightningAllBudgets = com.lockwallet.data.rpc.TxCoordinator.floorLightningBudgets()
+            lightningQuotesLive = false
+            lightningEstimatedBudget = null
+            lightningFeeError = S.FEE_UNKNOWN
+        }
+    }
+
     /** Estimates the Lightning ComputeBudget exclusively via [TxCoordinator.lightningBudgetFor]. */
     suspend fun refreshLightningEstimate(trustedAddress: String, multiplier: com.lockwallet.data.rpc.LightningMultiplier) {
         val w = wallet() ?: return
         val dest = SolanaPublicKey.fromBase58OrNull(trustedAddress) ?: return
         lightningFeeError = null
         try {
-            val budget = net {
-                coordinator.lightningBudgetFor(
+            val all = net {
+                coordinator.lightningBudgetsForAll(
                     com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS,
                     listOf(w.address, dest),
-                    multiplier,
                 )
             }
-            lightningEstimatedBudget = budget
+            lightningAllBudgets = all
+            lightningQuotesLive = true
+            lightningEstimatedBudget = all[multiplier]
         } catch (_: RpcException) {
+            lightningQuotesLive = false
             lightningEstimatedBudget = null
             lightningFeeError = S.FEE_UNKNOWN
         }
@@ -888,7 +1013,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         c.authorizeLightningSendInOp()
     }
 
-    internal suspend fun signLightningAndSubmit(s: UnlockedWallet, pinOnlyMode: Boolean) {
+    internal suspend fun signLightningAndSubmit(s: UnlockedWallet, pinOnlyMode: Boolean) = spendMutex.withLock {
         val p = lightningPrepared
         val selectedDest = lightningSelectedDest
         val sig: ByteArray
@@ -907,9 +1032,22 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (!net { coordinator.stillValid(p) }) {
                 throw UserError(S.BLOCKHASH_EXPIRED)
             }
+            val amount = p.intent.amountUnits ?: Long.MAX_VALUE
             val maxCap = if (pinOnlyMode) com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS else null
-            if (maxCap != null && (p.intent.amountUnits ?: Long.MAX_VALUE) > maxCap) {
+            if (maxCap != null && amount > maxCap) {
                 throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL.")
+            }
+            // Re-verify daily limit right before signing under spendMutex (fixes LW-RT-02 / §5.3).
+            if (policy.dailyLimitLamports > 0L || policy.pending() != null) {
+                val now = policyNow()
+                policy.settle(now)
+                val limit = policy.dailyLimitLamports
+                if (limit > 0L) {
+                    val left = (limit - policy.spentInWindow(now)).coerceAtLeast(0L)
+                    if (amount > left) {
+                        throw UserError("Acima do limite diário. Disponível nas próximas 24 h: ${Fmt.sol(left)} SOL.")
+                    }
+                }
             }
             sig = c.io { s.signLightningApproved(p.messageBytes, p.messageHash, expectedDest, maxCap) }
         } finally {
@@ -925,13 +1063,13 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     /** Called with the freshly unlocked session (closed here). Signs the approved bytes, persists, sends. */
-    internal suspend fun signAndSubmit(s: UnlockedWallet) {
+    internal suspend fun signAndSubmit(s: UnlockedWallet) = spendMutex.withLock {
         val p = prepared
         val sig: ByteArray
         try {
-            if (p == null || !p.signable || s.info.address != p.intent.wallet) { c.go(Screen.Home); return }
-            if (!net { coordinator.stillValid(p) }) { notice = S.BLOCKHASH_EXPIRED; c.go(Screen.Review); return }
-            try { enforcePolicy(p.intent) } catch (e: UserError) { notice = e.message; c.go(Screen.Review); return }
+            if (p == null || !p.signable || s.info.address != p.intent.wallet) { c.go(Screen.Home); return@withLock }
+            if (!net { coordinator.stillValid(p) }) { notice = S.BLOCKHASH_EXPIRED; c.go(Screen.Review); return@withLock }
+            try { enforcePolicy(p.intent) } catch (e: UserError) { notice = e.message; c.go(Screen.Review); return@withLock }
             sig = c.io { s.signApproved(p.messageBytes, p.messageHash) }
         } finally { s.close() }
         submitSigned(p, sig)
@@ -1028,7 +1166,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     private fun buildToken(w: WalletInfo, account: String, to: SolanaPublicKey, amountText: String): Pair<TxIntent, ReviewInfo> {
         val me = w.address
         // Re-read the source and the mint now; the list on screen may be stale.
-        val srcAcc = reader.account(SolanaPublicKey.fromBase58(account)) ?: throw UserError(S.TOKEN_GONE)
+        val srcRead = reader.accountVerified(SolanaPublicKey.fromBase58(account))
+        val srcAcc = srcRead.value ?: throw UserError(S.TOKEN_GONE)
         val h = reader.tokens(me).firstOrNull { it.account == srcAcc.address } ?: throw UserError(S.TOKEN_GONE)
         if (!h.verdict.allowed) throw UserError(S.TOKEN_BLOCKED + " " + h.verdict.reasons.joinToString("; "))
         if (h.state.frozen) throw UserError(S.TOKEN_FROZEN)
@@ -1038,7 +1177,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val program = h.program
         val warnings = mutableListOf<String>()
         poisoning(to, w)?.let { warnings += it }
-        val toAcc = reader.account(to)
+        val toRead = reader.accountVerified(to)
+        val toAcc = toRead.value
         if (toAcc?.executable == true) throw UserError(S.DEST_EXECUTABLE)
         val ixs = mutableListOf<com.lockwallet.core.solana.tx.Instruction>()
         val ctxAccounts = HashMap<SolanaPublicKey, com.lockwallet.core.solana.analyzer.TokenAccountFacts>()
@@ -1046,6 +1186,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val lines = mutableListOf<Pair<String, String>>()
         val destTokenAccount: SolanaPublicKey
         var ataRent = 0L
+        var ataCrossChecked = true
         if (toAcc != null && toAcc.owner == program) {
             // The user pasted a token account: accept only an initialised account of this same mint.
             val d = try { TokenState.parseAccount(program, toAcc.data) } catch (_: MalformedException) { throw UserError(S.BAD_TOKEN_DEST) }
@@ -1059,7 +1200,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (!Ed25519Curve.isOnCurve(to.toByteArray())) warnings += S.DEST_OFF_CURVE
             if (toAcc != null && toAcc.owner != ProgramIds.SYSTEM) warnings += S.destOwnedBy(toAcc.owner.toBase58())
             val ata = Pda.associatedTokenAddress(to, h.state.mint, program)
-            val ataAcc = reader.account(ata)
+            val ataRead = reader.accountVerified(ata)
+            ataCrossChecked = ataRead.crossChecked
+            val ataAcc = ataRead.value
             if (ataAcc == null) {
                 ataRent = reader.rentExempt(if (program == ProgramIds.TOKEN_2022) 170 else 165)
                 ixs += AtaIx.createIdempotent(me, ata, to, h.state.mint, program)
@@ -1075,7 +1218,22 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
         ixs += TokenIx.transferChecked(program, h.account, h.state.mint, destTokenAccount, me, amount, mint.decimals)
         val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
-        val bal = reader.balance(me)
+        val balRead = reader.balanceVerified(me)
+        val bal = balRead.value
+        if (!srcRead.crossChecked || !toRead.crossChecked || !ataCrossChecked || !balRead.crossChecked || prefs.customRpc) {
+            warnings.add(0, com.lockwallet.app.ui.tr(
+                en = "State read from a single RPC or custom primary without independent cross-verification.",
+                zh = "状态来自单一 RPC 或自定义主节点，未经独立交叉验证。",
+                hi = "स्वतंत्र क्रॉस-सत्यापन के बिना एकल RPC या कस्टम प्राथमिक नोड से स्थिति पढ़ी गई।",
+                es = "Estado leído de un solo RPC o primario personalizado sin verificación cruzada independiente.",
+                ar = "تمت قراءة الحالة من خادم RPC واحد أو خادم مخصص دون تحقق مستقل متقاطع.",
+                fr = "État lu depuis un seul RPC ou un nœud personnalisé sans vérification croisée indépendante.",
+                bn = "স্বতন্ত্র ক্রস-যাচাই ছাড়াই একক RPC বা কাস্টম প্রাইমারি থেকে অবস্থা পড়া হয়েছে।",
+                pt = "Estado lido de um único RPC ou servidor personalizado sem confirmação independente.",
+                id = "Status dibaca dari satu RPC atau server kustom tanpa verifikasi silang independen.",
+                ur = "آزاد کراس تصدیق کے بغیر واحد RPC یا کسٹم سرور سے اسٹیٹ پڑھی گئی۔",
+            ))
+        }
         if (fee < 0L || ataRent < 0L || fee > bal || ataRent > bal - fee) {
             throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - ataRent) Long.MAX_VALUE else fee + ataRent))
         }

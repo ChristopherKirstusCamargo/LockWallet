@@ -102,10 +102,11 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
             if (h.mint?.mintAuthority != null) { Divider(); ListRow("Emissor pode criar mais", Ic.WARN, help = Help.MINT_AUTH, chevron = false) }
             if (h.state.delegate != null) {
                 Divider()
+                val delAmt = h.mint?.let { Compact.units(h.state.delegatedAmount, it.decimals, Compact.enabled) } ?: h.state.delegatedAmount.toString()
                 ListRow(
                     "Há um delegado",
                     Ic.WARN,
-                    if (c.hideBalance) "Pode mover até ••••" else "Pode mover até ${h.mint?.let { Compact.units(h.state.delegatedAmount, it.decimals, Compact.enabled) }}",
+                    if (c.hideBalance) "Pode mover até ••••" else "Pode mover até $delAmt",
                     help = Help.DELEGATE,
                     chevron = false,
                 )
@@ -122,7 +123,10 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
             ToggleRow("Ocultar da lista", hid, Ic.EYE_OFF, help = Help.HIDDEN_TOKENS) { c.chain.setHidden(mint, it) }
             c.chain.config.cluster.explorerAddress(mint)?.let { url -> Divider(); ListRow("Ver no explorador", Ic.GLOBE, help = Help.EXPLORER) { p.openUrl(url) } }
         }
-        if (h.closable && (h.state.amount == 0L || h.state.isNative)) Row(verticalAlignment = Alignment.CenterVertically) { Body("Conta vazia"); HelpIcon(Help.CLOSE_TOKEN, 16.dp) }
+        if (h.closable && (h.state.amount == 0L || h.state.isNative)) Row(verticalAlignment = Alignment.CenterVertically) {
+            Body(if (h.state.amount == 0L) "Conta vazia" else "Fechar conta desembrulha o SOL")
+            HelpIcon(Help.CLOSE_TOKEN, 16.dp)
+        }
     }
 }
 
@@ -137,15 +141,15 @@ fun SendToken(c: AppController, p: Platform, account: String) {
     val parsedUnits = if (mintDecimals != null && amount.isNotBlank()) runCatching { com.lockwallet.app.UserAmount.units(amount, mintDecimals) }.getOrNull() else null
     val warning = when {
         amount.isBlank() -> null
-        com.lockwallet.app.UserAmount.ambiguous(amount) -> "Use vírgula para decimais (ex.: 1,5)."
+        com.lockwallet.app.UserAmount.ambiguous(amount) -> S.AMBIGUOUS_AMOUNT
         h != null && parsedUnits != null && parsedUnits > h.state.amount -> "Acima do saldo disponível."
         else -> null
     }
     val quickActions: List<Pair<String, () -> Unit>> = if (h != null && mintDecimals != null && h.state.amount >= 4L && !c.hideBalance) {
         listOf(
-            "25%" to { amount = Fmt.units(h.state.amount / 4L, mintDecimals) },
-            "50%" to { amount = Fmt.units(h.state.amount / 2L, mintDecimals) },
-            "75%" to { amount = Fmt.units((h.state.amount / 4L) * 3L, mintDecimals) },
+            "25%" to { amount = Fmt.units(Amounts.percentFloor(h.state.amount, 25), mintDecimals) },
+            "50%" to { amount = Fmt.units(Amounts.percentFloor(h.state.amount, 50), mintDecimals) },
+            "75%" to { amount = Fmt.units(Amounts.percentFloor(h.state.amount, 75), mintDecimals) },
         )
     } else emptyList()
     Screen("Enviar $name", onBack = { c.go(Screen.Token(account)) }, imeAware = true, bottom = {

@@ -77,7 +77,7 @@ fun SendSol(c: AppController, p: Platform) {
     val parsedLamports = com.lockwallet.app.UserAmount.solOrNull(amount)
     val amountWarning = when {
         amount.isBlank() -> null
-        com.lockwallet.app.UserAmount.ambiguous(amount) -> "Use vírgula para decimais (ex.: 1,5)."
+        com.lockwallet.app.UserAmount.ambiguous(amount) -> S.AMBIGUOUS_AMOUNT
         parsedLamports == null -> null
         avail != null && parsedLamports > avail -> "Acima do saldo disponível."
         else -> null
@@ -85,19 +85,25 @@ fun SendSol(c: AppController, p: Platform) {
     val fiatHint = parsedLamports?.let { lam -> v.price?.let { pr -> formatFiat(Amounts.toDecimal(lam, 9).multiply(pr), v.fiat!!) } }
     val quickFractions: List<Pair<String, () -> Unit>> = if (avail != null && avail > 10_000L && !c.hideBalance) {
         listOf(
-            "25%" to { amount = Fmt.sol(avail / 4L) },
-            "50%" to { amount = Fmt.sol(avail / 2L) },
-            "75%" to { amount = Fmt.sol((avail / 4L) * 3L) },
+            "25%" to { amount = Fmt.sol(Amounts.percentFloor(avail, 25)) },
+            "50%" to { amount = Fmt.sol(Amounts.percentFloor(avail, 50)) },
+            "75%" to { amount = Fmt.sol(Amounts.percentFloor(avail, 75)) },
         )
     } else emptyList()
     Screen("Enviar", onBack = { c.home() }, imeAware = true, bottom = {
         ErrorText(c.error)
         if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewSol(to, amount, max = false) }
     }) {
+        val solAvailLine = when {
+            c.hideBalance -> "•••• disponíveis"
+            avail != null -> Compact.sol(avail, Compact.enabled) + " disponíveis"
+            c.chain.balance is com.lockwallet.app.Loadable.Failed -> "Saldo indisponível (sem conexão)"
+            else -> "Carregando saldo…"
+        }
         w?.let {
             FromCard(
                 it.name, it.id, "Solana",
-                if (c.hideBalance) "•••• disponíveis" else avail?.let { b -> Compact.sol(b, Compact.enabled) + " disponíveis" },
+                solAvailLine,
                 subtitle = if (!c.hideBalance && v.liquidValue != null && v.fiat != null) formatFiat(v.liquidValue, v.fiat) else null,
             ) {
                 SolLogo(42.dp, Modifier.shared("logo-sol"))
@@ -179,7 +185,7 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
 @Composable
 fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço de destino", onScan: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
-    val contacts = c.chain.policy.contacts()
+    val contacts = c.chain.policy.contacts().filter { it.kind == com.lockwallet.app.policy.SendPolicy.ContactKind.PUBLIC }
     val match = contacts.firstOrNull { it.address == value }
     val validAddr = value.length >= 32 && com.lockwallet.core.solana.SolanaPublicKey.fromBase58OrNull(value) != null
     val blockedByAllowlist = value.length >= 32 && match == null && c.chain.policy.allowlistOnly && c.wallets.none { it.address.toBase58() == value }
@@ -357,7 +363,7 @@ fun Review(c: AppController) {
     val v = valuation(c)
     val blocks = pt.blockers.map { TxText.blocker(it) } + pt.analysis.blockers.map { TxText.finding(it) }
     val warns = pt.analysis.warnings.map { TxText.finding(it) } + info.warnings
-    Screen(info.title, onBack = { c.chain.cancelReview() }, help = Help.ANALYZER, bottom = {
+    Screen(info.title, onBack = { c.chain.cancelReview() }, help = Help.ANALYZER, imeAware = true, bottom = {
         c.chain.notice?.let { ErrorText(it); Secondary("Revisar de novo") { c.chain.reviewAgain() } }
         ErrorText(c.error)
         if (c.busy) Busy() else {
@@ -430,7 +436,7 @@ fun Review(c: AppController) {
         }
         val sim = pt.simulation
         Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (sim != null && sim.err == null) Ic.CHECK else Ic.X_CIRCLE, size = 20.dp); Spacer(Modifier.width(12.dp))
+            Icon(when { sim == null -> Ic.INFO; sim.err == null -> Ic.CHECK; else -> Ic.X_CIRCLE }, size = 20.dp); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(when { sim == null -> "Teste não executado"; sim.err != null -> "O teste falhou"; else -> "Teste na rede: ok" }, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 pt.simulatedPayerLamports?.let { Text("Saldo depois: ${Fmt.sol(it)} SOL", color = C.dim, fontSize = 13.sp) }
@@ -576,7 +582,7 @@ fun PrivacyScreen(c: AppController, p: Platform) {
     val review = c.chain.privacyReview
     val prepared = c.chain.privacyPrepared
 
-    Screen("Saldo confidencial", onBack = { c.home() }, help = Help.PRIVACY_RING, bottom = {
+    Screen("Saldo confidencial", onBack = { c.home() }, help = Help.PRIVACY_RING, imeAware = true, bottom = {
         ErrorText(c.error)
         if (prepared != null && review != null) {
             if (c.busy) Busy("Verificando a operação…") else {
@@ -657,13 +663,16 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                 DetailLine("Visibilidade", review.visibility)
                 if (review.counterparty.isNotBlank()) {
                     PrivacyReviewAddress(
-                        if (review.operation == "deposit_sol") "Carteira de origem" else "Endereço público",
+                        if (review.operation == "deposit_sol") "Carteira de origem" else "Endereço público embutido",
                         review.counterparty,
                     )
                 }
+                review.shieldedCounterparty?.let { fullShielded ->
+                    PrivacyReviewAddress("Identidade confidencial completa (97 bytes)", fullShielded)
+                }
                 // The destination exactly as typed (shielded address for private transfers): the only form the
                 // user can compare against what they pasted; the derived public address is not comparable by eye.
-                review.typedCounterparty?.let { typed ->
+                review.typedCounterparty?.takeIf { it != review.shieldedCounterparty }?.let { typed ->
                     PrivacyReviewAddress(
                         if (review.operation == "transfer_sol") "Destino digitado (confira)" else "Destino digitado",
                         typed,
@@ -671,6 +680,13 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                 }
                 DetailLine("Taxa estimada", Fmt.sol(prepared.feeLamports) + " SOL")
                 DetailLine("Válida até o bloco", review.lastValidBlockHeight.toString())
+                if (review.operation == "withdraw_sol" && c.wallets.none { it.address.toBase58() == review.counterparty }) {
+                    Notice(
+                        "ATENÇÃO: esta retirada pública vai para outro endereço, vinculando publicamente a saída do pool confidencial a um terceiro na blockchain.",
+                        Ic.WARN,
+                        strong = true,
+                    )
+                }
                 Notice(
                     when (review.operation) {
                         "deposit_sol" -> "O depósito revela publicamente a carteira de origem, o ativo e o valor."

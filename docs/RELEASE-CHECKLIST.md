@@ -1,63 +1,63 @@
 # Checklist de release
 
-O projeto está encerrado na versão final, publicada como “Lock Wallet”. Este roteiro existe para conferência da versão publicada e para o caso
-excepcional de uma correção extraordinária assinada com a mesma chave.
+Roteiro oficial para verificação em CI, assinatura offline e publicação de uma nova versão da **Lock Wallet** mantendo a
+continuidade criptográfica do certificado exigida pelo atualizador interno (`AppUpdater`).
 
-Pré-requisitos: JDK 17 ou mais novo, Android SDK (`platforms;android-36`, `build-tools;36.0.0`, NDK 27.2.12479018),
-Rust conforme `rust-toolchain.toml` com `cargo-ndk`, Python 3. Nos comandos, `$BT` é `$ANDROID_HOME/build-tools/36.0.0`.
+Pré-requisitos: JDK 17+, Android SDK (`platforms;android-36`, `build-tools;36.0.0`, NDK `27.2.12479018`), Rust conforme
+`rust-toolchain.toml` com `cargo-ndk` e Python 3. Nos comandos abaixo, `$BT` representa `$ANDROID_HOME/build-tools/36.0.0`.
 
-## 1. Código
+## 1. Código e verificação em CI
 
-- [ ] Incrementar `versionCode` (e o `versionName` interno) em `app/build.gradle.kts`. A interface e a Release não
-      mostram número de versão.
-- [ ] `./gradlew ciCheck` e `cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib` verdes.
-- [ ] Mudança de dependência: `./gradlew --write-verification-metadata sha256 ciCheck` e revisar o diff de
-      `gradle/verification-metadata.xml`.
-- [ ] Threat model, revisão de segurança e CHANGELOG atualizados.
+- [ ] Incrementar `versionCode` e `versionName` em `app/build.gradle.kts` (a interface do app nunca exibe número de versão,
+      regra verificada por `FinalReleaseUiTest`).
+- [ ] Garantir `./gradlew ciCheck` e `cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib` 100% verdes no
+      GitHub Actions (`ci.yml`).
+- [ ] Executar a campanha completa de 100.000 amostras determinísticas (`verification-campaign.yml` com `require_full=true`) e
+      atualizar `docs/verification/final-report.json` e `docs/verification/verification-curve.svg`.
+- [ ] Caso dependências mudem: atualizar e revisar `gradle/verification-metadata.xml`.
+- [ ] Confirmar alinhamento entre `README.md`, `SECURITY.md` e este checklist.
 
-## 2. Chave de assinatura (modelo descartável / *burn-after-signing*)
+## 2. Chave de assinatura offline persistente
 
-- Cada Release final é assinada com uma **chave RSA-4096 efêmera e única** (PKCS12), gerada exclusivamente para aquele APK e **destruída imediatamente (`shred -u`) após a assinatura**.
-- Nenhuma chave privada, `.p12`, `.jks`, `signing.properties` ou senha fica com o responsável, em máquinas locais, no Git, em artefatos ou em Secrets do GitHub.
-- Como cada build possui certificado próprio e irrepetível, nunca há atualização no lugar sobre instalações antigas: o usuário sempre confere o backup, desinstala, verifica o SHA-256 do APK e do certificado na Release, instala do zero e restaura.
+- As Releases oficiais são assinadas **exclusivamente offline** com a chave **RSA-4096 PKCS12** do mantenedor, cujo certificado
+  possui o digest SHA-256 fixo:
+  `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
+- Nenhuma chave privada, `.p12`, `.jks`, `signing.properties` ou senha entra no Git, no workspace do projeto, em artefatos ou
+  em Secrets do GitHub Actions.
+- Durante a assinatura offline a partir do artefato `app-release-unsigned.apk` gerado pelo CI:
+  1. Copiar o pacote de chave offline para um diretório temporário isolado fora do repositório (`/tmp/lw-sign-*`).
+  2. Executar `zipalign -p -f 4` e `$BT/apksigner sign --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true`.
+  3. Remover imediatamente o diretório temporário (`rm -rf /tmp/lw-sign-*`), preservando intacto o arquivo mestre offline do
+     mantenedor.
 
-## 3. Build
+## 3. Verificação do APK assinado
 
-```
-./gradlew -Plockwallet.signingProps=/caminho/fora/do/repo/signing.properties :app:assembleRelease
-```
+- [ ] `$BT/apksigner verify --verbose --print-certs --min-sdk-version 31 LockWallet.apk`:
+      esquemas v2 e v3 `true`, exatamente um signatário, e digest SHA-256 do certificado igual a
+      `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
+- [ ] `python3 tools/verify_apk_manifest.py --aapt2 "$BT/aapt2" --apk LockWallet.apk --release`: OK.
+- [ ] `$BT/aapt2 dump badging LockWallet.apk`: pacote `com.lockwallet.app`, `versionCode` e `versionName` esperados.
+- [ ] `$BT/aapt2 dump permissions LockWallet.apk`: apenas as 5 permissões autorizadas (`INTERNET`, `USE_BIOMETRIC`,
+      `HIDE_OVERLAY_WINDOWS`, `CAMERA`, `REQUEST_INSTALL_PACKAGES`).
+- [ ] Gerar `sha256sum LockWallet.apk > LockWallet.apk.sha256`.
 
-Saída: `app/build/outputs/apk/release/app-release.apk`. Sem `-P…` o release sai sem assinatura (só para inspeção).
+## 4. Varredura de segredos antes do commit/push
 
-## 4. Verificação
+- [ ] `git status` limpo de `local.properties`, `.p12`, `.jks`, `signing.properties` ou `.apk`.
+- [ ] `git grep -nIE "BEGIN (RSA |EC )?PRIVATE KEY|ghp_|github_pat_|storePassword *= *\"|keyPassword *= *\""` vazio.
+- [ ] `git remote -v` apontando apenas para `https://github.com/...` sem credenciais embutidas.
 
-- [ ] `$BT/apksigner verify --verbose --print-certs --min-sdk-version 24 app-release.apk`: v2 e v3 `true`, um signatário,
-      certificado igual ao da seção 2.
-- [ ] `python3 tools/verify_apk_manifest.py --aapt2 "$BT/aapt2" --apk app-release.apk --release`: OK.
-- [ ] `$BT/aapt2 dump badging app-release.apk`: pacote `com.lockwallet.app`, `versionCode` e `versionName` corretos.
-- [ ] `$BT/aapt2 dump permissions`: nenhuma permissão nova sem justificativa.
-- [ ] Renomear para `LockWallet.apk` e gerar `sha256sum LockWallet.apk > LockWallet.apk.sha256`.
-- [ ] SBOM opcional: `./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q > /tmp/deps.txt` e
-      `python3 tools/sbom.py /tmp/deps.txt --version <versão> --apk-sha256 <sha> -o LockWallet.cdx.json`.
+## 5. Teste manual recomendado (aparelho real, valores pequenos)
 
-## 5. Varredura antes do commit
+- [ ] Instalação limpa ou atualização *in-place* sobre a versão anterior via `Ajustes → Sobre` (`AppUpdater`) mantendo cofre,
+      PIN, idioma, moeda e tema.
+- [ ] Puxar para atualizar (*pull-to-refresh*) e efeito elástico na tela inicial; testar alternância de idioma em
+      `Ajustes → Aparência → Idioma` (incluindo Automático e layout RTL em Árabe/Urdu).
+- [ ] Envio tradicional (PIN obrigatório, taxa isolada ≤ `0,001 SOL`) e Envio Relâmpago (multiplicador persistente `2x`–`5x`,
+      prompt biométrico contextual com valor e endereço completo).
+- [ ] Captura de tela bloqueada (`FLAG_SECURE`) e ocultação na visão de apps recentes.
 
-- [ ] `git status` sem `local.properties`, keystore, `signing.properties` ou APK.
-- [ ] `git grep -nIE "BEGIN (RSA |EC )?PRIVATE KEY|ghp_|github_pat_|storePassword *=|keyPassword *="` só com as linhas de
-      `app/build.gradle.kts` que leem o arquivo e com esta própria linha.
+## 6. Publicação
 
-## 6. Teste manual mínimo (aparelho real, valores pequenos)
-
-- [ ] Instalação limpa; criar carteira; anotar a frase; bloquear e desbloquear; PIN errado 3× (nada é apagado).
-- [ ] Atualizar uma instalação assinada com a mesma chave (`adb install -r`): carteiras, PIN, moeda e tema mantidos.
-- [ ] Receber e enviar uma quantia pequena de SOL; conferir taxa e explorador.
-- [ ] Stake: delegar o mínimo e desativar.
-- [ ] Proteções de envio: adicionar um contato, ligar “Somente contatos” e um limite diário; um envio fora das regras é recusado; afrouxar pede o PIN e fica pendente por 24 h.
-- [ ] Fotografia GIF: animação aparece, para com “Animações” desligado e ao sair do app.
-- [ ] Bloqueio por inatividade no prazo escolhido.
-- [ ] Captura de tela bloqueada (`FLAG_SECURE`); conteúdo oculto na lista de recentes.
-
-## 7. Publicação
-
-- [ ] Uma Release `v<versão>` com o APK e o `.sha256`, notas em pt-BR com SHA-256 e certificado.
-- [ ] Conferir o asset baixado: SHA-256 e certificado iguais aos locais.
+- [ ] Publicar Release `v<versão>` no GitHub contendo `LockWallet.apk` e `LockWallet.apk.sha256`, registrando nas notas e no
+      `README.md` o SHA-256 exato do APK, o SHA-256 do certificado e os links das execuções de CI e Campanha de Verificação.

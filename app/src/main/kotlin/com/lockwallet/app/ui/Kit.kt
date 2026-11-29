@@ -213,8 +213,9 @@ data class HelpTopic(val title: String, val what: String, val why: String, val e
 fun HelpIcon(topic: HelpTopic, size: Dp = 20.dp, modifier: Modifier = Modifier) {
     val sheets = LocalSheets.current
     val haptic = LocalHaptics.current
+    val helpPrefix = tr("Help", "帮助", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد")
     Box(modifier.size(size + 12.dp).clip(CircleShape).clickable(role = Role.Button) { haptic(Haptic.TICK); sheets.show { HelpBody(topic) } }
-        .semantics { contentDescription = "Ajuda: ${topic.title}" }.testTag("help"), contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = "$helpPrefix: ${topic.title}" }.testTag("help"), contentAlignment = Alignment.Center) {
         Box(Modifier.size(size).clip(CircleShape).border(1.4.dp, C.dim, CircleShape), contentAlignment = Alignment.Center) {
             Text("?", color = C.dim, fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Bold, lineHeight = (size.value * 0.62f).sp)
         }
@@ -229,13 +230,16 @@ fun ColumnScope.HelpBody(t: HelpTopic) {
         Spacer(Modifier.width(14.dp))
         Text(t.title, color = C.text, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
     }
-    HelpPart("O que é", t.what)
-    HelpPart("Para que serve", t.why)
+    HelpPart(tr("What it is", "这是什么", "यह क्या है", "Qué es", "ما هذا", "Ce que c’est", "এটি কী", "O que é", "Apa itu", "یہ کیا ہے"), t.what)
+    HelpPart(tr("What it is for", "有什么作用", "यह किसलिए है", "Para qué sirve", "ما فائدته", "À quoi ça sert", "কী কাজে লাগে", "Para que serve", "Fungsinya", "کس کام آتا ہے"), t.why)
     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) { Icon(Ic.SPARK, C.dim, 16.dp); Spacer(Modifier.width(6.dp)); Label("Exemplo") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.SPARK, C.dim, 16.dp); Spacer(Modifier.width(6.dp))
+            Label(tr("Example", "示例", "उदाहरण", "Ejemplo", "مثال", "Exemple", "উদাহরণ", "Exemplo", "Contoh", "مثال"))
+        }
         Text(t.example, color = C.text, fontSize = 15.sp, lineHeight = 22.sp)
     }
-    PillButton("Entendi", Modifier.fillMaxWidth()) { sheets.dismiss() }
+    PillButton(tr("Got it", "明白了", "समझ गया", "Entendido", "فهمت", "Compris", "বুঝেছি", "Entendi", "Mengerti", "سمجھ گیا"), Modifier.fillMaxWidth()) { sheets.dismiss() }
 }
 
 @Composable
@@ -259,7 +263,11 @@ private fun HelpPart(h: String, b: String) = Column(verticalArrangement = Arrang
 }
 
 @Composable fun Mono(text: String, color: Color = C.text, size: Int = 14, modifier: Modifier = Modifier) =
-    Text(text, color = color, fontSize = size.sp, fontFamily = FontFamily.Monospace, lineHeight = (size * 1.45).sp, modifier = modifier)
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
+        Text(text, color = color, fontSize = size.sp, fontFamily = FontFamily.Monospace, lineHeight = (size * 1.45).sp, modifier = modifier)
+    }
 
 // ======================================================================= press feedback + buttons
 
@@ -325,10 +333,139 @@ fun Chip(text: String, modifier: Modifier = Modifier, icon: Ic? = null, inverted
 
 // ======================================================================= scaffolding
 
+/**
+ * Elastic rubber-band overscroll (One UI / iOS feel) with optional pull-to-refresh capsule (§16.2, §16.3).
+ * At rest (`pull == 0f && !refreshing`), renders zero extra nodes so layout bounds stay pristine.
+ */
+@Composable
+fun ElasticScrollBox(
+    modifier: Modifier = Modifier,
+    onRefresh: (suspend () -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHaptics.current
+    val offsetPx = remember { Animatable(0f) }
+    var refreshing by remember { mutableStateOf(false) }
+    var armed by remember { mutableStateOf(false) }
+    val thresholdPx = with(density) { 76.dp.toPx() }
+    val holdPx = with(density) { 54.dp.toPx() }
+    val maxStretchPx = with(density) { 132.dp.toPx() }
+
+    val connection = remember(onRefresh, thresholdPx, holdPx, maxStretchPx) {
+        object : NestedScrollConnection {
+            private fun applyDelta(dy: Float) {
+                if (!Motion.enabled && onRefresh == null) return
+                scope.launch {
+                    val current = offsetPx.value
+                    val resistance = 0.44f / (1f + kotlin.math.abs(current) / maxStretchPx)
+                    val next = (current + dy * resistance).coerceIn(-maxStretchPx, maxStretchPx)
+                    offsetPx.snapTo(next)
+                    if (onRefresh != null && !refreshing) {
+                        val nowArmed = next >= thresholdPx
+                        if (nowArmed != armed) {
+                            armed = nowArmed
+                            haptic(Haptic.TICK)
+                        }
+                    }
+                }
+            }
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val cur = offsetPx.value
+                if (refreshing || cur == 0f) return Offset.Zero
+                if ((cur > 0f && available.y < 0f) || (cur < 0f && available.y > 0f)) {
+                    val consume = if (cur > 0f) maxOf(available.y, -cur * 2f) else minOf(available.y, -cur * 2f)
+                    scope.launch {
+                        val next = if (cur > 0f) (cur + consume * 0.5f).coerceAtLeast(0f) else (cur + consume * 0.5f).coerceAtMost(0f)
+                        offsetPx.snapTo(next)
+                        if (next < thresholdPx) armed = false
+                    }
+                    return Offset(0f, consume)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y == 0f || refreshing) return Offset.Zero
+                if (available.y < 0f && !Motion.enabled) return Offset.Zero
+                applyDelta(available.y)
+                return Offset(0f, available.y * 0.5f)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val cur = offsetPx.value
+                if (cur == 0f && !refreshing) return Velocity.Zero
+                if (onRefresh != null && !refreshing && cur >= thresholdPx) {
+                    refreshing = true
+                    armed = false
+                    haptic(Haptic.CONFIRM)
+                    scope.launch {
+                        offsetPx.animateTo(if (Motion.enabled) holdPx else 0f, Motion.bouncy())
+                        try {
+                            onRefresh()
+                        } finally {
+                            refreshing = false
+                            offsetPx.animateTo(0f, Motion.bouncy())
+                        }
+                    }
+                } else if (!refreshing) {
+                    armed = false
+                    offsetPx.animateTo(0f, Motion.bouncy())
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Box(modifier.nestedScroll(connection)) {
+        val currentOffset = offsetPx.value
+        val stretchScale = if (Motion.enabled) (1f + kotlin.math.abs(currentOffset) / 3600f).coerceAtMost(1.035f) else 1f
+        val originY = if (currentOffset >= 0f) 0f else 1f
+        Box(
+            Modifier.fillMaxSize()
+                .offset { IntOffset(0, currentOffset.roundToInt()) }
+                .graphicsLayer {
+                    scaleY = stretchScale
+                    transformOrigin = TransformOrigin(0.5f, originY)
+                },
+            content = content,
+        )
+        if (onRefresh != null && (refreshing || currentOffset > 10f)) {
+            val progress = (currentOffset / thresholdPx).coerceIn(0f, 1.25f)
+            val pillAlpha = (currentOffset / (thresholdPx * 0.55f)).coerceIn(0f, 1f).let { if (refreshing) 1f else it }
+            Row(
+                Modifier.align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+                    .graphicsLayer {
+                        alpha = pillAlpha
+                        val s = (0.86f + 0.14f * progress.coerceAtMost(1f)).let { if (refreshing) 1f else it }
+                        scaleX = s; scaleY = s
+                    }
+                    .shadowSoft(CircleShape)
+                    .glass(CircleShape, strong = true)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("pull-refresh-indicator"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (refreshing) {
+                    CircularProgressIndicator(Modifier.size(16.dp), color = C.text, strokeWidth = 2.dp, trackColor = C.faint)
+                    Text(S.REFRESHING, color = C.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Icon(Ic.REFRESH, C.text, 16.dp, Modifier.graphicsLayer { rotationZ = progress * 210f })
+                    Text(if (armed) S.RELEASE_TO_REFRESH else S.PULL_TO_REFRESH, color = C.text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun Screen(title: String, onBack: (() -> Unit)? = null, scroll: Boolean = true, help: HelpTopic? = null,
            actions: @Composable RowScope.() -> Unit = {}, bottom: (@Composable ColumnScope.() -> Unit)? = null,
-           imeAware: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+           imeAware: Boolean = false, onRefresh: (suspend () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     // System back (gesture or button) follows the on-screen back arrow; sheets register their own handler later and win.
     if (onBack != null) BackHandler { onBack() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().then(if (imeAware) Modifier.imePadding() else Modifier)) {
@@ -337,13 +474,29 @@ fun Screen(title: String, onBack: (() -> Unit)? = null, scroll: Boolean = true, 
             Spacer(Modifier.weight(1f)); actions()
         }
         val g = Space.gutter()
-        val m = Modifier.fillMaxWidth().weight(1f).padding(horizontal = g)
-        Column((if (scroll) m.verticalScroll(rememberScrollState()) else m).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Title(title, Modifier.weight(1f, fill = false))
-                if (help != null) { Spacer(Modifier.width(4.dp)); HelpIcon(help, 22.dp) }
+        if (scroll) {
+            ElasticScrollBox(Modifier.fillMaxWidth().weight(1f), onRefresh = onRefresh) {
+                Column(Modifier.fillMaxSize().padding(horizontal = g).verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (title.isNotEmpty() || help != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Title(title, Modifier.weight(1f, fill = false))
+                            if (help != null) { Spacer(Modifier.width(4.dp)); HelpIcon(help, 22.dp) }
+                        }
+                    }
+                    content()
+                }
             }
-            content()
+        } else {
+            Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = g).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (title.isNotEmpty() || help != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Title(title, Modifier.weight(1f, fill = false))
+                        if (help != null) { Spacer(Modifier.width(4.dp)); HelpIcon(help, 22.dp) }
+                    }
+                }
+                content()
+            }
         }
         if (bottom != null) Column(Modifier.fillMaxWidth().padding(horizontal = g, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = bottom)
     }
@@ -401,11 +554,17 @@ fun Toggle(checked: Boolean, tag: String? = null, onChange: (Boolean) -> Unit) {
     val track by animateColorAsState(if (checked) C.text else C.faint, Motion.fade(), label = "track")
     val knob by animateColorAsState(if (checked) C.bg else Color.White, Motion.fade(), label = "knobC")
     val h = LocalHaptics.current
-    Box(Modifier.size(52.dp, 32.dp).clip(CircleShape).background(track)
-        .clickable(src, indication = null, role = Role.Switch) { h(if (!checked) Haptic.CONFIRM else Haptic.TICK); onChange(!checked) }
-        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-        .semantics { contentDescription = if (checked) "ligado" else "desligado" }) {
-        Box(Modifier.offset(x = x, y = 2.dp).size(knobW, 28.dp).clip(CircleShape).background(knob))
+    val onText = tr("on", "已开启", "चालू", "activado", "مفعل", "activé", "চালু", "ligado", "aktif", "آن")
+    val offText = tr("off", "已关闭", "बंद", "desactivado", "متوقف", "désactivé", "বন্ধ", "desligado", "mati", "بند")
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
+        Box(Modifier.size(52.dp, 32.dp).clip(CircleShape).background(track)
+            .clickable(src, indication = null, role = Role.Switch) { h(if (!checked) Haptic.CONFIRM else Haptic.TICK); onChange(!checked) }
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+            .semantics { contentDescription = if (checked) onText else offText }) {
+            Box(Modifier.offset(x = x, y = 2.dp).size(knobW, 28.dp).clip(CircleShape).background(knob))
+        }
     }
 }
 
@@ -550,27 +709,32 @@ fun secretWords(chars: CharArray): List<CharArray> {
 fun WordGrid(words: List<CharArray>, tag: String = "word-grid") {
     var revealed by remember { mutableStateOf(false) }
     val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth().testTag(tag)) {
-        val cols = if ((maxWidth - 32.dp) / 2 >= 132.dp * fontScale) 2 else 1
-        Column(Modifier.fillMaxWidth().glass().padding(12.dp).then(if (revealed) Modifier else Modifier.blur(18.dp)),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val rows = (words.size + cols - 1) / cols
-            for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (col in 0 until cols) {
-                    val i = col * rows + r
-                    Row(Modifier.weight(1f).clip(CircleShape).background(C.glass).padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (i < words.size) {
-                            Text("${i + 1}", color = C.dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 26.dp).padding(end = 4.dp))
-                            SecretChars(words[i], Modifier.weight(1f).testTag("word-${i + 1}"))
+    // BIP-39 words are always numbered 1..N in English left-to-right (§15.8).
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth().testTag(tag)) {
+            val cols = if ((maxWidth - 32.dp) / 2 >= 132.dp * fontScale) 2 else 1
+            Column(Modifier.fillMaxWidth().glass().padding(12.dp).then(if (revealed) Modifier else Modifier.blur(18.dp)),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val rows = (words.size + cols - 1) / cols
+                for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (col in 0 until cols) {
+                        val i = col * rows + r
+                        Row(Modifier.weight(1f).clip(CircleShape).background(C.glass).padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (i < words.size) {
+                                Text("${i + 1}", color = C.dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 26.dp).padding(end = 4.dp))
+                                SecretChars(words[i], Modifier.weight(1f).testTag("word-${i + 1}"))
+                            }
                         }
                     }
                 }
             }
-        }
-        if (!revealed) Column(Modifier.matchParentSize().clip(RoundedCornerShape(24.dp)).pressable { revealed = true }.testTag("reveal-words"),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(Ic.EYE, size = 28.dp); Spacer(Modifier.height(8.dp))
-            Text(S.TAP_TO_REVEAL, color = C.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            if (!revealed) Column(Modifier.matchParentSize().clip(RoundedCornerShape(24.dp)).pressable { revealed = true }.testTag("reveal-words"),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Ic.EYE, size = 28.dp); Spacer(Modifier.height(8.dp))
+                Text(S.TAP_TO_REVEAL, color = C.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -623,31 +787,38 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
             }
         }
         AnimatedVisibility(message != null) { Text(message ?: "", color = C.text, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 300.dp)) }
+        val delLabel = tr("delete", "删除", "मिटाएँ", "borrar", "حذف", "effacer", "মুছুন", "apagar", "hapus", "مٹائیں")
+        val bioLabel = tr("use biometrics", "使用生物识别", "बायोमेट्रिक उपयोग करें", "usar biometría", "استخدام البصمة", "utiliser la biométrie", "বায়োমেট্রিক ব্যবহার করুন", "usar biometria", "gunakan biometrik", "بائیومیٹرک استعمال کریں")
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", if (onBiometric != null) "bio" else "", "0", "del")
-        Column(Modifier.widthIn(max = 280.dp).fillMaxWidth().testTag("pinpad"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in keys.chunked(3)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (k in row) {
-                    val src = remember { MutableInteractionSource() }
-                    val pressed by src.collectIsPressedAsState()
-                    val s by animateFloatAsState(if (pressed) 0.9f else 1f, Motion.bouncy(), label = "key")
-                    val bg by animateColorAsState(if (k.isEmpty()) Color.Transparent else if (pressed) C.glow else C.glass, Motion.fade(90), label = "keybg")
-                    Box(Modifier.weight(1f).height(54.dp).scale(s).clip(RoundedCornerShape(16.dp)).background(bg)
-                        .clickable(src, indication = null, enabled = enabled && k.isNotEmpty()) {
-                            h(Haptic.TICK)
-                            when (k) {
-                                "del" -> if (n > 0) { n--; buf[n] = '\u0000' }
-                                "bio" -> onBiometric?.invoke()
-                                else -> if (n < digits) {
-                                    buf[n] = k[0]; n++
-                                    if (n == digits) { val copy = buf.copyOf(); buf.fill('\u0000'); n = 0; onComplete(copy) }
+        // Telephone/PIN keypad layout is universally 1-2-3 LTR even in RTL scripts (§15.8).
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+        ) {
+            Column(Modifier.widthIn(max = 280.dp).fillMaxWidth().testTag("pinpad"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (row in keys.chunked(3)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in row) {
+                        val src = remember { MutableInteractionSource() }
+                        val pressed by src.collectIsPressedAsState()
+                        val s by animateFloatAsState(if (pressed) 0.9f else 1f, Motion.bouncy(), label = "key")
+                        val bg by animateColorAsState(if (k.isEmpty()) Color.Transparent else if (pressed) C.glow else C.glass, Motion.fade(90), label = "keybg")
+                        Box(Modifier.weight(1f).height(54.dp).scale(s).clip(RoundedCornerShape(16.dp)).background(bg)
+                            .clickable(src, indication = null, enabled = enabled && k.isNotEmpty()) {
+                                h(Haptic.TICK)
+                                when (k) {
+                                    "del" -> if (n > 0) { n--; buf[n] = '\u0000' }
+                                    "bio" -> onBiometric?.invoke()
+                                    else -> if (n < digits) {
+                                        buf[n] = k[0]; n++
+                                        if (n == digits) { val copy = buf.copyOf(); buf.fill('\u0000'); n = 0; onComplete(copy) }
+                                    }
                                 }
+                            }.semantics { contentDescription = when (k) { "del" -> delLabel; "bio" -> bioLabel; else -> k } }
+                            .then(if (k == "bio") Modifier.testTag("pin-bio") else Modifier), contentAlignment = Alignment.Center) {
+                            when (k) {
+                                "del" -> Icon(Ic.BACK, size = 22.dp)
+                                "bio" -> Icon(Ic.FINGER, size = 24.dp)
+                                else -> Text(k, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
                             }
-                        }.semantics { contentDescription = when (k) { "del" -> "apagar"; "bio" -> "usar biometria"; else -> k } }
-                        .then(if (k == "bio") Modifier.testTag("pin-bio") else Modifier), contentAlignment = Alignment.Center) {
-                        when (k) {
-                            "del" -> Icon(Ic.BACK, size = 22.dp)
-                            "bio" -> Icon(Ic.FINGER, size = 24.dp)
-                            else -> Text(k, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }

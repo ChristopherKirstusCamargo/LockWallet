@@ -202,4 +202,66 @@ class NetworkTest {
         try { hostileSig.getSignaturesForAddress(com.lockwallet.core.solana.ProgramIds.SYSTEM); fail("non-Base58 signature accepted") }
         catch (e: RpcException) { assertEquals(RpcException.Kind.MALFORMED, e.kind) }
     }
+
+    @Test fun dnsRebindingGuardBlocksAllPrivateReservedAndMappedIpRanges() {
+        fun ip(raw: String) = java.net.InetAddress.getByName(raw)
+        // AS-1: private, loopback, CGNAT, link-local, documentation, ULA, IPv4-mapped, NAT64 must all be rejected.
+        for (blocked in listOf(
+            "0.0.0.0", "127.0.0.1", "10.1.2.3", "100.64.0.1", "100.127.255.254",
+            "169.254.169.254", "172.16.0.1", "172.31.255.254", "192.168.1.10",
+            "192.0.2.1", "198.51.100.5", "203.0.113.9", "224.0.0.1", "240.0.0.1",
+            "::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1", "2001:db8::1",
+        )) {
+            assertTrue("expected blocked: $blocked", RpcClient.isDisallowedAddress(ip(blocked)))
+        }
+        // Raw 16-byte IPv6 forms for IPv4-mapped (::ffff:127.0.0.1) and NAT64 (64:ff9b::10.0.0.1).
+        val mappedLoopback = java.net.InetAddress.getByAddress(
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1)
+        )
+        val nat64Private = java.net.InetAddress.getByAddress(
+            byteArrayOf(0x00, 0x64, 0xff.toByte(), 0x9b.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1)
+        )
+        assertTrue(RpcClient.isDisallowedAddress(mappedLoopback))
+        assertTrue(RpcClient.isDisallowedAddress(nat64Private))
+
+        // Genuine public unicast IPv4 / IPv6 addresses are allowed.
+        for (pub in listOf("1.1.1.1", "8.8.8.8", "2606:4700:4700::1111")) {
+            org.junit.Assert.assertFalse("expected public: $pub", RpcClient.isDisallowedAddress(ip(pub)))
+        }
+
+        // Endpoint independence check rejects shared registrable base domains and trailing-dot tricks.
+        assertTrue(NetworkManager.areIndependentEndpoints(MAINNET_PRIMARY, MAINNET_SECONDARY))
+        org.junit.Assert.assertFalse(NetworkManager.areIndependentEndpoints("https://rpc.evil.com", "https://rpc.evil.com."))
+        org.junit.Assert.assertFalse(NetworkManager.areIndependentEndpoints("https://a.evil.com", "https://b.evil.com"))
+        org.junit.Assert.assertFalse(NetworkManager.areIndependentEndpoints("https://a.evil.com.br", "https://b.evil.com.br"))
+    }
+
+    @Test fun verifiedBalanceCrossChecksIndependentEndpointsAndBlocksMismatch() {
+        val f = FakeRpc()
+        f.on(FakeRpc.A, "getGenesisHash") { mainnet }
+        f.on(FakeRpc.B, "getGenesisHash") { mainnet }
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":100},"value":5000000}""" }
+        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":100},"value":5000000}""" }
+        val reader = ChainReader(NetworkManager(NetworkConfig(Cluster.MAINNET, FakeRpc.A, FakeRpc.B), f, sleeper = {}))
+        val key = com.lockwallet.core.solana.ProgramIds.SYSTEM
+        val ok = reader.balanceVerified(key)
+        assertEquals(5_000_000L, ok.value)
+        assertTrue(ok.crossChecked)
+
+        // AS-2: hostile primary reporting inflated balance is caught by secondary and rejected!
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":100},"value":999000000000}""" }
+        try {
+            reader.balanceVerified(key)
+            fail("inflated primary balance accepted despite secondary disagreement")
+        } catch (e: RpcException) {
+            assertEquals(RpcException.Kind.MALFORMED, e.kind)
+        }
+
+        // When secondary is temporarily down, single-source read returns crossChecked = false so UI warns.
+        f.handlers[FakeRpc.B]!!.remove("getBalance")
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":100},"value":5000000}""" }
+        val degraded = reader.balanceVerified(key)
+        assertEquals(5_000_000L, degraded.value)
+        org.junit.Assert.assertFalse(degraded.crossChecked)
+    }
 }

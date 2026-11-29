@@ -100,6 +100,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("animations", true)
         set(v) { sp.edit().putBoolean("animations", v).apply() }
 
+    /** Explicit app language tag (`null` = Automatic from Android's preferred LocaleList). */
+    var languageTag: String?
+        get() = sp.getString("lang", null)
+        set(v) {
+            sp.edit().apply {
+                if (v.isNullOrBlank()) remove("lang") else putString("lang", v)
+            }.apply()
+        }
+
     /** Optional send protections (address book, allowlist mode, daily limit, new-address confirmation). */
     val sendPolicy = com.lockwallet.app.policy.SendPolicy(object : com.lockwallet.app.policy.SendPolicy.Store {
         // A value of the wrong type (tampered file) reads as damaged, never as absent: the policy then fails closed.

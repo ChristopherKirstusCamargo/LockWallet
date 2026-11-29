@@ -207,7 +207,12 @@ fun ContactsScreen(c: AppController, p: Platform) {
         } else Group {
             list.forEachIndexed { i, ct ->
                 if (i > 0) Divider()
-                ListRow(ct.name, Ic.PERSON, shortAddress(ct.address), tag = "contact-${ct.name}") { c.error = null; sheets.show { ContactSheet(c, p, ct) } }
+        ListRow(
+            ct.name,
+            if (ct.kind == SendPolicy.ContactKind.SHIELDED) Ic.RINGS else Ic.PERSON,
+            shortAddress(ct.address) + if (ct.kind == SendPolicy.ContactKind.SHIELDED) " · Shielded 97B" else "",
+            tag = "contact-${ct.name}",
+        ) { c.error = null; sheets.show { ContactSheet(c, p, ct) } }
             }
         }
     }
@@ -221,7 +226,7 @@ private fun ContactSheet(c: AppController, p: Platform, existing: SendPolicy.Con
     Text(if (existing == null) "Novo contato" else "Contato", color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
     Field(name, { name = it.take(SendPolicy.MAX_NAME) }, "Nome", tag = "contact-name")
     if (existing == null) {
-        Field(address, { address = it.filterNot(Char::isWhitespace).take(64) }, "Endereço Solana", tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
+        Field(address, { address = it.filterNot(Char::isWhitespace).take(180) }, "Endereço Solana (32B) ou Shielded (97B)", tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
         Body("Confira o endereço inteiro com a fonte original antes de salvar.")
     } else {
         Card(padding = 14.dp) { Label("Endereço"); Mono(groupedAddress(existing.address), C.text, 13, Modifier.fillMaxWidth()) }

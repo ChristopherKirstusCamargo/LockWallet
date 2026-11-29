@@ -74,10 +74,10 @@ class Palette(
 // Liquid glass: one shared material (glass()), thin fills, sheets and the pill at ~72% over a real blurred backdrop, crisper rims so the
 // edges still read. Contrast is pinned by GlassContrastTest (text ≥ 7:1 even over the opposite colour behind a sheet).
 internal val Dark = Palette(
-    bg = Color(0xFF000000), text = Color(0xFFFFFFFF), dim = Color(0xFF8E8E93), faint = Color(0xFF3A3A3C),
-    glass = Color(0x0FFFFFFF), glassStrong = Color(0xB80C0C0E), glassBorder = Color(0x24FFFFFF), glow = Color(0x38FFFFFF),
-    scrim = Color(0x8C000000), up = Color(0xFF34C759), down = Color(0xFFFF453A),
-    edgeHi = Color(0x57FFFFFF), edgeLo = Color(0x0FFFFFFF), sheen = Color(0x0FFFFFFF), grain = 0.04f,
+    bg = Color(0xFF040406), text = Color(0xFFFFFFFF), dim = Color(0xFFA6A6AC), faint = Color(0xFF3A3A3C),
+    glass = Color(0x0FFFFFFF), glassStrong = Color(0xAD0A0A0C), glassBorder = Color(0x2AFFFFFF), glow = Color(0x4AFFFFFF),
+    scrim = Color(0x78000000), up = Color(0xFF34C759), down = Color(0xFFFF453A),
+    edgeHi = Color(0x66FFFFFF), edgeLo = Color(0x14FFFFFF), sheen = Color(0x16FFFFFF), grain = 0.035f,
 )
 internal val Light = Palette(
     bg = Color(0xFFFFFFFF), text = Color(0xFF000000), dim = Color(0xFF545458), faint = Color(0xFFD1D1D6),
@@ -157,7 +157,7 @@ object Type {
 object Fx {
     val blurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     /** Backdrop blur radius for content behind sheets, menus and the drawer. */
-    val backdrop = 28.dp
+    val backdrop = 32.dp
 }
 
 /** Blur that degrades gracefully: no-op (and no cost) at 0 or where RenderEffect is missing. */
@@ -227,12 +227,13 @@ fun AmbientBackground() {
     val glow = C.glow
     val bg = C.bg
     val m = Modifier.fillMaxSize().background(bg)
-    Canvas(if (Fx.blurSupported) m.blur(110.dp) else m) {
+    Canvas(if (Fx.blurSupported) m.blur(115.dp) else m) {
         fun orb(c: Color, r: Float, at: Offset) =
             drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), center = at, radius = r), radius = r, center = at)
-        orb(glow, size.minDimension * 0.62f, Offset(size.width * 0.12f, size.height * 0.05f))
-        orb(glow.copy(alpha = glow.alpha * 0.7f), size.minDimension * 0.46f, Offset(size.width * 0.98f, size.height * 0.40f))
-        orb(glow.copy(alpha = glow.alpha * 0.45f), size.minDimension * 0.5f, Offset(size.width * 0.3f, size.height * 0.98f))
+        orb(glow, size.minDimension * 0.66f, Offset(size.width * 0.14f, size.height * 0.06f))
+        orb(glow.copy(alpha = glow.alpha * 0.72f), size.minDimension * 0.48f, Offset(size.width * 0.95f, size.height * 0.36f))
+        orb(glow.copy(alpha = glow.alpha * 0.50f), size.minDimension * 0.54f, Offset(size.width * 0.26f, size.height * 0.94f))
+        orb(glow.copy(alpha = glow.alpha * 0.34f), size.minDimension * 0.38f, Offset(size.width * 0.78f, size.height * 0.12f))
     }
 }
 
@@ -261,12 +262,19 @@ fun LockTheme(haptics: (Haptic) -> Unit = {}, content: @Composable () -> Unit) {
     val target = if (C.dark) 1f else 0f
     val anim = remember { Animatable(target) }
     LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (Motion.enabled) tween(420, easing = Motion.Emphasized) else snap()) { C.mix = value } }
+    val dir = I18n.lang.layoutDirection
     MaterialTheme(
         colorScheme = if (C.dark) darkColorScheme(primary = C.text, onPrimary = C.bg, background = C.bg, surface = C.bg, onSurface = C.text,
             onBackground = C.text, outline = C.glassBorder, surfaceVariant = C.glass)
         else lightColorScheme(primary = C.text, onPrimary = C.bg, background = C.bg, surface = C.bg, onSurface = C.text,
             onBackground = C.text, outline = C.glassBorder, surfaceVariant = C.glass),
-    ) { CompositionLocalProvider(LocalHaptics provides haptics, content = content) }
+    ) {
+        CompositionLocalProvider(
+            LocalHaptics provides haptics,
+            androidx.compose.ui.platform.LocalLayoutDirection provides dir,
+            content = content,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- backdrop blur

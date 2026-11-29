@@ -3,14 +3,26 @@ package com.lockwallet.data.rpc
 import com.lockwallet.core.solana.SolanaPublicKey
 import com.lockwallet.core.solana.tx.Blockhash
 import java.io.ByteArrayOutputStream
-import java.net.URI
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import java.net.URL
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 
 class RpcException(val kind: Kind, message: String, val rpcCode: Long? = null) : Exception(message) {
     enum class Kind { TRANSPORT, HTTP, RATE_LIMITED, RPC_ERROR, MALFORMED, WRONG_NETWORK }
+}
+
+/** Pluggable DNS resolver so custom RPC endpoints validate resolved IPs and pin the socket without TOCTOU. */
+fun interface DnsResolver {
+    fun resolve(host: String): List<InetAddress>
+    companion object {
+        val SYSTEM = DnsResolver { host -> InetAddress.getAllByName(host).toList() }
+    }
 }
 
 /** JSON-RPC POST. Production: [HttpsRpcTransport]; tests inject a fake. */
@@ -22,12 +34,50 @@ fun interface RpcTransport {
  * HTTPS only (no cleartext anywhere: network security config + this check), no redirects, no cookies, neutral
  * User-Agent, bounded body, no retries here (callers decide). Only public data (addresses, signed
  * transactions) is ever sent — never seeds or keys (spec §12.1).
+ *
+ * Anti-DNS-rebinding (AS-1): resolves all A/AAAA records via [dns], rejects the endpoint if ANY resolved IP is
+ * loopback/private/link-local/CGNAT/multicast/reserved, and connects the TCP socket directly to a validated IP
+ * while wrapping TLS over [HttpsURLConnection] with the original hostname so SNI and X.509 hostname verification
+ * remain intact without a second unvalidated DNS lookup.
  */
-class HttpsRpcTransport(private val timeoutMs: Int = 12_000) : RpcTransport {
+class HttpsRpcTransport(
+    private val timeoutMs: Int = 12_000,
+    private val dns: DnsResolver = DnsResolver.SYSTEM,
+    private val sslSocketFactoryProvider: () -> SSLSocketFactory = { HttpsURLConnection.getDefaultSSLSocketFactory() },
+) : RpcTransport {
+    private val pinnedSessionIps = ConcurrentHashMap<String, Set<String>>()
+
+    fun clearPinnedHosts() = pinnedSessionIps.clear()
+
+    fun validateResolvedHost(url: String): InetAddress {
+        val validUrl = RpcClient.validateUrl(url) ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad url")
+        val uri = try { URI(validUrl) } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "bad url") }
+        val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad host")
+        val resolved = try { dns.resolve(host) } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "dns failed") }
+        if (resolved.isEmpty() || resolved.any { RpcClient.isDisallowedAddress(it) }) {
+            throw RpcException(RpcException.Kind.TRANSPORT, "disallowed rpc address")
+        }
+        val currentSet = resolved.mapNotNull { it.hostAddress }.toSet()
+        if (currentSet.isEmpty()) throw RpcException(RpcException.Kind.TRANSPORT, "dns empty")
+        val defaultHosts = setOf("api.mainnet-beta.solana.com", "solana-rpc.publicnode.com")
+        val normHost = host.lowercase().trimEnd('.')
+        if (normHost !in defaultHosts && !normHost.endsWith(".helius-rpc.com") && normHost != "helius-rpc.com") {
+            val prev = pinnedSessionIps.putIfAbsent(normHost, currentSet)
+            if (prev != null && prev.intersect(currentSet).isEmpty()) {
+                throw RpcException(RpcException.Kind.TRANSPORT, "custom rpc dns changed mid-session")
+            }
+        }
+        return resolved.first()
+    }
+
     override fun post(url: String, body: String, maxBytes: Int): String {
         require(url.startsWith("https://")) { "https only" }
-        val c = try { URL(url).openConnection() as HttpsURLConnection } catch (e: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "connect") }
+        val pinnedAddr = validateResolvedHost(url)
+        val parsed = URL(url)
+        val rawHost = parsed.host.removePrefix("[").removeSuffix("]")
+        val c = try { parsed.openConnection() as HttpsURLConnection } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "connect") }
         try {
+            c.sslSocketFactory = PinnedIpSslSocketFactory(sslSocketFactoryProvider(), rawHost, pinnedAddr, timeoutMs)
             c.requestMethod = "POST"; c.doOutput = true
             c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
             c.instanceFollowRedirects = false; c.useCaches = false
@@ -50,11 +100,41 @@ class HttpsRpcTransport(private val timeoutMs: Int = 12_000) : RpcTransport {
                 if (code != 200 && !text.contains("\"jsonrpc\"")) throw RpcException(RpcException.Kind.HTTP, "http $code")
                 return text
             }
-        } catch (e: RpcException) { throw e } catch (e: Exception) {
+        } catch (e: RpcException) { throw e } catch (_: Exception) {
             throw RpcException(RpcException.Kind.TRANSPORT, "network error")
         } finally { c.disconnect() }
     }
 }
+
+/** Connects TCP directly to [pinnedAddress] (no second DNS lookup) and layers TLS with [sniHost] for SNI + cert verification. */
+private class PinnedIpSslSocketFactory(
+    private val delegate: SSLSocketFactory,
+    private val sniHost: String,
+    private val pinnedAddress: InetAddress,
+    private val connectTimeoutMs: Int,
+) : SSLSocketFactory() {
+    override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+    override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+    private fun openPinned(port: Int): Socket {
+        val raw = Socket()
+        try {
+            raw.connect(InetSocketAddress(pinnedAddress, if (port > 0) port else 443), connectTimeoutMs)
+            return delegate.createSocket(raw, sniHost, if (port > 0) port else 443, true)
+        } catch (t: Throwable) {
+            runCatching { raw.close() }
+            throw t
+        }
+    }
+    override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket =
+        delegate.createSocket(s, sniHost, port, autoClose)
+    override fun createSocket(host: String?, port: Int): Socket = openPinned(port)
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket = openPinned(port)
+    override fun createSocket(host: InetAddress?, port: Int): Socket = openPinned(port)
+    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket = openPinned(port)
+}
+
+/** Carries the `context.slot` reported alongside an on-chain RPC value for temporal reconciliation (AS-2). */
+data class RpcSnapshot<out T>(val slot: Long?, val value: T)
 
 data class AccountData(val address: SolanaPublicKey, val lamports: Long, val owner: SolanaPublicKey, val executable: Boolean, private val raw: ByteArray) {
     val data: ByteArray get() = raw.copyOf()
@@ -106,10 +186,16 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
     }
 
     private fun value(r: Any?): Any? = J.obj(r)["value"]
+    private fun contextSlot(r: Any?): Long? = (J.obj(r)["context"] as? Map<*, *>)?.get("slot")?.let { J.longOrNull(it) }
+    private fun minSlotOpt(minContextSlot: Long?): String = if (minContextSlot != null && minContextSlot > 0L) ""","minContextSlot":$minContextSlot""" else ""
     private fun q(k: SolanaPublicKey) = JsonOut.str(k.toBase58())
 
     fun getGenesisHash(): String = J.str(call("getGenesisHash"))
-    fun getBalance(k: SolanaPublicKey): Long = J.long(value(call("getBalance", """[${q(k)},{"commitment":"confirmed"}]""")))
+    fun getBalance(k: SolanaPublicKey): Long = getBalanceSnapshot(k).value
+    fun getBalanceSnapshot(k: SolanaPublicKey, minContextSlot: Long? = null): RpcSnapshot<Long> {
+        val r = call("getBalance", """[${q(k)},{"commitment":"confirmed"${minSlotOpt(minContextSlot)}}]""")
+        return RpcSnapshot(contextSlot(r), J.long(value(r)))
+    }
     fun getLatestBlockhash(): LatestBlockhash {
         val v = J.obj(value(call("getLatestBlockhash", """[{"commitment":"confirmed"}]""")))
         // A blockhash that is not 32 Base58 bytes is a malformed reply (RpcException), never an unchecked crash.
@@ -139,16 +225,17 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
     fun getMinimumBalanceForRentExemption(size: Long): Long = J.long(call("getMinimumBalanceForRentExemption", """[$size,{"commitment":"confirmed"}]"""))
     fun getStakeMinimumDelegation(): Long = J.long(value(call("getStakeMinimumDelegation", """[{"commitment":"confirmed"}]""")))
 
-    fun simulate(tx: ByteArray, watch: List<SolanaPublicKey>): SimulationResult {
+    fun simulate(tx: ByteArray, watch: List<SolanaPublicKey>): SimulationResult = simulateSnapshot(tx, watch).value
+    fun simulateSnapshot(tx: ByteArray, watch: List<SolanaPublicKey>, minContextSlot: Long? = null): RpcSnapshot<SimulationResult> {
         val accts = watch.joinToString(",") { q(it) }
-        val r = call("simulateTransaction", """[${JsonOut.str(Base64.getEncoder().encodeToString(tx))},{"encoding":"base64","sigVerify":false,"replaceRecentBlockhash":false,"commitment":"confirmed","accounts":{"encoding":"base64","addresses":[$accts]}}]""")
+        val r = call("simulateTransaction", """[${JsonOut.str(Base64.getEncoder().encodeToString(tx))},{"encoding":"base64","sigVerify":false,"replaceRecentBlockhash":false,"commitment":"confirmed"${minSlotOpt(minContextSlot)},"accounts":{"encoding":"base64","addresses":[$accts]}}]""")
         val v = J.obj(value(r))
         val logs = (v["logs"] as? List<*>)?.map { J.str(it).take(400) }?.take(200) ?: emptyList()
         val rawAccounts = v["accounts"] as? List<*>
         // More (or fewer) accounts than requested is a malformed answer, never an index crash.
         if (rawAccounts != null && rawAccounts.size != watch.size) J.bad("simulation account count")
         val accounts = rawAccounts?.mapIndexed { i, a -> a?.let { account(watch[i], it) } } ?: emptyList()
-        return SimulationResult(v["err"]?.let { errText(it) }, logs, J.longOrNull(v["unitsConsumed"]), accounts)
+        return RpcSnapshot(contextSlot(r), SimulationResult(v["err"]?.let { errText(it) }, logs, J.longOrNull(v["unitsConsumed"]), accounts))
     }
 
     /** Sends exact signed bytes. Preflight on (simulation at the node too); retries are ours (same bytes only). */
@@ -211,22 +298,30 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
         return J.arr(call("getRecentPrioritizationFees", "[[${writable.joinToString(",") { q(it) }}]]")).take(300).map { J.long(J.obj(it)["prioritizationFee"]) }
     }
 
-    fun getAccountInfo(k: SolanaPublicKey): AccountData? =
-        value(call("getAccountInfo", """[${q(k)},{"encoding":"base64","commitment":"confirmed"}]"""))?.let { account(k, it) }
+    fun getAccountInfo(k: SolanaPublicKey): AccountData? = getAccountInfoSnapshot(k).value
+    fun getAccountInfoSnapshot(k: SolanaPublicKey, minContextSlot: Long? = null): RpcSnapshot<AccountData?> {
+        val r = call("getAccountInfo", """[${q(k)},{"encoding":"base64","commitment":"confirmed"${minSlotOpt(minContextSlot)}}]""")
+        return RpcSnapshot(contextSlot(r), value(r)?.let { account(k, it) })
+    }
 
     /**
      * Accounts in request order. Sent in batches of [MULTIPLE_ACCOUNTS_BATCH]: the public fallback endpoint
      * (PublicNode) rejects more than 10 keys per call, so larger requests used to fail exactly when the primary was
      * rate-limited and the fallback was needed (found by the live Mainnet gate).
      */
-    fun getMultipleAccounts(keys: List<SolanaPublicKey>): List<AccountData?> {
-        if (keys.isEmpty()) return emptyList()
+    fun getMultipleAccounts(keys: List<SolanaPublicKey>): List<AccountData?> = getMultipleAccountsSnapshot(keys).value
+    fun getMultipleAccountsSnapshot(keys: List<SolanaPublicKey>, minContextSlot: Long? = null): RpcSnapshot<List<AccountData?>> {
+        if (keys.isEmpty()) return RpcSnapshot(null, emptyList())
         require(keys.size <= 100)
-        return keys.chunked(MULTIPLE_ACCOUNTS_BATCH).flatMap { batch ->
-            val v = J.arr(value(call("getMultipleAccounts", """[[${batch.joinToString(",") { q(it) }}],{"encoding":"base64","commitment":"confirmed"}]""", 4 * 1024 * 1024)))
+        var minSlotSeen: Long? = null
+        val list = keys.chunked(MULTIPLE_ACCOUNTS_BATCH).flatMap { batch ->
+            val r = call("getMultipleAccounts", """[[${batch.joinToString(",") { q(it) }}],{"encoding":"base64","commitment":"confirmed"${minSlotOpt(minContextSlot)}}]""", 4 * 1024 * 1024)
+            contextSlot(r)?.let { s -> minSlotSeen = if (minSlotSeen == null) s else minOf(minSlotSeen!!, s) }
+            val v = J.arr(value(r))
             if (v.size != batch.size) J.bad("account count")
             v.mapIndexed { i, a -> a?.let { account(batch[i], it) } }
         }
+        return RpcSnapshot(minSlotSeen, list)
     }
 
     fun getTokenAccountsByOwner(owner: SolanaPublicKey, program: SolanaPublicKey): List<AccountData> =
@@ -308,17 +403,14 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
             return t
         }
 
-        private fun isLocalHost(host: String): Boolean =
-            host == "localhost" || host.endsWith(".localhost") ||
-                host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa")
+        private fun isLocalHost(host: String): Boolean {
+            val h = host.trimEnd('.')
+            return h.isEmpty() || h == "localhost" || h.endsWith(".localhost") ||
+                h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".home.arpa")
+        }
 
-        /** Reject private/special-use IP literals. DNS names are not resolved here: DNS rebinding cannot be
-         * eliminated by syntax validation alone and remains a documented limitation for custom RPC URLs. */
-        private fun isPrivateIpLiteral(host: String): Boolean {
-            val numeric = host.contains(':') || host.matches(Regex("[0-9.]+")) ||
-                host.matches(Regex("(?i)(0x[0-9a-f]+|[0-9a-f]+\\.[0-9a-f.]+)"))
-            if (!numeric) return false
-            val address = try { InetAddress.getByName(host) } catch (_: Exception) { return true }
+        /** True when [address] is loopback, private, link-local, CGNAT, documentation, multicast, or IPv4-mapped/NAT64 special-use. */
+        fun isDisallowedAddress(address: InetAddress): Boolean {
             if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
                 address.isSiteLocalAddress || address.isMulticastAddress
             ) return true
@@ -326,24 +418,49 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
             if (bytes.size == 4) {
                 val a = bytes[0].toInt() and 0xff
                 val b = bytes[1].toInt() and 0xff
+                val c = bytes[2].toInt() and 0xff
                 return a == 0 || a == 10 || a == 127 || a >= 224 ||
                     (a == 100 && b in 64..127) ||
                     (a == 169 && b == 254) ||
                     (a == 172 && b in 16..31) ||
+                    (a == 192 && b == 0 && (c == 0 || c == 2)) ||
                     (a == 192 && b == 168) ||
-                    (a == 198 && b in 18..19)
+                    (a == 198 && (b in 18..19 || (b == 51 && c == 100))) ||
+                    (a == 203 && b == 0 && c == 113)
             }
             if (bytes.size == 16) {
-                val first = bytes[0].toInt() and 0xff
-                if (first and 0xfe == 0xfc) return true
-                if (bytes.take(10).all { it == 0.toByte() } &&
-                    bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+                val b0 = bytes[0].toInt() and 0xff
+                val b1 = bytes[1].toInt() and 0xff
+                // fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast)
+                if ((b0 and 0xfe) == 0xfc || (b0 == 0xfe && (b1 and 0xc0) == 0x80) || b0 == 0xff) return true
+                // 2001:db8::/32 documentation
+                if (b0 == 0x20 && b1 == 0x01 && (bytes[2].toInt() and 0xff) == 0x0d && (bytes[3].toInt() and 0xff) == 0xb8) return true
+                // IPv4-mapped ::ffff:x.x.x.x or IPv4-compatible ::x.x.x.x
+                val allZeroPrefix10 = (0 until 10).all { bytes[it] == 0.toByte() }
+                if (allZeroPrefix10 && (
+                        (bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()) ||
+                            (bytes[10] == 0.toByte() && bytes[11] == 0.toByte())
+                        )
                 ) {
-                    val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
-                    return isPrivateIpLiteral(v4.hostAddress)
+                    return isDisallowedAddress(InetAddress.getByAddress(bytes.copyOfRange(12, 16)))
+                }
+                // NAT64 well-known prefix 64:ff9b::/96
+                if (b0 == 0x00 && b1 == 0x64 && (bytes[2].toInt() and 0xff) == 0xff && (bytes[3].toInt() and 0xff) == 0x9b &&
+                    (4 until 12).all { bytes[it] == 0.toByte() }
+                ) {
+                    return isDisallowedAddress(InetAddress.getByAddress(bytes.copyOfRange(12, 16)))
                 }
             }
             return false
+        }
+
+        /** Reject private/special-use IP literals at syntax validation time; DNS names are resolved and pinned in [HttpsRpcTransport]. */
+        private fun isPrivateIpLiteral(host: String): Boolean {
+            val numeric = host.contains(':') || host.matches(Regex("[0-9.]+")) ||
+                host.matches(Regex("(?i)(0x[0-9a-f]+|[0-9a-f]+\\.[0-9a-f.]+)"))
+            if (!numeric) return false
+            val address = try { InetAddress.getByName(host) } catch (_: Exception) { return true }
+            return isDisallowedAddress(address)
         }
     }
 }

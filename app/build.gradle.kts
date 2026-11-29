@@ -29,8 +29,8 @@ android {
         }
         minSdk = 31
         targetSdk = 36
-        versionCode = 24
-        versionName = "5.3.0"
+        versionCode = 25
+        versionName = "5.4.0"
     }
 
     // Release signing is opt-in: pass -Plockwallet.signingProps=/path/outside/repo/signing.properties.
@@ -98,6 +98,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Optional: LW_SHOTS=/dir writes RenderSmokeTest screenshots for manual design review (off in CI).
         unitTests.all {
+            it.jvmArgs("-Duser.language=pt", "-Duser.country=BR")
+            it.systemProperty("user.language", "pt")
+            it.systemProperty("user.country", "BR")
+            it.systemProperty("lockwallet.testLocale", "pt-BR")
             it.systemProperty("lockwallet.shots", System.getenv("LW_SHOTS") ?: "")
             it.systemProperty("lockwallet.iconPreview", System.getenv("LW_ICON_PREVIEW") ?: "")
             it.systemProperty("lockwallet.resDir", project.file("src/main/res").absolutePath)

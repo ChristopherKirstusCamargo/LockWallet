@@ -12,9 +12,17 @@ import com.lockwallet.core.solana.Amounts
 object UserAmount {
     /** 10^9 SOL in lamports — above the whole supply, ~9 000× below Long.MAX_VALUE. */
     const val MAX_SOL_LAMPORTS = 1_000_000_000L * 1_000_000_000L
-    private val AMBIGUOUS = Regex("^0*[1-9][0-9]{0,2}\\.[0-9]{3}$")
+    private val AMBIGUOUS_DOT = Regex("^0*[1-9][0-9]{0,2}\\.[0-9]{3}$")
+    private val AMBIGUOUS_COMMA = Regex("^0*[1-9][0-9]{0,2},[0-9]{3}$")
 
-    fun ambiguous(text: String): Boolean = text.trim().let { !it.contains(',') && AMBIGUOUS.matches(it) }
+    fun ambiguous(text: String): Boolean {
+        val t = text.trim()
+        return if (com.lockwallet.app.ui.I18n.lang.usesCommaDecimal) {
+            !t.contains(',') && AMBIGUOUS_DOT.matches(t)
+        } else {
+            !t.contains('.') && AMBIGUOUS_COMMA.matches(t)
+        }
+    }
 
     fun units(text: String, decimals: Int): Long {
         if (ambiguous(text)) throw ChainModel.UserError(S.AMBIGUOUS_AMOUNT)

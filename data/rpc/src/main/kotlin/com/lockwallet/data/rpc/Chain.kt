@@ -40,11 +40,42 @@ data class StakeView(val address: SolanaPublicKey, val lamports: Long, val state
     fun controlledBy(w: SolanaPublicKey) = state.staker == w && state.withdrawer == w
 }
 
+/** Result of a chain state read indicating whether two independent RPCs cross-checked it. */
+data class VerifiedRead<out T>(val value: T, val crossChecked: Boolean)
+
 /** Read-only chain queries for the UI. Every value comes from the RPC; nothing is invented. Blocking. */
 class ChainReader(private val net: NetworkManager) {
     fun balance(owner: SolanaPublicKey): Long = net.withFallback { it.getBalance(owner) }
     fun rentExempt(size: Long): Long = net.withFallback { it.getMinimumBalanceForRentExemption(size) }
     fun account(k: SolanaPublicKey): AccountData? = net.withFallback { it.getAccountInfo(k) }
+
+    /**
+     * Cross-checks balance across primary and independent secondary RPCs when available.
+     * Rethrows active state divergence or genesis mismatch (fails closed); falls back with
+     * [VerifiedRead.crossChecked] = false only when the secondary endpoint is unavailable.
+     */
+    fun balanceVerified(owner: SolanaPublicKey): VerifiedRead<Long> {
+        try {
+            return VerifiedRead(net.getBalanceVerified(owner), crossChecked = true)
+        } catch (e: RpcException) {
+            if (e.kind == RpcException.Kind.MALFORMED || e.kind == RpcException.Kind.WRONG_NETWORK) throw e
+        }
+        return VerifiedRead(balance(owner), crossChecked = false)
+    }
+
+    /**
+     * Cross-checks account info across primary and independent secondary RPCs when available.
+     * Rethrows active state divergence or genesis mismatch (fails closed); falls back with
+     * [VerifiedRead.crossChecked] = false only when the secondary endpoint is unavailable.
+     */
+    fun accountVerified(k: SolanaPublicKey): VerifiedRead<AccountData?> {
+        try {
+            return VerifiedRead(net.getAccountInfoVerified(k), crossChecked = true)
+        } catch (e: RpcException) {
+            if (e.kind == RpcException.Kind.MALFORMED || e.kind == RpcException.Kind.WRONG_NETWORK) throw e
+        }
+        return VerifiedRead(account(k), crossChecked = false)
+    }
     fun epoch(): EpochInfo = net.withFallback { it.getEpochInfo() }
     fun validators(): List<ValidatorInfo> = net.withFallback { it.getVoteAccounts() }
     fun minimumDelegation(): Long = net.withFallback { it.getStakeMinimumDelegation() }

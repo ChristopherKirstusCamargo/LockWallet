@@ -126,7 +126,7 @@ class FinalPassUiTest {
             SettingsSection.CURRENCY to listOf("Moeda", "Compacto", "Completo", "Cotação ao vivo"),
             SettingsSection.PRIVACY to listOf("Saldo confidencial", "Servidor da rede"),
             SettingsSection.WALLETS to listOf("Criar carteira", "Importar carteira"),
-            SettingsSection.APPEARANCE to listOf("Tema", "Animações", "Vibração"),
+            SettingsSection.APPEARANCE to listOf("Tema", "Idioma", "Animações", "Vibração"),
             SettingsSection.ABOUT to listOf("Ajuda", "Sobre a Lock Wallet"),
         )
         // Each option appears on exactly one page (no duplicates across categories).

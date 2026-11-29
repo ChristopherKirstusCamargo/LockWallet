@@ -40,12 +40,16 @@ object AppUpdater {
     const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val APK_ASSET_NAME = "LockWallet.apk"
     const val SHA256_ASSET_NAME = "LockWallet.apk.sha256"
+    const val ACTION_UPDATE_STATUS = "com.lockwallet.app.UPDATE_INSTALL_STATUS"
     const val MAX_JSON_BYTES = 512 * 1024
     const val MAX_SHA_BYTES = 4096
     const val MAX_APK_BYTES = 128L * 1024L * 1024L
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 25_000
     private const val MAX_REDIRECTS = 5
+
+    /** Latest status reported back by Android's PackageInstaller callback. */
+    var latestInstallStatus by androidx.compose.runtime.mutableStateOf<String?>(null)
 
     val ALLOWED_HOSTS = setOf(
         "api.github.com",
@@ -196,6 +200,7 @@ object AppUpdater {
             context.packageName,
             PackageManager.GET_SIGNING_CERTIFICATES,
         )
+        if (pkg.signingInfo?.hasMultipleSigners() == true) return@runCatching null
         val signers = pkg.signingInfo?.apkContentsSigners
         val firstCert = signers?.singleOrNull()?.toByteArray() ?: return@runCatching null
         val certSha = bytesToHex(MessageDigest.getInstance("SHA-256").digest(firstCert))
@@ -209,6 +214,7 @@ object AppUpdater {
                 apkFile.absolutePath,
                 PackageManager.GET_SIGNING_CERTIFICATES,
             ) ?: return@runCatching null
+            if (pkg.signingInfo?.hasMultipleSigners() == true) return@runCatching null
             val signers = pkg.signingInfo?.apkContentsSigners
             val firstCert = signers?.singleOrNull()?.toByteArray() ?: return@runCatching null
             val certSha = bytesToHex(MessageDigest.getInstance("SHA-256").digest(firstCert))
@@ -228,17 +234,24 @@ object AppUpdater {
 
     /**
      * Downloads, cryptographically verifies, and hands off an update APK to Android's [PackageInstaller].
-     * Always deletes the temporary file before returning.
+     * Re-hashes the exact bytes written into the installer session (eliminating TOCTOU) and deletes temp files.
      */
     fun downloadVerifyAndInstall(context: Context, release: ReleaseInfo): VerifyResult {
+        latestInstallStatus = null
         val installed = installedArchiveInfo(context)
             ?: return VerifyResult.Rejected("Não foi possível ler o certificado da instalação atual.")
         val expectedSha = release.expectedSha256Hex
             ?: return VerifyResult.Rejected("SHA-256 esperado ausente.")
-        val tmpDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val expectedDigest = hexToBytes(expectedSha)
+            ?: return VerifyResult.Rejected("Digest SHA-256 esperado inválido.")
+        val tmpDir = File(context.cacheDir, "updates").apply {
+            mkdirs()
+            listFiles()?.forEach { stale -> runCatching { stale.delete() } }
+        }
         val tmpApk = File(tmpDir, "update-${System.nanoTime()}.apk")
         try {
             downloadFile(release.apkUrl, tmpApk, MAX_APK_BYTES)
+            val expectedLength = tmpApk.length()
             val result = verifyDownloadedApk(
                 apkFile = tmpApk,
                 expectedSha256Hex = expectedSha,
@@ -248,7 +261,7 @@ object AppUpdater {
                 inspector = androidArchiveInspector(context),
             )
             if (result is VerifyResult.Verified) {
-                installVerifiedApk(context, tmpApk)
+                installVerifiedApk(context, tmpApk, expectedDigest, expectedLength)
             }
             return result
         } finally {
@@ -256,30 +269,55 @@ object AppUpdater {
         }
     }
 
-    private fun installVerifiedApk(context: Context, apkFile: File) {
+    private fun installVerifiedApk(
+        context: Context,
+        apkFile: File,
+        expectedDigest: ByteArray,
+        expectedLength: Long,
+    ) {
         val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+        }
         val sessionId = installer.createSession(params)
+        var committed = false
         installer.openSession(sessionId).use { session ->
-            FileInputStream(apkFile).use { input ->
-                session.openWrite("LockWallet.apk", 0, apkFile.length()).use { out ->
-                    val buf = ByteArray(16_384)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
+            try {
+                val md = MessageDigest.getInstance("SHA-256")
+                var written = 0L
+                FileInputStream(apkFile).use { input ->
+                    session.openWrite("LockWallet.apk", 0, expectedLength).use { out ->
+                        val buf = ByteArray(16_384)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            written += n
+                            if (written > expectedLength) {
+                                throw IOException("Tamanho do APK alterado durante a gravação da sessão.")
+                            }
+                            md.update(buf, 0, n)
+                            out.write(buf, 0, n)
+                        }
+                        session.fsync(out)
                     }
-                    session.fsync(out)
                 }
+                if (written != expectedLength || !MessageDigest.isEqual(md.digest(), expectedDigest)) {
+                    throw IOException("Integridade SHA-256 falhou ao gravar a sessão de instalação.")
+                }
+                val intent = Intent(context, context.javaClass)
+                    .setAction(ACTION_UPDATE_STATUS)
+                    .setPackage(context.packageName)
+                val pending = PendingIntent.getActivity(
+                    context,
+                    sessionId,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(pending.intentSender)
+                committed = true
+            } finally {
+                if (!committed) runCatching { session.abandon() }
             }
-            val intent = Intent(context, context.javaClass)
-            val pending = PendingIntent.getActivity(
-                context,
-                sessionId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            session.commit(pending.intentSender)
         }
     }
 

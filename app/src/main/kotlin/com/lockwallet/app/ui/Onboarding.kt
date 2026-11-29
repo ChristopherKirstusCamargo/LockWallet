@@ -178,6 +178,7 @@ fun ShowPhrase(c: AppController) {
     Screen(S.PHRASE_TITLE, onBack = { c.go(Screen.Warning) }, help = Help.PHRASE,
         bottom = { if (c.busy) Busy() else Primary(S.PHRASE_WROTE, tag = "phrase-wrote") { c.beginQuiz() } }) {
         Steps(2, 4)
+        ErrorText(c.error)
         WordGrid(words)
     }
 }
@@ -187,7 +188,6 @@ fun Quiz(c: AppController) {
     val d = c.draft ?: return
     val m = d.material ?: return
     var step by remember { mutableIntStateOf(0) }
-    var wrong by remember { mutableStateOf(false) }
     val h = androidx.compose.runtime.rememberUpdatedState(LocalHaptics.current)
     Screen(S.QUIZ_TITLE, onBack = { c.go(Screen.ShowPhrase) }, help = Help.QUIZ) {
         Steps(3, 4)
@@ -200,15 +200,14 @@ fun Quiz(c: AppController) {
                 Text(S.quizQuestion(q.position), color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 q.options.forEachIndexed { i, opt ->
                     Row(Modifier.fillMaxWidth().glass(CircleShape).pressable {
-                        if (m.isWordAt(q.position, opt)) { wrong = false; h.value(Haptic.CONFIRM); if (st + 1 < d.quiz.size) step++ else c.quizPassed() }
-                        else { wrong = true; step = 0; c.go(Screen.ShowPhrase) }
+                        if (m.isWordAt(q.position, opt)) { h.value(Haptic.CONFIRM); if (st + 1 < d.quiz.size) step++ else c.quizPassed() }
+                        else { step = 0; c.go(Screen.ShowPhrase); c.error = S.QUIZ_WRONG }
                     }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("quiz-opt-$i"), verticalAlignment = Alignment.CenterVertically) {
                         SecretChars(opt, Modifier.weight(1f)); Icon(Ic.CHEVRON, C.dim, 18.dp)
                     }
                 }
             }
         }
-        if (wrong) ErrorText(S.QUIZ_WRONG)
     }
 }
 
@@ -281,7 +280,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
     val suggestions = remember(text, kind) {
         if (kind == RestoreKind.PHRASE) MnemonicPhraseInput.suggestions(text) else emptyList()
     }
-    Screen(title, onBack = { c.go(Screen.RestoreMethod) }, help = help, imeAware = kind == RestoreKind.PHRASE, bottom = {
+    Screen(title, onBack = { c.go(Screen.RestoreMethod) }, help = help, imeAware = true, bottom = {
         // Fixed bottom slot + IME insets: suggestions remain visible directly above the open keyboard.
         if (kind == RestoreKind.PHRASE && suggestions.isNotEmpty()) {
             Column(
@@ -317,8 +316,11 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         val pasteChip = @Composable {
             Chip("Colar", Modifier.padding(end = 8.dp).testTag("paste"), icon = Ic.PASTE) {
                 p.pasteSecret()?.let { pasted ->
-                    text = if (kind == RestoreKind.PHRASE) MnemonicPhraseInput.normalize(pasted).take(400)
-                    else pasted.trim().lowercase().replace(Regex("\\s+"), " ").take(400)
+                    text = when (kind) {
+                        RestoreKind.PHRASE -> MnemonicPhraseInput.normalize(pasted).take(400)
+                        RestoreKind.PRIVATE_KEY -> pasted.trim().filterNot(Char::isWhitespace).take(100)
+                        else -> pasted.trim().take(300)
+                    }
                 }
             }
         }
@@ -350,7 +352,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
 fun NameWallet(c: AppController) {
     val d = c.draft ?: return
     var name by remember { mutableStateOf("Conta 1") }
-    Screen(S.NAME_TITLE, onBack = { c.home() }, bottom = {
+    Screen(S.NAME_TITLE, onBack = { c.home() }, imeAware = true, bottom = {
         ErrorText(c.error); if (c.busy) Busy() else Primary(S.CONTINUE, enabled = name.isNotBlank(), tag = "name-continue") { c.submitName(name) }
     }) {
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Avatar(name, 88.dp) }
@@ -378,7 +380,7 @@ private fun PinLengthOption(length: Int, selected: Boolean, modifier: Modifier =
                     6 -> "Compatibilidade"
                     8 -> "Recomendado"
                     10 -> "Mais longo"
-                    else -> "Mais longo"
+                    else -> "Máximo"
                 },
                 color = C.dim, fontSize = 12.sp, maxLines = 1,
             )
@@ -522,7 +524,7 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         is com.lockwallet.app.AuthPurpose.AddLightningAddress,
         is com.lockwallet.app.AuthPurpose.RenameLightningAddress,
         is com.lockwallet.app.AuthPurpose.RemoveLightningAddress,
-        is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> ({ c.go(Screen.Settings(com.lockwallet.app.SettingsSection.LIGHTNING)) })
+        is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> ({ c.error = null; c.tab = com.lockwallet.app.Tab.SETTINGS; c.home() })
         else -> ({ c.home() })
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

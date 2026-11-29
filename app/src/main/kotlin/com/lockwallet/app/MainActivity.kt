@@ -73,6 +73,7 @@ open class MainActivity : FragmentActivity() {
         for (retired in listOf("connect", "seedvault")) java.io.File(noBackupFilesDir, retired).takeIf { it.exists() }?.deleteRecursively()
         val docs = RecoveryDocumentIo(contentResolver, provider)
         val prefs = Prefs(this)
+        com.lockwallet.app.ui.I18n.syncFromContext(this, prefs.languageTag)
         com.lockwallet.app.ui.C.dark = prefs.dark
         com.lockwallet.app.ui.Motion.enabled = prefs.animations
         val price = priceOverride ?: PriceService.default { android.os.SystemClock.elapsedRealtime() }
@@ -80,9 +81,11 @@ open class MainActivity : FragmentActivity() {
         val caps = DeviceSecurityCapabilityManager(this, provider)
         controller = AppController(provider, caps, lifecycleScope, prefs, price, ::authenticate,
             transport = rpc, dataDir = noBackupFilesDir)
+        controller.biometricWithContext = ::authenticateContextual
         caps.clusterLabel = { controller.chain.config.cluster.label }
         controller.overlaysHidden = overlaysHidden
         controller.start()
+        handleUpdateStatusIntent(intent)
 
         setContent {
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -111,9 +114,27 @@ open class MainActivity : FragmentActivity() {
                     callback?.invoke(null)
                 } else {
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val bytes = readProfilePhotoBounded(uri)
+                        val read = readProfilePhotoBounded(uri)
                         withContext(Dispatchers.Main) {
-                            callback?.invoke(bytes)
+                            when (read) {
+                                is BoundedPhotoRead.Ok -> callback?.invoke(read.bytes)
+                                BoundedPhotoRead.TooLarge -> {
+                                    controller.error = com.lockwallet.app.ui.tr(
+                                        en = "Image exceeds the 10 MB limit.",
+                                        zh = "图片超过 10 MB 限制。",
+                                        hi = "छवि 10 MB की सीमा से अधिक है।",
+                                        es = "La imagen supera el límite de 10 MB.",
+                                        ar = "تتجاوز الصورة حد 10 ميغابايت.",
+                                        fr = "L’image dépasse la limite de 10 Mo.",
+                                        bn = "ছবিটি ১০ মেগাবাইট সীমা অতিক্রম করেছে।",
+                                        pt = "A imagem ultrapassa o limite de 10 MB.",
+                                        id = "Gambar melebihi batas 10 MB.",
+                                        ur = "تصویر 10 MB کی حد سے زیادہ ہے۔",
+                                    )
+                                    callback?.invoke(null)
+                                }
+                                BoundedPhotoRead.Failed -> callback?.invoke(null)
+                            }
                         }
                     }
                 }
@@ -189,13 +210,86 @@ open class MainActivity : FragmentActivity() {
         if (::controller.isInitialized) controller.onStop()
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateStatusIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::controller.isInitialized) {
+            com.lockwallet.app.ui.I18n.syncFromContext(this, controller.prefs.languageTag)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        if (::controller.isInitialized) controller.onResume()
+        if (::controller.isInitialized) {
+            com.lockwallet.app.ui.I18n.syncFromContext(this, controller.prefs.languageTag)
+            controller.onResume()
+        }
+    }
+
+    private fun handleUpdateStatusIntent(intent: android.content.Intent?) {
+        if (intent?.action != com.lockwallet.app.update.AppUpdater.ACTION_UPDATE_STATUS) return
+        val status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)
+        when (status) {
+            android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(android.content.Intent.EXTRA_INTENT)
+                }
+                if (confirm != null) {
+                    runCatching { startActivity(confirm.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
+            android.content.pm.PackageInstaller.STATUS_SUCCESS -> {
+                com.lockwallet.app.update.AppUpdater.latestInstallStatus = com.lockwallet.app.ui.tr(
+                    en = "Update installed successfully.",
+                    zh = "更新已成功安装。",
+                    hi = "अपडेट सफलतापूर्वक इंस्टॉल हो गया।",
+                    es = "Actualización instalada correctamente.",
+                    ar = "تم تثبيت التحديث بنجاح.",
+                    fr = "Mise à jour installée avec succès.",
+                    bn = "আপডেট সফলভাবে ইনস্টল হয়েছে।",
+                    pt = "Atualização instalada com sucesso.",
+                    id = "Pembaruan berhasil dipasang.",
+                    ur = "اپ ڈیٹ کامیابی سے انسٹال ہو گئی۔",
+                )
+            }
+            else -> if (status >= android.content.pm.PackageInstaller.STATUS_FAILURE) {
+                val detail = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE)?.take(120)
+                val base = com.lockwallet.app.ui.tr(
+                    en = "Installation cancelled or refused by Android",
+                    zh = "安装已取消或被 Android 拒绝",
+                    hi = "इंस्टॉलेशन रद्द किया गया या Android द्वारा अस्वीकार किया गया",
+                    es = "Instalación cancelada o rechazada por Android",
+                    ar = "تم إلغاء التثبيت أو رفضه بواسطة Android",
+                    fr = "Installation annulée ou refusée par Android",
+                    bn = "ইনস্টলেশন বাতিল বা Android দ্বারা প্রত্যাখ্যাত হয়েছে",
+                    pt = "Instalação cancelada ou recusada pelo Android",
+                    id = "Pemasangan dibatalkan atau ditolak oleh Android",
+                    ur = "انسٹالیشن منسوخ کر دی گئی یا Android نے مسترد کر دی",
+                )
+                com.lockwallet.app.update.AppUpdater.latestInstallStatus =
+                    if (!detail.isNullOrBlank()) "$base ($detail)" else base
+            }
+        }
     }
 
     /** BiometricPrompt bound to the Keystore cipher (CryptoObject): success unlocks exactly this operation. */
-    private suspend fun authenticate(cipher: Cipher, title: String): Boolean = suspendCancellableCoroutine { cont ->
+    private suspend fun authenticate(cipher: Cipher, title: String): Boolean =
+        authenticateContextual(cipher, title, S.PROMPT_SUB, null)
+
+    private suspend fun authenticateContextual(
+        cipher: Cipher,
+        title: String,
+        subtitle: String,
+        description: String?,
+    ): Boolean = suspendCancellableCoroutine { cont ->
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 if (cont.isActive) cont.resume(result.cryptoObject?.cipher != null)
@@ -204,13 +298,16 @@ open class MainActivity : FragmentActivity() {
                 if (cont.isActive) cont.resume(false)
             }
         })
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title).setSubtitle(S.PROMPT_SUB)
+        val builder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             .setNegativeButtonText(S.USE_PIN)
             .setConfirmationRequired(true)
-            .build()
-        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+        if (!description.isNullOrBlank()) {
+            builder.setDescription(description)
+        }
+        prompt.authenticate(builder.build(), BiometricPrompt.CryptoObject(cipher))
         cont.invokeOnCancellation { prompt.cancelAuthentication() }
     }
 
@@ -267,24 +364,30 @@ open class MainActivity : FragmentActivity() {
     }
 }
 
-/** Bounded read from the system Photo Picker; no broad storage permission or persisted URI grant is used. */
+private sealed interface BoundedPhotoRead {
+    class Ok(val bytes: ByteArray) : BoundedPhotoRead
+    data object TooLarge : BoundedPhotoRead
+    data object Failed : BoundedPhotoRead
+}
+
+/** Bounded read from the system Photo Picker; never allocates above [MAX_PROFILE_PHOTO_INPUT_BYTES] (§24.6). */
 private const val MAX_PROFILE_PHOTO_INPUT_BYTES = 10 * 1024 * 1024
 
-private fun MainActivity.readProfilePhotoBounded(uri: Uri): ByteArray? = try {
+private fun MainActivity.readProfilePhotoBounded(uri: Uri): BoundedPhotoRead = try {
     contentResolver.openInputStream(uri)?.use { input ->
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         while (true) {
             val n = input.read(buffer)
             if (n < 0) break
-            val remaining = MAX_PROFILE_PHOTO_INPUT_BYTES + 1 - out.size()
-            if (remaining <= 0) break
-            out.write(buffer, 0, minOf(n, remaining))
-            if (out.size() > MAX_PROFILE_PHOTO_INPUT_BYTES) break
+            if (out.size() + n > MAX_PROFILE_PHOTO_INPUT_BYTES) {
+                return BoundedPhotoRead.TooLarge
+            }
+            out.write(buffer, 0, n)
         }
-        out.toByteArray()
-    }
-} catch (_: Exception) { null }
+        BoundedPhotoRead.Ok(out.toByteArray())
+    } ?: BoundedPhotoRead.Failed
+} catch (_: Exception) { BoundedPhotoRead.Failed }
 
 /**
  * Secret paste (recovery phrase / private key): read the clipboard once, then wipe it so other apps and the keyboard's

@@ -25,7 +25,13 @@ class SendPolicy(private val store: Store) {
         fun put(key: String, value: String?)
     }
 
-    data class Contact(val address: String, val name: String, val addedAtMs: Long)
+    enum class ContactKind { PUBLIC, SHIELDED }
+    data class Contact(
+        val address: String,
+        val name: String,
+        val addedAtMs: Long,
+        val kind: ContactKind = ContactKind.PUBLIC,
+    )
     data class Pending(val kind: Kind, val value: Long, val effectiveAtMs: Long)
     enum class Kind { ALLOWLIST_OFF, LIMIT_CHANGE }
 
@@ -38,18 +44,28 @@ class SendPolicy(private val store: Store) {
 
     fun contacts(): List<Contact> = runCatching {
         val a = JSONArray(store.get(K_BOOK) ?: "[]")
-        (0 until a.length()).map { i -> a.getJSONObject(i).let { Contact(it.getString("a"), it.getString("n"), it.getLong("t")) } }
+        (0 until a.length()).map { i ->
+            a.getJSONObject(i).let { o ->
+                val kind = if (o.optString("k") == "S") ContactKind.SHIELDED else ContactKind.PUBLIC
+                Contact(o.getString("a"), o.getString("n"), o.getLong("t"), kind)
+            }
+        }
     }.getOrDefault(emptyList())
 
     fun contact(address: String): Contact? = contacts().firstOrNull { it.address == address }
 
-    fun addContact(address: String, name: String, nowMs: Long): Contact {
+    fun addContact(
+        address: String,
+        name: String,
+        nowMs: Long,
+        kind: ContactKind = ContactKind.PUBLIC,
+    ): Contact {
         val clean = name.trim().take(MAX_NAME)
         require(clean.isNotEmpty()) { "Informe um nome para o contato." }
         val list = contacts()
         require(list.none { it.address == address }) { "Este endereço já está nos contatos." }
         require(list.size < MAX_CONTACTS) { "Limite de $MAX_CONTACTS contatos atingido." }
-        val c = Contact(address, clean, nowMs)
+        val c = Contact(address, clean, nowMs, kind)
         save(list + c)
         return c
     }
@@ -65,7 +81,10 @@ class SendPolicy(private val store: Store) {
 
     private fun save(list: List<Contact>) {
         val a = JSONArray()
-        list.forEach { a.put(JSONObject().put("a", it.address).put("n", it.name).put("t", it.addedAtMs)) }
+        list.forEach {
+            val k = if (it.kind == ContactKind.SHIELDED) "S" else "P"
+            a.put(JSONObject().put("a", it.address).put("n", it.name).put("t", it.addedAtMs).put("k", k))
+        }
         store.put(K_BOOK, a.toString())
     }
 
@@ -188,17 +207,48 @@ class SendPolicy(private val store: Store) {
     // ---------------------------------------------------------------- decision
 
     /**
-     * Checks a send of [lamports] SOL (0 for tokens) to [destination]. [ownAddresses] are the user's own wallets,
-     * always allowed in allowlist mode.
+     * Checks a public send of [lamports] SOL (0 for tokens) to [destination]. [ownAddresses] are the user's own
+     * public 32-byte wallets, always allowed in allowlist mode. Never matches 97-byte shielded contacts.
      */
     fun check(destination: String, lamports: Long, nowMs: Long, ownAddresses: Set<String>): Verdict {
         settle(nowMs)
         if (allowlistOnly && destination !in ownAddresses) {
-            val c = contact(destination) ?: return Verdict.Blocked(
-                "Modo somente contatos ativo: adicione este endereço aos contatos. Ele poderá receber 24 h depois de adicionado.")
+            val c = contacts().firstOrNull { it.address == destination && it.kind == ContactKind.PUBLIC }
+                ?: return Verdict.Blocked(
+                    "Modo somente contatos ativo: adicione este endereço aos contatos. Ele poderá receber 24 h depois de adicionado."
+                )
             if (nowMs < c.addedAtMs + COOLDOWN_MS) return Verdict.Blocked(
-                "Contato adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado.")
+                "Contato adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado."
+            )
         }
+        return checkDailyLimit(lamports, nowMs)
+    }
+
+    /**
+     * Checks a confidential transfer of [lamports] SOL to a full 97-byte canonical [canonicalShielded] address.
+     * Never matches 32-byte public contacts or embedded Solana keys (fixes LW-RT-04: an attacker cannot embed a
+     * trusted 32-byte key alongside rogue nullifier/viewing keys to bypass allowlist mode).
+     */
+    fun checkShielded(
+        canonicalShielded: String,
+        lamports: Long,
+        nowMs: Long,
+        ownShieldedAddresses: Set<String>,
+    ): Verdict {
+        settle(nowMs)
+        if (allowlistOnly && canonicalShielded !in ownShieldedAddresses) {
+            val c = contacts().firstOrNull { it.address == canonicalShielded && it.kind == ContactKind.SHIELDED }
+                ?: return Verdict.Blocked(
+                    "Modo somente contatos ativo: adicione o endereço confidencial completo (97 bytes) aos contatos. Ele poderá receber 24 h depois de adicionado."
+                )
+            if (nowMs < c.addedAtMs + COOLDOWN_MS) return Verdict.Blocked(
+                "Contato confidencial adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado."
+            )
+        }
+        return checkDailyLimit(lamports, nowMs)
+    }
+
+    private fun checkDailyLimit(lamports: Long, nowMs: Long): Verdict {
         val limit = dailyLimitLamports
         if (limit > 0L && lamports > 0L) {
             val left = (limit - spentInWindow(nowMs)).coerceAtLeast(0L)

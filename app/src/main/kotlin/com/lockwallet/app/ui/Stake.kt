@@ -82,7 +82,9 @@ fun StakeTab(c: AppController, p: Platform) {
     Column(Modifier.fillMaxWidth().glass().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Label("Total em stake")
         if (data == null && st !is Loadable.Failed) Skeleton(Modifier.size(180.dp, 44.dp))
-        else {
+        else if (data == null) {
+            Text("—", color = C.text, fontSize = 36.sp, fontWeight = FontWeight.Black)
+        } else {
             val total = list.sumOf { it.lamports }
             AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(total, Compact.enabled), 36)
             if (!c.hideBalance) v.price?.let { pr -> AnimatedNumber(formatFiat(Amounts.toDecimal(total, 9).multiply(pr), v.fiat!!), 15, C.dim, FontWeight.Normal) }
@@ -103,7 +105,10 @@ fun StakeTab(c: AppController, p: Platform) {
     }
     Primary("Novo stake", icon = Ic.PLUS, tag = "stake-new") { c.error = null; c.go(Screen.StakeNew) }
     if (data == null && st !is Loadable.Failed) Column(Modifier.fillMaxWidth().glass().padding(12.dp)) { repeat(2) { SkeletonRow() } }
-    else if (list.isEmpty()) Column(Modifier.fillMaxWidth().glass().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    else if (data == null) Column(Modifier.fillMaxWidth().glass().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Ic.GLOBE, C.dim, 30.dp)
+        Body("Saldo de stake indisponível sem conexão.")
+    } else if (list.isEmpty()) Column(Modifier.fillMaxWidth().glass().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Ic.STAKE, C.dim, 30.dp)
         Body("Nenhum stake ainda.")
     } else Column(Modifier.fillMaxWidth().glass().animateContentSize(Motion.soft()).padding(vertical = 6.dp, horizontal = 4.dp)) {
@@ -301,6 +306,7 @@ fun StakeAccountScreen(c: AppController, p: Platform, address: String) {
         if (showSplit) {
             AmountEntry(split, { split = it }, "SOL", "split-amount", onMax = null)
             Primary("Revisar divisão", enabled = split.isNotBlank()) { c.chain.reviewSplit(address, split) }
+            Secondary(S.CANCEL, tag = "cancel-split") { showSplit = false; split = "" }
         } else if (v.lifecycle != StakeLifecycle.DEACTIVATING) Row(verticalAlignment = Alignment.CenterVertically) {
             PillButton("Dividir", Modifier.weight(1f), icon = Ic.SPLIT, filled = false) { showSplit = true }; HelpIcon(Help.SPLIT, 18.dp)
         }

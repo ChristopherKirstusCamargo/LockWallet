@@ -247,11 +247,15 @@ class CoordinatorTest {
 
     @Test fun privacyPrepareRefusesAMessageThatDrainsMoreThanReviewed() {
         var before = 1_000_000_000L
+        val simOk = """{"context":{"slot":1},"value":{"err":null,"logs":["Program 11111111111111111111111111111111 success"],"unitsConsumed":150,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}"""
         f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":$before}""" }
+        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":$before}""" }
+        f.on(FakeRpc.B, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
+        f.on(FakeRpc.B, "simulateTransaction") { simOk }
         // Simulation leaves the wallet with 900 lamports: a deposit of 0.001 SOL would "spend" ~1 SOL.
         val e = runCatching { co.preparePrivacyV1(payer, v1Message(), "deposit_sol", "x", payer.toBase58(), 1_000_000L, 250L) }.exceptionOrNull()
         assertTrue(e?.message, e is RpcException && e.message!!.contains("retiraria mais SOL"))
-        // Exactly amount + fee + allowed rent: accepted.
+        // Exactly amount + fee + allowed rent on BOTH independent RPCs: accepted.
         before = 900L + 1_000_000L + 5_000L + TxCoordinator.PRIVACY_RENT_ALLOWANCE
         val p = co.preparePrivacyV1(payer, v1Message(), "deposit_sol", "x", payer.toBase58(), 1_000_000L, 250L)
         assertTrue(p.signable)
@@ -259,11 +263,24 @@ class CoordinatorTest {
         // A transfer pays only the fee (+ rent): the same balance now counts as a drain of the reviewed amount.
         val t = runCatching { co.preparePrivacyV1(payer, v1Message(), "transfer_sol", "x", bob.toBase58(), 1_000_000L, 250L) }.exceptionOrNull()
         assertTrue(t?.message, t is RpcException)
+        // LW-RT-06.1: if primary lies that simulation passed safely, a truthful secondary reporting drain MUST block!
+        f.on(FakeRpc.B, "simulateTransaction") {
+            """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":100,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}"""
+        }
+        val bBlock = runCatching { co.preparePrivacyV1(payer, v1Message(), "deposit_sol", "x", payer.toBase58(), 1_000_000L, 250L) }.exceptionOrNull()
+        assertTrue(bBlock?.message, bBlock is RpcException)
+        // LW-RT-06.1: single-RPC config without independent secondary must fail closed for V1 privacy prepare.
+        val singleCo = TxCoordinator(NetworkManager(NetworkConfig(Cluster.DEVNET, FakeRpc.A, null), f), journal) { clock }
+        val singleErr = runCatching { singleCo.preparePrivacyV1(payer, v1Message(), "deposit_sol", "x", payer.toBase58(), 1_000_000L, 250L) }.exceptionOrNull()
+        assertTrue(singleErr?.message, singleErr is RpcException)
     }
 
     @Test fun privacyPrepareNeedsTheSimulatedPayerBalance() {
         f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":1000000}""" }
+        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":1000000}""" }
+        f.on(FakeRpc.B, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
         f.on(FakeRpc.A, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[null]}}""" }
+        f.on(FakeRpc.B, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[null]}}""" }
         val e = runCatching { co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "x", bob.toBase58(), 1_000L, 250L) }.exceptionOrNull()
         assertTrue(e?.message, e is RpcException)
     }
@@ -273,21 +290,31 @@ class CoordinatorTest {
         f.on(FakeRpc.A, "getSlot") { "10" }; f.on(FakeRpc.A, "getBlockTime") { "2000" }
         f.on(FakeRpc.B, "getSlot") { "10" }; f.on(FakeRpc.B, "getBlockTime") { "1500" }
         assertEquals(1_500_000L, nm.networkTimeMs())
-        // Wildly divergent clocks (e.g. hostile primary returning 1970) must fail closed instead of zeroing limits.
+        // Wildly divergent clocks (> 600s, e.g. hostile primary returning +2 hours or 1970) must fail closed (LW-RT-03).
         f.on(FakeRpc.A, "getBlockTime") { "1" }
         f.on(FakeRpc.B, "getBlockTime") { "1800000000" }
         assertTrue(runCatching { nm.networkTimeMs() }.exceptionOrNull() is RpcException)
+        f.on(FakeRpc.A, "getBlockTime") { "2601" }
+        f.on(FakeRpc.B, "getBlockTime") { "2000" }
+        assertTrue(runCatching { nm.networkTimeMs() }.exceptionOrNull() is RpcException)
+        // LW-RT-03: single-RPC response when secondary fails MUST fail closed so one custom RPC cannot fast-forward cooldowns!
         f.on(FakeRpc.A, "getBlockTime") { "2000" }
         f.handlers[FakeRpc.B]!!.remove("getBlockTime")
-        assertEquals(2_000_000L, nm.networkTimeMs())
+        assertTrue(runCatching { nm.networkTimeMs() }.exceptionOrNull() is RpcException)
         f.handlers[FakeRpc.A]!!.remove("getBlockTime")
         assertTrue(runCatching { nm.networkTimeMs() }.exceptionOrNull() is RpcException)
+        // Subdomains sharing a registrable domain (rpc1.evil.com / rpc2.evil.com) are not independent and fail closed.
+        val nonIndep = NetworkManager(NetworkConfig(Cluster.DEVNET, "https://rpc1.evil.com", "https://rpc2.evil.com"), f)
+        assertTrue(runCatching { nonIndep.networkTimeMs() }.exceptionOrNull() is RpcException)
     }
 
     /** Regression: an expired V1 Privacy Ring transaction must reconcile to EXPIRED (never permanently lock BUSY). */
     @Test fun expiredPrivacyV1TransactionReconcilesAndUnblocksWallet() {
-        // Simulated post-balance in setUp() is 900 lamports; set pre-balance to 900 + fee so the balance-delta guard passes.
+        // Simulated post-balance in setUp() is 900 lamports; set pre-balance to 900 + fee on both RPCs so the guard passes.
         f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
+        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
+        f.on(FakeRpc.B, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
+        f.on(FakeRpc.B, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}""" }
         val p = co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "Retirada pública de SOL", bob.toBase58(), 1_000L, 250L)
         f.on(FakeRpc.A, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
         f.on(FakeRpc.B, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }

@@ -58,13 +58,51 @@ class NetworkManager(config: NetworkConfig, private val transport: RpcTransport,
         const val RATE_LIMIT_RETRIES = 3
         const val GENESIS_REVERIFY_MS = 60_000L
         /** Maximum allowed divergence between primary and secondary finalized block clocks (seconds). */
-        const val MAX_CLOCK_DIVERGENCE_SEC = 3_600L
+        const val MAX_CLOCK_DIVERGENCE_SEC = 600L
+        /** Maximum allowed slot gap when cross-checking confirmed state across two independent RPCs. */
+        const val MAX_SNAPSHOT_SLOT_DELTA = 150L
+
+        private val TWO_LABEL_CC_TLDS = setOf("com.br", "org.br", "net.br", "co.uk", "org.uk", "com.au", "co.jp", "co.in")
+
+        /** Canonical lowercase host stripped of trailing dots and IPv6 brackets. */
+        fun canonicalHost(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            val u = try { java.net.URI(url.trim()) } catch (_: Exception) { return null }
+            return u.host?.removePrefix("[")?.removeSuffix("]")?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
+        }
+
+        private fun registrableBase(host: String): String {
+            val parts = host.split('.').filter { it.isNotEmpty() }
+            if (parts.size <= 2) return host
+            val tail2 = parts.takeLast(2).joinToString(".")
+            return if (tail2 in TWO_LABEL_CC_TLDS && parts.size >= 3) parts.takeLast(3).joinToString(".") else tail2
+        }
+
+        /**
+         * True only when [urlA] and [urlB] belong to genuinely distinct hosts/domains (rejects identical hosts,
+         * trailing-dot/case variations, and subdomains sharing the same registrable domain such as rpc1.evil.com / rpc2.evil.com).
+         */
+        fun areIndependentEndpoints(urlA: String?, urlB: String?): Boolean {
+            val a = canonicalHost(urlA) ?: return false
+            val b = canonicalHost(urlB) ?: return false
+            if (a == b || a.endsWith(".$b") || b.endsWith(".$a")) return false
+            val labelsA = a.count { it == '.' } + 1
+            val labelsB = b.count { it == '.' } + 1
+            if (labelsA >= 3 || labelsB >= 3) {
+                if (registrableBase(a) == registrableBase(b)) return false
+            }
+            return true
+        }
     }
     @Volatile var config: NetworkConfig = config
         private set
     private val verified = HashMap<String, Long>()
 
-    fun select(c: NetworkConfig) { config = c; synchronized(verified) { verified.clear() } }
+    fun select(c: NetworkConfig) {
+        config = c
+        if (transport is HttpsRpcTransport) transport.clearPinnedHosts()
+        synchronized(verified) { verified.clear() }
+    }
 
     /** Probe a URL for [cluster]: HTTPS syntax, reachable, and genesis hash equal to the cluster's. */
     fun check(url: String, cluster: Cluster): EndpointCheck {
@@ -75,40 +113,79 @@ class NetworkManager(config: NetworkConfig, private val transport: RpcTransport,
 
     /** Client for the primary endpoint, genesis-verified (re-checked every minute). */
     fun primary(): RpcClient = verifiedClient(config.primaryUrl)
-    /** Secondary (genesis-verified) or null if not configured / not answering. */
     /**
-     * Network clock in epoch milliseconds: the finalized block time, read from every verified endpoint; the
-     * earliest answer wins so one endpoint cannot move a cooldown forward. Throws when no endpoint answers.
+     * Anti-coercion network clock in epoch milliseconds (LW-RT-03):
+     *  - Requires TWO independent, genesis-verified endpoints ([primary] and [secondaryOrNull]) on distinct hosts/domains.
+     *  - Both endpoints must return positive finalized block times within [MAX_CLOCK_DIVERGENCE_SEC].
+     *  - Fails closed if either endpoint is missing/unreachable or if their clocks diverge.
+     *  - Returns the earlier (`min`) of the two validated timestamps so a malicious node cannot advance cooldowns.
      */
     fun networkTimeMs(): Long {
-        val answers = listOfNotNull(
-            runCatching { primary().let { c -> c.getBlockTime(c.getSlot()) } }.getOrNull(),
-            runCatching { secondaryOrNull()?.let { c -> c.getBlockTime(c.getSlot()) } }.getOrNull(),
-        ).filter { it > 0L }
-        if (answers.isEmpty()) throw RpcException(RpcException.Kind.TRANSPORT, "horário da rede indisponível")
-        if (answers.size >= 2 && answers.max() - answers.min() > MAX_CLOCK_DIVERGENCE_SEC) {
+        if (!areIndependentEndpoints(config.primaryUrl, config.secondaryUrl)) {
+            throw RpcException(RpcException.Kind.WRONG_NETWORK, "endpoints de tempo não são independentes")
+        }
+        val pTime = runCatching { primary().let { c -> c.getBlockTime(c.getSlot()) } }.getOrNull()?.takeIf { it > 0L }
+            ?: throw RpcException(RpcException.Kind.TRANSPORT, "horário primário da rede indisponível")
+        val sClient = secondaryOrNull()
+            ?: throw RpcException(RpcException.Kind.TRANSPORT, "horário secundário independente indisponível")
+        val sTime = runCatching { sClient.let { c -> c.getBlockTime(c.getSlot()) } }.getOrNull()?.takeIf { it > 0L }
+            ?: throw RpcException(RpcException.Kind.TRANSPORT, "horário secundário da rede indisponível")
+        if (kotlin.math.abs(pTime - sTime) > MAX_CLOCK_DIVERGENCE_SEC) {
             throw RpcException(RpcException.Kind.MALFORMED, "horários da rede divergentes")
         }
-        return answers.min() * 1000L
+        return minOf(pTime, sTime) * 1000L
     }
 
-    fun secondaryOrNull(): RpcClient? = config.secondaryUrl?.let { u -> try { verifiedClient(u) } catch (_: RpcException) { null } }
+    fun secondaryOrNull(): RpcClient? {
+        val sec = config.secondaryUrl ?: return null
+        if (!areIndependentEndpoints(config.primaryUrl, sec)) return null
+        return try { verifiedClient(sec) } catch (_: RpcException) { null }
+    }
+
+    /**
+     * Slot-aware dual-RPC verification (AS-2): queries both independent genesis-verified endpoints at identical
+     * `"confirmed"` commitment, reconciles transient 1–few-slot lag via `minContextSlot` (bounded to 1 retry),
+     * rejects excessive slot gaps (> [MAX_SNAPSHOT_SLOT_DELTA]), and fails closed on any material disagreement.
+     */
+    fun <T> readVerified(fetch: (RpcClient, Long?) -> RpcSnapshot<T>, equalsValue: (T, T) -> Boolean = { a, b -> a == b }): T {
+        val pClient = primary()
+        val sClient = secondaryOrNull()
+            ?: throw RpcException(RpcException.Kind.TRANSPORT, "independent RPC unavailable")
+        var pSnap = fetch(pClient, null)
+        var sSnap = fetch(sClient, null)
+        val pSlot0 = pSnap.slot
+        val sSlot0 = sSnap.slot
+        if (!equalsValue(pSnap.value, sSnap.value) && pSlot0 != null && sSlot0 != null && pSlot0 != sSlot0 &&
+            kotlin.math.abs(pSlot0 - sSlot0) <= MAX_SNAPSHOT_SLOT_DELTA
+        ) {
+            val targetSlot = maxOf(pSlot0, sSlot0)
+            if (pSlot0 < targetSlot) pSnap = runCatching { fetch(pClient, targetSlot) }.getOrDefault(pSnap)
+            else sSnap = runCatching { fetch(sClient, targetSlot) }.getOrDefault(sSnap)
+        }
+        val ps = pSnap.slot
+        val ss = sSnap.slot
+        if (ps != null && ss != null && kotlin.math.abs(ps - ss) > MAX_SNAPSHOT_SLOT_DELTA) {
+            throw RpcException(RpcException.Kind.MALFORMED, "independent RPC slots too far apart")
+        }
+        if (!equalsValue(pSnap.value, sSnap.value)) {
+            throw RpcException(RpcException.Kind.MALFORMED, "independent RPC snapshots disagree")
+        }
+        return pSnap.value
+    }
+
+    fun getBalanceVerified(key: SolanaPublicKey): Long =
+        readVerified({ c, minSlot -> c.getBalanceSnapshot(key, minSlot) })
+
+    fun getAccountInfoVerified(key: SolanaPublicKey): AccountData? =
+        readVerified({ c, minSlot -> c.getAccountInfoSnapshot(key, minSlot) })
 
     /**
      * Security-sensitive account read: both independently configured, genesis-verified RPCs must return
-     * byte-for-byte identical account snapshots. Never use the normal fallback path for policy decisions:
-     * a successful but dishonest primary response must not be treated as authoritative.
+     * byte-for-byte identical account snapshots (with bounded `minContextSlot` reconciliation for slot lag).
      */
     fun getMultipleAccountsVerified(keys: List<SolanaPublicKey>): List<AccountData?> {
         if (keys.isEmpty()) return emptyList()
-        val first = primary().getMultipleAccounts(keys)
-        val second = secondaryOrNull()
-            ?: throw RpcException(RpcException.Kind.TRANSPORT, "independent RPC unavailable")
-        val comparison = second.getMultipleAccounts(keys)
-        if (first != comparison) {
-            throw RpcException(RpcException.Kind.MALFORMED, "independent RPC account snapshots disagree")
-        }
-        return first
+        return readVerified({ c, minSlot -> c.getMultipleAccountsSnapshot(keys, minSlot) })
     }
 
     /**
