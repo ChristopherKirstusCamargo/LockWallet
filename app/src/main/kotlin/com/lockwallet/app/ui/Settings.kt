@@ -444,8 +444,8 @@ fun SecurityCenter(c: AppController) {
         if (c.vaultPresent && c.legacyKdfWalletCount != 0 && checks.none { it.status == CheckStatus.RISK }) 1 else 0
     val warns = checks.count { it.status == CheckStatus.WARN }
     val summaryText = when {
-        risks > 0 -> tr("$risks risk item(s)", "$risks 项风险", "$risks जोखिम बिंदु", "$risks punto(s) de risco", "$risks نقطة خطر", "$risks point(s) de risque", "$risksটি ঝুঁকির বিষয়", "$risks ponto(s) de risco", "$risks poin risiko", "$risks خطرے کے نکات")
-        warns > 0 -> tr("$warns attention item(s)", "$warns 项注意", "$warns ध्यान बिंदु", "$warns punto(s) de atención", "$warns نقطة انتباه", "$warns point(s) d’attention", "$warnsটি লক্ষণীয় বিষয়", "$warns ponto(s) de atenção", "$warns poin perhatian", "$warns توجہ طلب نکات")
+        risks > 0 -> tr("$risks risk item(s)", "$risks 项风险", "$risks जोखिम बिंदु", "$risks punto(s) de risco", "$risks نقطة خطر", "$risks point(s) de risque", "${risks}টি ঝুঁকির বিষয়", "$risks ponto(s) de risco", "$risks poin risiko", "$risks خطرے کے نکات")
+        warns > 0 -> tr("$warns attention item(s)", "$warns 项注意", "$warns ध्यान बिंदु", "$warns punto(s) de atención", "$warns نقطة انتباه", "$warns point(s) d’attention", "${warns}টি লক্ষণীয় বিষয়", "$warns ponto(s) de atenção", "$warns poin perhatian", "$warns توجہ طلب نکات")
         else -> tr("All clear", "一切正常", "सब सुरक्षित", "Todo en orden", "كل شيء سليم", "Tout est conforme", "সব ঠিক আছে", "Tudo certo", "Semua aman", "سب درست ہے")
     }
     Screen(S.SC_TITLE, onBack = { c.go(if (c.locked) Screen.Lock else Screen.Home) }, help = Help.SECURITY_CENTER) {
@@ -463,7 +463,7 @@ fun SecurityCenter(c: AppController) {
                     "Hay $n billetera(s) con protección PIN anterior; se actualizará tras desbloquear con PIN.",
                     "توجد $n محفظة بحماية PIN سابقة؛ ستُرقى بعد الفتح برمز PIN.",
                     "$n portefeuille(s) utilisent l’ancienne protection PIN.",
-                    "$nটি ওয়ালেটে পুরনো PIN সুরক্ষা রয়েছে।",
+                    "${n}টি ওয়ালেটে পুরনো PIN সুরক্ষা রয়েছে।",
                     "Há $n carteira(s) com a proteção de PIN de uma versão anterior. A atualização acontece após o desbloqueio por PIN; se for interrompida, a proteção anterior continua valendo.",
                     "Ada $n dompet dengan proteksi PIN lama.",
                     "$n والیٹس میں پرانا PIN تحفظ ہے۔",

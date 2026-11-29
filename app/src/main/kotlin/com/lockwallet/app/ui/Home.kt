@@ -453,7 +453,7 @@ private fun HomeSecurityAttention(c: AppController) {
                 "Hay $n billetera(s) con protección PIN anterior; se actualizará tras desbloquear con PIN.",
                 "توجد $n محفظة بحماية PIN سابقة؛ ستُرقى تلقائياً بعد الفتح برمز PIN.",
                 "$n portefeuille(s) utilisent l’ancienne protection PIN ; mise à niveau au prochain PIN.",
-                "$nটি ওয়ালেটে পুরনো PIN সুরক্ষা রয়েছে; PIN আনলকের পর আপগ্রেড হবে।",
+                "${n}টি ওয়ালেটে পুরনো PIN সুরক্ষা রয়েছে; PIN আনলকের পর আপগ্রেড হবে।",
                 "Há $n carteira(s) com a proteção de PIN de uma versão anterior. A atualização acontece após o desbloqueio por PIN.",
                 "Ada $n dompet dengan proteksi PIN versi lama; diperbarui setelah buka PIN.",
                 "$n والیٹس میں پرانا PIN تحفظ ہے جو PIN ان لاک کے بعد اپ گریڈ ہو جائے گا۔",

@@ -187,9 +187,9 @@ class AuditAndI18nRegressionTest {
         assertNull(ParsedShieldedAddress.parseOrNull(Base58.encode(byteArrayOf(2) + ByteArray(96))))
 
         val store = object : SendPolicy.Store {
-            val m = HashMap<String, String>()
-            override fun get(key: String) = m[key]
-            override fun put(key: String, value: String) { m[key] = value }
+            val m = HashMap<String, String?>()
+            override fun get(key: String): String? = m[key]
+            override fun put(key: String, value: String?) { m[key] = value }
         }
         val policy = SendPolicy(store)
         policy.enableAllowlist()
@@ -225,9 +225,9 @@ class AuditAndI18nRegressionTest {
         assertTrue(c1.chain.lightningPolicy.trustedAddresses().isEmpty())
 
         // §3.4: Fee breakdown across 2x, 3x, 4x, 5x loads cleanly even with 0 trusted addresses!
-        c1.chain.refreshLightningAllEstimates()
+        kotlinx.coroutines.runBlocking { c1.chain.refreshLightningAllEstimates() }
         await(c1)
-        val est = c1.chain.lightningAllEstimates
+        val est = c1.chain.lightningAllBudgets
         assertEquals(4, est.size)
         assertTrue(est.getValue(LightningMultiplier.X2).totalFeeLamports <= est.getValue(LightningMultiplier.X3).totalFeeLamports)
         assertTrue(est.getValue(LightningMultiplier.X3).totalFeeLamports <= est.getValue(LightningMultiplier.X4).totalFeeLamports)
@@ -253,18 +253,18 @@ class AuditAndI18nRegressionTest {
         await(c)
 
         // LW-RT-01: Biometric prompt receives explicit SOL amount, trusted label, and full grouped 44-char address.
+        // Production builds: sub = "<amount> SOL → <label>", desc = "<grouped address>\nTaxa: <fee> SOL".
         c.chain.sendLightningSol(trusted1, "0,25", LightningMultiplier.X3)
         await(c)
         val ctxPair = c.lastLightningPromptContext
         assertNotNull(ctxPair)
         assertTrue(ctxPair!!.first.contains("0,25") || ctxPair.first.contains("0.25"))
-        assertTrue(ctxPair.second.contains("Cofre frio"))
-        assertTrue(ctxPair.second.contains(trusted1.take(8)))
-        assertTrue(ctxPair.second.contains(trusted1.takeLast(8)))
+        assertTrue(ctxPair.first.contains("Cofre frio"))
+        assertTrue(ctxPair.second.contains(trusted1.chunked(4).joinToString(" ")))
 
         // LW-RT-02: Tighten daily limit to 0.30 SOL (0.25 SOL already spent -> only 0.05 SOL left) and verify Lightning blocks!
         c.home()
-        c.chain.policy.setDailyLimit(300_000_000L, 1_800_000_000_000L, immediate = true)
+        c.chain.policy.requestLimit(300_000_000L, 1_800_000_000_000L)
         val sentBefore = c.chain.lightningPrepared
         assertNull(sentBefore)
         c.chain.sendLightningSol(trusted1, "0,10", LightningMultiplier.X2)
@@ -334,9 +334,9 @@ class AuditAndI18nRegressionTest {
             assertEquals(language, I18n.lang)
             val expectRtl = language == AppLanguage.AR || language == AppLanguage.UR_PK
             assertEquals(expectRtl, language.isRtl)
-            assertTrue(S.OFFLINE.isNotBlank())
+            assertTrue(S.UNLOCKING.isNotBlank())
             assertTrue(S.BIO_CANCELLED.isNotBlank())
-            assertTrue(S.WALLET_LOCKED.isNotBlank())
+            assertTrue(S.LOCK_TITLE.isNotBlank())
             assertTrue(Help.INDEX.isNotEmpty())
             for ((_, qaList) in Help.INDEX) {
                 for ((q, a) in qaList) {

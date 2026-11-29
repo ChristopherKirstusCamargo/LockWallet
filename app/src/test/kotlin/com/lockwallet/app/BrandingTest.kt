@@ -12,8 +12,10 @@ import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import androidx.test.core.app.ApplicationProvider
+import com.lockwallet.app.ui.AppLanguage
 import com.lockwallet.app.ui.Help
 import com.lockwallet.app.ui.HelpTopic
+import com.lockwallet.app.ui.I18n
 import com.lockwallet.app.ui.S
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -49,13 +51,26 @@ class BrandingTest {
                 assertTrue("${f.name}: ${m.value}", !banned.containsMatchIn(m.groupValues[1]))
             }
         }
-        // 2) Every UI string constant and every help topic.
-        val ui = S::class.java.declaredFields.filter { it.type == String::class.java }.map { it.isAccessible = true; it.get(null) as String }
+        // 2) Every UI string constant and every help topic — in EVERY supported language.
+        // Since the 5.4.0 i18n, S/Help members are locale-dependent getters (no backing fields),
+        // so they are read through their zero-arg getters after applying each language.
+        val ui = AppLanguage.entries.flatMap { lang ->
+            I18n.applyLanguage(lang.tag)
+            S::class.java.declaredMethods
+                .filter { it.parameterCount == 0 && it.returnType == String::class.java && it.name.startsWith("get") && !it.name.contains('$') }
+                .map { m -> m.isAccessible = true; m.invoke(S) as String }
+        }.distinct()
         assertTrue(ui.size > 50)
         ui.forEach { assertTrue(it, !banned.containsMatchIn(it)) }
-        val topics = Help::class.java.declaredFields.filter { it.type == HelpTopic::class.java }.map { it.isAccessible = true; it.get(Help) as HelpTopic }
+        val topics = AppLanguage.entries.flatMap { lang ->
+            I18n.applyLanguage(lang.tag)
+            Help::class.java.declaredMethods
+                .filter { it.parameterCount == 0 && it.returnType == HelpTopic::class.java && it.name.startsWith("get") && !it.name.contains('$') }
+                .map { m -> m.isAccessible = true; m.invoke(Help) as HelpTopic }
+        }.distinct()
         assertTrue(topics.size > 30)
         topics.forEach { t -> listOf(t.title, t.what, t.why, t.example).forEach { assertTrue(t.title, !banned.containsMatchIn(it)) } }
+        I18n.resetForTests(listOf(java.util.Locale.forLanguageTag("pt-BR")), null)
     }
 
     @Test fun launcherIconIsAdaptiveWithMonochromeAndRoundVariant() {

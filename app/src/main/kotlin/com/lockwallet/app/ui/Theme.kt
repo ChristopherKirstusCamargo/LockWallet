@@ -75,7 +75,7 @@ class Palette(
 // edges still read. Contrast is pinned by GlassContrastTest (text ≥ 7:1 even over the opposite colour behind a sheet).
 internal val Dark = Palette(
     bg = Color(0xFF040406), text = Color(0xFFFFFFFF), dim = Color(0xFFA6A6AC), faint = Color(0xFF3A3A3C),
-    glass = Color(0x0FFFFFFF), glassStrong = Color(0xAD0A0A0C), glassBorder = Color(0x2AFFFFFF), glow = Color(0x4AFFFFFF),
+    glass = Color(0x0FFFFFFF), glassStrong = Color(0xB00A0A0C), glassBorder = Color(0x2AFFFFFF), glow = Color(0x4AFFFFFF),
     scrim = Color(0x78000000), up = Color(0xFF34C759), down = Color(0xFFFF453A),
     edgeHi = Color(0x66FFFFFF), edgeLo = Color(0x14FFFFFF), sheen = Color(0x16FFFFFF), grain = 0.035f,
 )

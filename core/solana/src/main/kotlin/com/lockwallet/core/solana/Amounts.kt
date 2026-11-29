@@ -62,7 +62,7 @@ data class ParsedShieldedAddress(
         fun parseOrNull(raw: String): ParsedShieldedAddress? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty() || trimmed.length > 180) return null
-            val bytes = try { Base58.decode(trimmed) } catch (_: IllegalArgumentException) { return null }
+            val bytes = Base58.decodeOrNull(trimmed, BYTE_LENGTH) ?: return null
             if (bytes.size != BYTE_LENGTH) return null
             val tag = bytes[0].toInt() and 0xff
             // spr_keypair::pubkey::Curve: 0 = Ed25519, 1 = Pda; any other tag is rejected by ShieldedAddress::from_bytes.
