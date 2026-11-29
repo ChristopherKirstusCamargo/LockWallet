@@ -1,17 +1,18 @@
-# Contribuindo
+## Créditos | Credits
 
-O desenvolvimento da Lock Wallet está encerrado na versão final e não há novas versões planejadas. Pull requests de
-funcionalidade não serão incorporados.
+<p align="center">
+  <a href="https://giphy.com/gifs/sNUWF7fAUP2q4">
+    <img src="https://media.giphy.com/media/sNUWF7fAUP2q4/giphy.gif"
+         width="180"
+         alt="Lock Wallet">
+  </a>
+</p>
 
-- **Vulnerabilidades:** relate em privado, conforme [`SECURITY.md`](SECURITY.md).
-- **Forks:** permitidos pela licença Apache-2.0. Um fork deve usar outro nome de pacote e outra identidade visual, e
-  não é uma versão oficial.
+| Português | English |
+|---|---|
+| **Idealização:** Zhar | **Project vision:** Zhar |
+| **Arquitetura inicial:** Grok | **Initial architecture:** Grok |
+| **Segurança e análise adversarial:** GLM-5.3, GLM-5.4 (Max), DeepSeek V4-Pro, ChatGPT e Gemini 4. | **Security and adversarial analysis:** GLM-5.3, GLM-5.4 (Max), DeepSeek V4-Pro, ChatGPT and Gemini 4. |
+| **Design UI/UX:** Grok e Gemini 4. | **UI/UX Design:** Grok and Gemini 4. |
 
-Para quem mantiver um fork, as regras que o código atual segue:
-
-1. `./gradlew ciCheck` precisa passar.
-2. Nunca altere o resultado esperado de um vetor de teste para fazer um teste passar; investigue e documente.
-3. Mudança de dependência: atualize `gradle/libs.versions.toml` e regenere `gradle/verification-metadata.xml`
-   (`./gradlew --write-verification-metadata sha256 ciCheck`), revisando o diff.
-4. Mudança de formato persistente ou de decisão de segurança exige um ADR em `docs/adr/`.
-5. Proibido: logs de segredos, telemetria, endpoints de rede de teste, `Float`/`Double` para valores.
+*Grok Bot may use dynamic model routing; the exact underlying model was not independently verified.*
