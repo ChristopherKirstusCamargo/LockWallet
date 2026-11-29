@@ -3,7 +3,7 @@
 <p align="center">
   <a href="https://giphy.com/gifs/sNUWF7fAUP2q4">
     <img src="https://media.giphy.com/media/sNUWF7fAUP2q4/giphy.gif"
-         width="180"
+         width="400"
          alt="Lock Wallet">
   </a>
 </p>
