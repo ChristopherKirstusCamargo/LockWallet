@@ -1,0 +1,206 @@
+{
+  "engine": "LOCK WALLET \u2014 SECURITY VERIFICATION ENGINE",
+  "metadata": {
+    "commit": "6c5ea80cbbe4cf949b8346938c2337685f64ff51",
+    "commit_short": "6c5ea80cbb",
+    "executed_at_utc": "2026-11-29T14:58:16Z",
+    "environment": {
+      "os": "Linux 7.0.0-1018-aws",
+      "arch": "x86_64",
+      "python": "3.12.3",
+      "java_runtime": "openjdk version \"21.0.13.1\" 2026-11-17 LTS"
+    }
+  },
+  "junit": {
+    "executed": 5619,
+    "passed": 5619,
+    "failed": 0,
+    "skipped": 0,
+    "duration_s": 254.326,
+    "by_module": {
+      "core:crypto": {
+        "executed": 216,
+        "passed": 216,
+        "failed": 0,
+        "skipped": 0,
+        "duration_s": 96.818
+      },
+      "core:solana": {
+        "executed": 835,
+        "passed": 835,
+        "failed": 0,
+        "skipped": 0,
+        "duration_s": 11.171
+      },
+      "data:rpc": {
+        "executed": 1307,
+        "passed": 1307,
+        "failed": 0,
+        "skipped": 0,
+        "duration_s": 6.005
+      },
+      "data:price": {
+        "executed": 8,
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0,
+        "duration_s": 0.227
+      },
+      "custody:local": {
+        "executed": 472,
+        "passed": 472,
+        "failed": 0,
+        "skipped": 0,
+        "duration_s": 68.337
+      },
+      "app": {
+        "executed": 2781,
+        "passed": 2781,
+        "failed": 0,
+        "skipped": 0,
+        "duration_s": 71.768
+      }
+    }
+  },
+  "rust": {
+    "executed": 4,
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "source": "/home/runner/work/LockWallet/LockWallet/build/rust-test.log"
+  },
+  "campaign": {
+    "full_campaign": true,
+    "total_samples_verified": 100000,
+    "total_fuzz_samples": 48034,
+    "total_property_ops": 51966,
+    "campaign_duration_ms": 104778,
+    "seeds": {
+      "A_cryptography": "0xA10C41",
+      "B_custody_auth": "0xB20C42",
+      "C_solana_tx_integrity": "0xC30C43",
+      "D_rpc_communication": "0xD40C44",
+      "E_policies_and_states": "0xE50C45",
+      "F_app_and_integrity": "0xF60C46"
+    }
+  },
+  "domains": [
+    {
+      "domain": "A_cryptography",
+      "module": ":core:crypto",
+      "environment": "JVM",
+      "seed": "0xA10C41",
+      "campaign_full": true,
+      "samples_verified": 20000,
+      "fuzz_samples": 13000,
+      "property_ops": 7000,
+      "duration_ms": 87036,
+      "properties": {
+        "bip39_validation_and_roundtrip": 4000,
+        "slip10_ed25519_derivation_and_signing": 3000,
+        "aes256_gcm_aead_tamper": 5000,
+        "lwrp_v1_parser_and_ciphertext_fuzz": 8000
+      },
+      "label": "A. Cryptography",
+      "expected_module": ":core:crypto"
+    },
+    {
+      "domain": "B_custody_auth",
+      "module": ":custody:local",
+      "environment": "Robolectric",
+      "seed": "0xB20C42",
+      "campaign_full": true,
+      "samples_verified": 20000,
+      "fuzz_samples": 9334,
+      "property_ops": 10666,
+      "duration_ms": 5749,
+      "properties": {
+        "lwle_envelope_canonical_fuzz": 6000,
+        "pin_limiter_adversarial_sequences": 6000,
+        "biovault_hmac_and_policy_tamper": 4000,
+        "registry_fuzz_and_lightning_signing_invariants": 4000
+      },
+      "label": "B. Custody & Auth",
+      "expected_module": ":custody:local"
+    },
+    {
+      "domain": "C_solana_tx_integrity",
+      "module": ":core:solana",
+      "environment": "JVM",
+      "seed": "0xC30C43",
+      "campaign_full": true,
+      "samples_verified": 22000,
+      "fuzz_samples": 13200,
+      "property_ops": 8800,
+      "duration_ms": 5991,
+      "properties": {
+        "base58_and_pubkey_canonical": 4000,
+        "legacy_message_canonical_roundtrip": 5000,
+        "analyzer_hash_divergence_and_firewall": 6000,
+        "parsers_feemath_v1_statemachine": 7000
+      },
+      "label": "C. Solana & TX Integrity",
+      "expected_module": ":core:solana"
+    },
+    {
+      "domain": "D_rpc_communication",
+      "module": ":data:rpc",
+      "environment": "JVM",
+      "seed": "0xD40C44",
+      "campaign_full": true,
+      "samples_verified": 14000,
+      "fuzz_samples": 6000,
+      "property_ops": 8000,
+      "duration_ms": 3998,
+      "properties": {
+        "hostile_json_rpc_and_id_mismatch": 6000,
+        "dual_rpc_conflict_fail_closed": 4000,
+        "simulation_and_fee_isolation": 4000
+      },
+      "label": "D. RPC Communication",
+      "expected_module": ":data:rpc"
+    },
+    {
+      "domain": "E_policies_and_states",
+      "module": ":app",
+      "environment": "JVM",
+      "seed": "0xE50C45",
+      "campaign_full": true,
+      "samples_verified": 16000,
+      "fuzz_samples": 2500,
+      "property_ops": 13500,
+      "duration_ms": 1932,
+      "properties": {
+        "send_policy_rolling_limit_oracle": 5000,
+        "lightning_policy_dual_clock_and_hmac": 5000,
+        "address_poisoning_detection": 3000,
+        "updater_pinning_and_cert_verification": 3000
+      },
+      "label": "E. Policies & States",
+      "expected_module": ":app"
+    },
+    {
+      "domain": "F_app_and_integrity",
+      "module": ":app",
+      "environment": "JVM",
+      "seed": "0xF60C46",
+      "campaign_full": true,
+      "samples_verified": 8000,
+      "fuzz_samples": 4000,
+      "property_ops": 4000,
+      "duration_ms": 72,
+      "properties": {
+        "user_amount_boundaries_and_roundtrip": 4000,
+        "gif_sanitizer_malformed_and_bomb_fuzz": 3000,
+        "solana_uri_parser_fuzz": 1000
+      },
+      "label": "F. App & Integrity",
+      "expected_module": ":app"
+    }
+  ],
+  "limitations": [
+    "Automated tests run on JVM, Robolectric, and host Rust \u2014 not on a physical Android device with hardware StrongBox/TEE or live BiometricPrompt hardware.",
+    "Live Solana Mainnet RPC tests (:data:rpc:mainnetTest) are separated from hermetic offline CI and campaign suites.",
+    "This verification campaign is not an independent external security audit and does not prove absence of vulnerabilities."
+  ]
+}
