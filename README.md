@@ -6,11 +6,11 @@
 
 | Propriedade | Detalhe |
 |---|---|
-| **Release** | [Lock Wallet (versão final)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · 28/11/2026 |
+| **Release** | [Lock Wallet (versão final)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · 29/11/2026 |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (API 31+, alvo API 36) |
 | **Modelo de assinatura** | **Chave única descartável (RSA-4096)** — destruída imediatamente após assinar; nunca armazenada |
-| **APK SHA-256** | `pending-release-hash` *(atualizado automaticamente com a Release)* |
-| **Certificado (SHA-256)** | `pending-cert-hash` *(único desta build; nunca reutilizado)* |
+| **APK SHA-256** | `3efe60243d3ef8a4b08afbf63a36327edf5bab0c2f59365ebd710de8804fd906` |
+| **Certificado (SHA-256)** | `cc8291e777d906af1181515735f7c7c5e4f2ce77b44e5e05810c118ac95f1009` |
 | **Licença** | [Apache-2.0](LICENSE) · [NOTICE](NOTICE) |
 
 > [!IMPORTANT]
