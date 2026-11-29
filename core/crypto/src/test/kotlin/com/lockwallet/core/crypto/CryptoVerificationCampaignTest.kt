@@ -52,22 +52,18 @@ class CryptoVerificationCampaignTest {
                     }
                 }
                 1 -> {
-                    val words = (if (i % 2 == 0) valid12 else valid24).split(" ").toMutableList()
-                    val swapIdx = rnd.nextInt(words.size)
-                    val curChars = words[swapIdx].toCharArray()
+                    val is12 = (i / 4) % 2 == 0
+                    val words = (if (is12) valid12 else valid24).split(" ").toMutableList()
+                    val lastIdx = words.lastIndex
+                    val curChars = words[lastIdx].toCharArray()
                     val curIdx = Bip39Wordlist.indexOf(curChars, 0, curChars.size)
-                    val replacement = Bip39Wordlist.words[(curIdx + 1 + rnd.nextInt(2047)) % 2048]
-                    if (replacement != words[swapIdx]) {
-                        words[swapIdx] = replacement
-                        val chars = words.joinToString(" ").toCharArray()
-                        val err = runCatching { Bip39.mnemonicToEntropy(chars).close() }.exceptionOrNull()
-                        chars.fill('\u0000')
-                        assertTrue("corrupted BIP-39 word must fail validation", err is Bip39Exception)
-                    } else {
-                        val chars = words.joinToString(" ").toCharArray()
-                        Bip39.mnemonicToEntropy(chars).close()
-                        chars.fill('\u0000')
-                    }
+                    val checksumMask = if (is12) 15 else 255
+                    val badIdx = curIdx xor (1 + rnd.nextInt(checksumMask))
+                    words[lastIdx] = Bip39Wordlist.words[badIdx]
+                    val chars = words.joinToString(" ").toCharArray()
+                    val err = runCatching { Bip39.mnemonicToEntropy(chars).close() }.exceptionOrNull()
+                    chars.fill('\u0000')
+                    assertTrue("corrupted BIP-39 checksum must fail validation", err is Bip39Exception)
                 }
                 2 -> {
                     val garbage = List(12) { "notaword${rnd.nextInt(999)}" }.joinToString(" ").toCharArray()
