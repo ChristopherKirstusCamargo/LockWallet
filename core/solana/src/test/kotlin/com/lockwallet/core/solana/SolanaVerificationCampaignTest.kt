@@ -56,7 +56,7 @@ class SolanaVerificationCampaignTest {
                 val enc = pk.toBase58()
                 val back = SolanaPublicKey.fromBase58(enc)
                 assertEquals(pk, back)
-                assertArrayEquals(raw, Base58.decode(enc))
+                assertArrayEquals(raw, Base58.decodeOrNull(enc))
             } else {
                 val bad = String(rnd.nextBytes(rnd.nextInt(0, 64)), Charsets.ISO_8859_1)
                 val k = SolanaPublicKey.fromBase58OrNull(bad)

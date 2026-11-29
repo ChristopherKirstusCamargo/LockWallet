@@ -34,7 +34,7 @@ class CryptoVerificationCampaignTest {
         var propertyOps = 0
         val properties = linkedMapOf<String, Int>()
 
-        // A.1 — BIP-39 mnemonic checksum & normalization (4,000 ops)
+        // A.1 — BIP-39 mnemonic checksum & canonical validation (4,000 ops)
         val bip39Target = 4_000 / scale
         val valid12 = "neither lonely flavor argue grass remind eye tag avocado spot unusual intact"
         val valid24 = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
@@ -42,31 +42,40 @@ class CryptoVerificationCampaignTest {
             when (i % 4) {
                 0 -> {
                     val ent = rnd.nextBytes(if (i % 8 == 0) 32 else 16)
-                    val m = Bip39.fromEntropy(ent)
-                    val norm = Bip39.normalize(m.joinToString(" "))
-                    Bip39.validate(norm)
-                    assertArrayEquals(ent, Bip39.toEntropy(norm))
-                    norm.forEach { it.fill('\u0000') }
+                    val m = Bip39.entropyToMnemonic(ent)
+                    try {
+                        Bip39.mnemonicToEntropy(m).use { back ->
+                            assertArrayEquals(ent, back.withBytes { it.copyOf() })
+                        }
+                    } finally {
+                        m.fill('\u0000')
+                    }
                 }
                 1 -> {
                     val words = (if (i % 2 == 0) valid12 else valid24).split(" ").toMutableList()
                     val swapIdx = rnd.nextInt(words.size)
-                    val replacement = Bip39Wordlist.words[(Bip39Wordlist.indexOf(words[swapIdx]) + 1 + rnd.nextInt(2047)) % 2048]
+                    val curChars = words[swapIdx].toCharArray()
+                    val curIdx = Bip39Wordlist.indexOf(curChars, 0, curChars.size)
+                    val replacement = Bip39Wordlist.words[(curIdx + 1 + rnd.nextInt(2047)) % 2048]
                     if (replacement != words[swapIdx]) {
                         words[swapIdx] = replacement
-                        val err = runCatching { Bip39.validate(words.map { it.toCharArray() }) }.exceptionOrNull()
-                        assertTrue("corrupted BIP-39 word must fail validation", err is Bip39Exception || err == null && false || err != null)
+                        val chars = words.joinToString(" ").toCharArray()
+                        val err = runCatching { Bip39.mnemonicToEntropy(chars).close() }.exceptionOrNull()
+                        chars.fill('\u0000')
+                        assertTrue("corrupted BIP-39 word must fail validation", err is Bip39Exception)
                     } else {
-                        Bip39.validate(words.map { it.toCharArray() })
+                        val chars = words.joinToString(" ").toCharArray()
+                        Bip39.mnemonicToEntropy(chars).close()
+                        chars.fill('\u0000')
                     }
                 }
                 2 -> {
-                    val garbage = List(12) { "notaword${rnd.nextInt(999)}".toCharArray() }
-                    assertTrue(runCatching { Bip39.validate(garbage) }.isFailure)
+                    val garbage = List(12) { "notaword${rnd.nextInt(999)}" }.joinToString(" ").toCharArray()
+                    assertTrue(runCatching { Bip39.mnemonicToEntropy(garbage).close() }.exceptionOrNull() is Bip39Exception)
                 }
                 else -> {
-                    val badCount = List(13) { "abandon".toCharArray() }
-                    assertTrue(runCatching { Bip39.validate(badCount) }.isFailure)
+                    val badCount = List(13) { "abandon" }.joinToString(" ").toCharArray()
+                    assertTrue(runCatching { Bip39.mnemonicToEntropy(badCount).close() }.exceptionOrNull() is Bip39Exception)
                 }
             }
             propertyOps++
@@ -80,17 +89,17 @@ class CryptoVerificationCampaignTest {
             val s = if (i % 10 == 0) rnd.nextBytes(64) else baseSeed
             val idxA = rnd.nextInt(0, 100_000)
             val idxB = idxA + 1
-            val a1 = Slip10Ed25519.deriveSolana(s, DerivationProfile.PRIMARY, idxA)
-            val a2 = Slip10Ed25519.deriveSolana(s, DerivationProfile.PRIMARY, idxA)
-            val b = Slip10Ed25519.deriveSolana(s, DerivationProfile.PRIMARY, idxB)
+            val a1 = Slip10Ed25519.deriveSolanaKey(s, DerivationProfile.PRIMARY, idxA)
+            val a2 = Slip10Ed25519.deriveSolanaKey(s, DerivationProfile.PRIMARY, idxA)
+            val b = Slip10Ed25519.deriveSolanaKey(s, DerivationProfile.PRIMARY, idxB)
             try {
-                val pkA1 = Ed25519Signer.publicKey(a1.key)
-                val pkA2 = Ed25519Signer.publicKey(a2.key)
-                val pkB = Ed25519Signer.publicKey(b.key)
+                val pkA1 = a1.publicKey()
+                val pkA2 = a2.publicKey()
+                val pkB = b.publicKey()
                 assertArrayEquals(pkA1, pkA2)
                 assertFalse(pkA1.contentEquals(pkB))
                 val msg = rnd.nextBytes(32)
-                val sig = Ed25519Signer.sign(a1.key, msg)
+                val sig = Ed25519Signer.sign(a1.privateKey, msg)
                 assertTrue(Ed25519Signer.verify(pkA1, msg, sig))
                 assertFalse(Ed25519Signer.verify(pkB, msg, sig))
             } finally {
