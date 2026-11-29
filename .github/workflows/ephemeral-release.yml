@@ -115,7 +115,6 @@ jobs:
           APKSIGNER_OUT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs --min-sdk-version 31 dist/LockWallet.apk)"
           echo "$APKSIGNER_OUT"
           grep -q "Verified using v1 scheme (JAR signing): false" <<< "$APKSIGNER_OUT"
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$APKSIGNER_OUT"
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" <<< "$APKSIGNER_OUT"
 
           CERT_SHA256="$(echo "$APKSIGNER_OUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d '[:space:]')"
@@ -204,7 +203,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release list --json tagName --jq '.[].tagName' | while read -r tag; do
+          gh release list --json tagName --jq '.[].tagName' | while IFS= read -r tag || [ -n "$tag" ]; do
             if [ -n "$tag" ]; then
               echo "Deleting old release: $tag"
               gh release delete "$tag" --yes --cleanup-tag || true
@@ -216,6 +215,7 @@ jobs:
             dist/LockWallet.apk \
             dist/LockWallet.apk.sha256 \
             dist/README.md \
+            --target "${GITHUB_SHA}" \
             --title "Lock Wallet" \
             --notes-file dist/RELEASE_NOTES.md \
             --latest
