@@ -10,7 +10,7 @@
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo suporte RTL nativo |
 | **Assinatura** | **RSA-4096 PKCS12 offline persistente (v2 + v3)** — chave mantida exclusivamente offline pelo mantenedor (ausente do Git, GitHub e CI Secrets); garante continuidade criptográfica no `AppUpdater` |
-| **APK SHA-256** | *Atualizado automaticamente na publicação do artefato assinado `v5.4.0` (`LockWallet.apk.sha256`)* |
+| **APK SHA-256** | `612e5d0a173b59a2af3b3caf2d07e428cab0c09037bcdf9548708b6621af03ba` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
 | **Certificado (SHA-256)** | `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` |
 | **Licença** | [Apache-2.0](LICENSE) · [NOTICE](NOTICE) |
 
