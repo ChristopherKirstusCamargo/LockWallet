@@ -222,6 +222,49 @@ class UnlockedWallet internal constructor(
     }
 
     /**
+     * Signs a Lightning (Envio Relâmpago) SOL transfer without requiring a PIN session when opened via
+     * biometric unlock (devices with biometrics) or with a PIN session (devices without biometrics).
+     *
+     * Security invariants enforced inside custody before signing:
+     *  - The exact message bytes must match [approvedHash] and pass [TransactionAnalyzer.analyze] with
+     *    this wallet as the sole signer and fee payer.
+     *  - Decoded ops may contain ONLY one [Op.SolTransfer] (from this wallet to [expectedDestination],
+     *    positive lamports) plus optional [Op.ComputeUnitLimit] / [Op.ComputeUnitPrice].
+     *  - If [maxLamports] is set (e.g. 0.5 SOL hard cap for PIN-only mode), transfers above it are refused.
+     */
+    fun signLightningApproved(
+        message: ByteArray,
+        approvedHash: ByteArray,
+        expectedDestination: SolanaPublicKey,
+        maxLamports: Long? = null,
+    ): ByteArray {
+        val a = TransactionAnalyzer.analyze(message, info.address)
+        if (!a.messageHash.contentEquals(approvedHash)) throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+        if (!a.signable) throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+        var transfer: com.lockwallet.core.solana.analyzer.Op.SolTransfer? = null
+        for (op in a.ops) {
+            when (op) {
+                is com.lockwallet.core.solana.analyzer.Op.ComputeUnitLimit,
+                is com.lockwallet.core.solana.analyzer.Op.ComputeUnitPrice -> {}
+                is com.lockwallet.core.solana.analyzer.Op.SolTransfer -> {
+                    if (transfer != null) throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+                    transfer = op
+                }
+                else -> throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+            }
+        }
+        val tx = transfer ?: throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+        if (tx.from != info.address || tx.to != expectedDestination || tx.lamports <= 0L) {
+            throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+        }
+        if (maxLamports != null && tx.lamports > maxLamports) {
+            throw CustodyException(CustodyException.Reason.NOT_APPROVED)
+        }
+        val pending = PendingMaterial.fromEnvelope(if (info.isMnemonic) PendingMaterial.KIND_BIP39 else PendingMaterial.KIND_KEYPAIR, material.copy())
+        return pending.use { it.signWith(info.profile, info.accountIndex, info.address, message) }
+    }
+
+    /**
      * Signs exactly the bytes the user approved (ADR 0015/0018). Defence in depth inside custody: the hash must
      * match the approval, the analyzer must accept the message statically with this wallet as the only signer
      * and fee payer, and the derived key must equal the registered address. No blind signing: any doubt throws.
@@ -246,7 +289,7 @@ class UnlockedWallet internal constructor(
 class LocalSecureProvider(
     private val dir: File,
     private val kek: KekStore,
-    clock: AttemptClock,
+    private val clock: AttemptClock,
     private val random: SecureRandom = SecureRandom(),
     private val atomic: AtomicFiles = AtomicFiles(),
     private val now: () -> Long = System::currentTimeMillis,
@@ -293,16 +336,27 @@ class LocalSecureProvider(
         it.state == WalletState.ACTIVE && loadEnvelope(it).kdfProfile != LocalEnvelope.KDF_STRONG_V2
     }
 
+    fun attemptClock(): AttemptClock = clock
+
     /**
      * Keystore HMAC for the application-wide transaction journal. This key is deliberately independent
      * of the current vault: deleting the last wallet and creating a new vault must not strand old journal data.
      * The HMAC key is non-exportable and is lazily created once per app installation.
      */
-    fun transactionJournalMac(payload: ByteArray): ByteArray {
-        val aliasId = TX_JOURNAL_KEY_ID
+    fun transactionJournalMac(payload: ByteArray): ByteArray =
+        appScopedMac(TX_JOURNAL_KEY_ID, TX_JOURNAL_MAC_DOMAIN + payload)
+
+    /**
+     * Keystore HMAC for the Envio Relâmpago (Lightning) policy store (trusted recipients, 1 h cooldown anchor,
+     * and isolated priority multiplier). Separate key + domain from the transaction journal.
+     */
+    fun lightningPolicyMac(payload: ByteArray): ByteArray =
+        appScopedMac(LIGHTNING_POLICY_KEY_ID, LIGHTNING_POLICY_MAC_DOMAIN + payload)
+
+    private fun appScopedMac(aliasId: ByteArray, domainPayload: ByteArray): ByteArray {
         return try {
             try {
-                kek.attemptMac(aliasId, TX_JOURNAL_MAC_DOMAIN + payload)
+                kek.attemptMac(aliasId, domainPayload)
             } catch (missing: KekException) {
                 if (missing.kind != KekException.Kind.NOT_FOUND) throw missing
                 // Only NOT_FOUND may create the stable app-scoped key. Other failures fail closed.
@@ -311,12 +365,12 @@ class LocalSecureProvider(
                 } catch (createFailure: KekException) {
                     // A concurrent first use may have created it; accept only if the follow-up MAC succeeds.
                     try {
-                        return kek.attemptMac(aliasId, TX_JOURNAL_MAC_DOMAIN + payload)
+                        return kek.attemptMac(aliasId, domainPayload)
                     } catch (_: Exception) {
                         throw createFailure
                     }
                 }
-                kek.attemptMac(aliasId, TX_JOURNAL_MAC_DOMAIN + payload)
+                kek.attemptMac(aliasId, domainPayload)
             }
         } catch (e: KekException) {
             throw mapKek(e)
@@ -782,6 +836,8 @@ class LocalSecureProvider(
         /** Reserved 16-byte alias ID, independent of random per-vault aliases. */
         private val TX_JOURNAL_KEY_ID = "lw.tx.journal.v1".toByteArray(Charsets.US_ASCII)
         private val TX_JOURNAL_MAC_DOMAIN = "LockWallet/TxJournal/v1\u0000".toByteArray(Charsets.US_ASCII)
+        private val LIGHTNING_POLICY_KEY_ID = "lw.lightning.v1!".toByteArray(Charsets.US_ASCII)
+        private val LIGHTNING_POLICY_MAC_DOMAIN = "LockWallet/LightningPolicy/v1\u0000".toByteArray(Charsets.US_ASCII)
 
         internal fun hexOf(b: ByteArray) = b.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         internal fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }

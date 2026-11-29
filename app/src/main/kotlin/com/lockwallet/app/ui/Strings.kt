@@ -62,6 +62,8 @@ object S {
     const val BIO_NONE = "A criação do cofre local exige biometria forte cadastrada e bloqueio de tela seguro. Configure o aparelho e tente de novo."
     const val PROMPT_UNLOCK = "Desbloquear cofre"
     const val PROMPT_SIGN = "Confirmar assinatura"
+    const val PROMPT_LIGHTNING_SEND = "Autorizar Envio Relâmpago"
+    const val PROMPT_LIGHTNING_ADMIN = "Confirmar alteração no Envio Relâmpago"
     const val USE_PIN = "Cancelar"
     const val BIO_INVALIDATED = "A biometria do aparelho mudou. Use o PIN e ative a digital de novo nos Ajustes."
     const val PROMPT_SEAL = "Proteger a nova carteira"

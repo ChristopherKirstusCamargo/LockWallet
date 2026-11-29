@@ -292,7 +292,9 @@ private fun MainActivity.readProfilePhotoBounded(uri: Uri): ByteArray? = try {
  */
 /** Screens where a tap authorizes, signs or reveals: touches through partial overlays are refused there. */
 internal fun sensitiveScreen(s: Screen): Boolean =
-    s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy || s is Screen.Reveal || s is Screen.Export
+    s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy ||
+        s == Screen.LightningSend || (s is Screen.Settings && s.section == SettingsSection.LIGHTNING) ||
+        s is Screen.Reveal || s is Screen.Export
 
 internal fun readAndClearClipboard(ctx: android.content.Context, max: Int): String? {
     val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return null

@@ -107,6 +107,28 @@ val verifyReleaseApk by tasks.registering(Exec::class) {
     )
 }
 
+val campaignEnabled = providers.systemProperty("lockwallet.campaign").orElse("false")
+val campaignMetricsDir = layout.buildDirectory.dir("verification-metrics")
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        val enabled = campaignEnabled.get()
+        systemProperty("lockwallet.campaign", enabled)
+        systemProperty("lockwallet.metricsDir", campaignMetricsDir.get().asFile.absolutePath)
+        inputs.property("lockwallet.campaign", enabled)
+    }
+}
+
+tasks.register("verificationCampaign") {
+    group = "verification"
+    description = "Runs the deterministic security verification campaign across all modules and emits raw JSON + JUnit reports."
+    dependsOn(
+        verifyModuleBoundaries, verifyForbiddenApis,
+        ":core:crypto:test", ":core:solana:test", ":data:rpc:test", ":data:price:test",
+        ":custody:local:testDebugUnitTest", ":app:testDebugUnitTest",
+    )
+}
+
 tasks.register("ciCheck") {
     group = "verification"
     description = "Everything CI must pass (Phases A–C)."

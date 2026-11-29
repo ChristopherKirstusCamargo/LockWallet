@@ -328,7 +328,7 @@ private fun HomeTab(c: AppController, p: Platform, openDrawer: () -> Unit) {
         HomeAction("Enviar", Ic.SEND, "home-send") { c.error = null; c.go(Screen.Send()) }
         HomeAction("Receber", Ic.RECEIVE, "home-receive") { c.go(Screen.Receive) }
         HomeAction("Stake", Ic.STAKE, "home-stake") { c.error = null; c.go(Screen.StakeNew) }
-        HomeAction("Ler QR", Ic.SCAN, "home-scan") { c.error = null; c.scanOnOpen = true; c.go(Screen.Send()) }
+        HomeAction("Envio Relâmpago", Ic.BOLT, "home-lightning") { c.error = null; c.go(Screen.LightningSend) }
     }
     if (c.needsBackup(w)) BackupCard(c, w)
     (c.chain.balance as? Loadable.Failed)?.let { f ->
@@ -543,10 +543,10 @@ private fun BalanceHeader(c: AppController) {
 /** Round, labelled quick action under the balance. */
 @Composable
 private fun HomeAction(label: String, ic: Ic, tag: String, onClick: () -> Unit) {
-    Column(Modifier.widthIn(min = 72.dp).clip(RoundedCornerShape(20.dp)).pressable(haptic = Haptic.PRESS, onClick = onClick).padding(vertical = 4.dp).testTag(tag),
+    Column(Modifier.widthIn(min = 68.dp, max = 82.dp).clip(RoundedCornerShape(20.dp)).pressable(haptic = Haptic.PRESS, onClick = onClick).padding(vertical = 4.dp).testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(58.dp).shadowSoft(CircleShape).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) { Icon(ic, size = 24.dp) }
-        Text(label, color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        FitText(label, C.text, 13.sp, FontWeight.SemiBold)
     }
 }
 

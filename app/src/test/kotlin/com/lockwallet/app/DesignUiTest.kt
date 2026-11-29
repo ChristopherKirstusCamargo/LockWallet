@@ -84,9 +84,9 @@ class DesignUiTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("price").fetchSemanticsNodes().isNotEmpty() }
         assertInside("price")
         for (t in Tab.entries) assertInside("tab-${t.name}")
-        assertInside("home-send"); assertInside("home-scan")
+        assertInside("home-send"); assertInside("home-lightning")
         rule.onNodeWithTag("tab-SETTINGS").performClick(); rule.waitForIdle()
-        for (t in listOf("profile-card", "settings-security", "settings-currency", "settings-privacy", "settings-wallets", "settings-appearance", "settings-about")) {
+        for (t in listOf("profile-card", "settings-security", "settings-lightning", "settings-currency", "settings-privacy", "settings-wallets", "settings-appearance", "settings-about")) {
             rule.onNodeWithTag(t).performScrollTo(); assertInside(t)
         }
         rule.onNodeWithTag("settings-appearance").performScrollTo().performClick(); rule.waitForIdle()

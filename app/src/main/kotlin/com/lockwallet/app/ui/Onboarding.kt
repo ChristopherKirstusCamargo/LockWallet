@@ -491,6 +491,12 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         is com.lockwallet.app.AuthPurpose.PrivacyOpen -> "Autorize o saldo confidencial"
         is com.lockwallet.app.AuthPurpose.PrivacySign -> "Confirme a operação confidencial"
         is com.lockwallet.app.AuthPurpose.LoosenPolicy -> "Confirme o PIN para alterar a proteção"
+        com.lockwallet.app.AuthPurpose.OpenLightningSettings -> "Confirme para abrir o Envio Relâmpago"
+        is com.lockwallet.app.AuthPurpose.AddLightningAddress -> "Confirme para cadastrar endereço confiável"
+        is com.lockwallet.app.AuthPurpose.RenameLightningAddress -> "Confirme para renomear endereço confiável"
+        is com.lockwallet.app.AuthPurpose.RemoveLightningAddress -> "Confirme para remover endereço confiável"
+        is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> "Confirme para alterar a taxa Relâmpago"
+        is com.lockwallet.app.AuthPurpose.LightningSign -> "Confirme o Envio Relâmpago com PIN"
         com.lockwallet.app.AuthPurpose.EnableBiometric -> "Confirme o PIN para ativar a digital"
         is com.lockwallet.app.AuthPurpose.SetBioWindow -> "Confirme o PIN para aumentar o prazo"
         is com.lockwallet.app.AuthPurpose.DeleteWallet -> "Confirme o PIN para excluir a carteira"
@@ -504,6 +510,7 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
             else -> S.PIN_ENTER
         }
         is com.lockwallet.app.AuthPurpose.Sign -> c.chain.prepared?.intent?.summary
+        is com.lockwallet.app.AuthPurpose.LightningSign -> c.chain.lightningPrepared?.intent?.summary
         is com.lockwallet.app.AuthPurpose.PrivacyOpen -> "O saldo confidencial será sincronizado."
         is com.lockwallet.app.AuthPurpose.PrivacySign -> c.chain.privacyReview?.let { Fmt.sol(it.amountLamports) + " SOL · " + it.visibility }
         else -> S.PIN_ENTER
@@ -511,6 +518,11 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
     val back: (() -> Unit)? = when (purpose) {
         null -> null
         is com.lockwallet.app.AuthPurpose.Sign -> ({ c.go(Screen.Review) })
+        is com.lockwallet.app.AuthPurpose.LightningSign -> ({ c.go(Screen.LightningSend) })
+        is com.lockwallet.app.AuthPurpose.AddLightningAddress,
+        is com.lockwallet.app.AuthPurpose.RenameLightningAddress,
+        is com.lockwallet.app.AuthPurpose.RemoveLightningAddress,
+        is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> ({ c.go(Screen.Settings(com.lockwallet.app.SettingsSection.LIGHTNING)) })
         else -> ({ c.home() })
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

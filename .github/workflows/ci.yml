@@ -87,3 +87,11 @@ jobs:
       - name: Run ciCheck (tests, architecture guards, lint, release manifest)
         shell: bash
         run: ./gradlew --no-daemon --stacktrace ciCheck
+
+      - name: Upload unsigned release APK for offline signing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lockwallet-unsigned-release-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 7

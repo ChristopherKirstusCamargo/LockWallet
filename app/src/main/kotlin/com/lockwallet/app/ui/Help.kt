@@ -322,11 +322,15 @@ object Help {
         "Na primeira vez que você envia para um endereço, a revisão pede que você digite os 4 últimos caracteres dele.",
         "Obriga a olhar o endereço de verdade. Evita enviar para um endereço trocado na área de transferência ou parecido com outro.",
         "O destino termina em “9QsU”: digite 9QsU para liberar a assinatura.")
+    val LIGHTNING = t("Envio Relâmpago (Carga Rápida)",
+        "Um fluxo rápido para enviar SOL apenas para endereços que você cadastrou antes nos Endereços confiáveis, com multiplicador próprio de taxa de prioridade (2x a 5x).",
+        "Agilizar transferências frequentes entre suas próprias carteiras sem expor a carteira a endereços desconhecidos e sem alterar a taxa econômica do botão Enviar tradicional.",
+        "Cadastre sua carteira secundária com PIN + biometria (1 hora entre cadastros). Depois, envie com um toque na biometria. Sem biometria, cada envio pede o PIN e é limitado a 0,5 SOL.")
 
     /** The help index (Ajustes › Ajuda). */
     val INDEX: List<Pair<String, List<HelpTopic>>> = listOf(
         "Começando" to listOf(PHRASE, PIN, BIOMETRIC, BIO_UNLOCK, ACCOUNT, ADDRESS, RECEIVE),
-        "Enviar e receber" to listOf(NETWORK_FEE, PRIORITY_FEE, FEE_CAP, RENT, FIRST_SEND, POISONING, SIMULATION, ANALYZER, TX_STATUS, EXPIRY),
+        "Enviar e receber" to listOf(NETWORK_FEE, PRIORITY_FEE, FEE_CAP, LIGHTNING, RENT, FIRST_SEND, POISONING, SIMULATION, ANALYZER, TX_STATUS, EXPIRY),
         "Saldo" to listOf(BALANCE, BALANCE_GESTURES, CHANGE_24H),
         "Tokens" to listOf(TOKENS, UNVERIFIED_NAME, TOKEN_POLICY, FREEZE, ATA, CLOSE_TOKEN),
         "Stake" to listOf(STAKE, TOTAL_BALANCE, CURATED, CURATED_ORDER, CONCENTRATION, ADVANCED_STAKE, VALIDATOR, COMMISSION, EPOCH, STAKE_STATES, MIN_STAKE, SPLIT, MERGE),

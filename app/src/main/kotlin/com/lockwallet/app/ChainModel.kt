@@ -90,6 +90,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         File(dataDir ?: File(System.getProperty("java.io.tmpdir"), "lw-${System.nanoTime()}"), "tx-journal.json"),
         mac = { payload -> c.provider.transactionJournalMac(payload) },
     )
+    val lightningPolicy = com.lockwallet.app.policy.LightningPolicy(
+        File(dataDir ?: File(System.getProperty("java.io.tmpdir"), "lw-${System.nanoTime()}"), "lightning-policy.json"),
+        mac = { payload -> c.provider.lightningPolicyMac(payload) },
+    )
     val coordinator = TxCoordinator(net, journal)
     val reader = ChainReader(net)
 
@@ -98,6 +102,12 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     var activity by mutableStateOf<List<Activity>>(emptyList())
     var prepared by mutableStateOf<PreparedTx?>(null)
     var review by mutableStateOf<ReviewInfo?>(null)
+    var lightningVersion by mutableStateOf(0)
+        private set
+    var lightningPrepared by mutableStateOf<PreparedTx?>(null)
+    var lightningSelectedDest by mutableStateOf<String?>(null)
+    var lightningEstimatedBudget by mutableStateOf<com.lockwallet.data.rpc.ComputeBudget?>(null)
+    var lightningFeeError by mutableStateOf<String?>(null)
     var privacyAddress by mutableStateOf<String?>(null)
         private set
     var privacyBalanceLamports by mutableStateOf<Long?>(null)
@@ -144,8 +154,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     fun onLock() {
         prepared?.let { coordinator.cancel(it) }
+        lightningPrepared?.let { coordinator.cancel(it) }
         leavePrivacy()
-        prepared = null; review = null; retry = null
+        prepared = null; review = null; lightningPrepared = null; lightningSelectedDest = null; lightningEstimatedBudget = null; lightningFeeError = null; retry = null
     }
 
     private fun closePrivacySession() {
@@ -690,6 +701,228 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     fun reviewAgain() { val r = retry ?: return; notice = null; c.launchOp { r() } }
+
+    // ------------------------------------------------------------------ Envio Relâmpago (Carga Rápida)
+
+    fun cancelLightning() {
+        lightningPrepared?.let { coordinator.cancel(it) }
+        lightningPrepared = null
+        lightningSelectedDest = null
+    }
+
+    fun lightningRemainingCooldownMs(): Long {
+        val clk = c.provider.attemptClock()
+        val netMs = lastNetworkTimeMs.takeIf { it > 0L }
+        return lightningPolicy.remainingCooldownMs(netMs, clk.bootCount(), clk.elapsedRealtimeMs())
+    }
+
+    suspend fun refreshLightningCooldownClock() {
+        fetchNetworkTimeOrNull()
+        lightningVersion++
+    }
+
+    fun validateLightningLabel(rawLabel: String) {
+        val clean = rawLabel.trim()
+        if (clean.isEmpty() || clean.length > com.lockwallet.app.policy.LightningPolicy.MAX_LABEL) {
+            throw UserError("Informe uma identificação válida (1 a ${com.lockwallet.app.policy.LightningPolicy.MAX_LABEL} caracteres).")
+        }
+        if (clean.any { it.isISOControl() }) {
+            throw UserError("Identificação contém caracteres inválidos.")
+        }
+    }
+
+    suspend fun validateNewLightningAddress(rawAddress: String, rawLabel: String) {
+        if (lightningPolicy.isTampered()) throw UserError("Armazenamento do Envio Relâmpago inválido.")
+        val w = wallet() ?: throw UserError(S.NO_WALLET)
+        val clean = rawAddress.trim()
+        val key = SolanaPublicKey.fromBase58OrNull(clean) ?: throw UserError(S.BAD_ADDRESS)
+        if (key.toBase58() != clean) throw UserError(S.BAD_ADDRESS)
+        if (key == w.address) throw UserError(S.SELF_SEND)
+        validateLightningLabel(rawLabel)
+        if (lightningPolicy.trustedAddress(key.toBase58()) != null) {
+            throw UserError("Este endereço já está cadastrado.")
+        }
+        val netNow = policyNow()
+        val clk = c.provider.attemptClock()
+        val rem = lightningPolicy.remainingCooldownMs(netNow, clk.bootCount(), clk.elapsedRealtimeMs())
+        if (rem > 0L) {
+            throw UserError("Aguarde ${com.lockwallet.app.policy.LightningPolicy.formatRemaining(rem)} para cadastrar um novo endereço confiável.")
+        }
+    }
+
+    internal suspend fun applyAddLightningAddress(rawAddress: String, rawLabel: String) {
+        val w = wallet() ?: throw UserError(S.NO_WALLET)
+        val key = SolanaPublicKey.fromBase58OrNull(rawAddress.trim()) ?: throw UserError(S.BAD_ADDRESS)
+        if (key == w.address) throw UserError(S.SELF_SEND)
+        val netNow = policyNow()
+        val clk = c.provider.attemptClock()
+        try {
+            lightningPolicy.addTrustedAddress(key.toBase58(), rawLabel, netNow, clk.bootCount(), clk.elapsedRealtimeMs())
+            lightningVersion++
+        } catch (e: IllegalArgumentException) {
+            throw UserError(e.message ?: S.BAD_ADDRESS)
+        } catch (e: IllegalStateException) {
+            throw UserError(e.message ?: "Não foi possível salvar o endereço.")
+        }
+    }
+
+    internal fun applyRenameLightningAddress(address: String, label: String) {
+        try {
+            lightningPolicy.renameTrustedAddress(address, label)
+            lightningVersion++
+        } catch (e: IllegalArgumentException) {
+            throw UserError(e.message ?: "Não foi possível renomear o endereço.")
+        } catch (e: IllegalStateException) {
+            throw UserError(e.message ?: "Armazenamento do Envio Relâmpago inválido.")
+        }
+    }
+
+    internal fun applyRemoveLightningAddress(address: String) {
+        try {
+            lightningPolicy.removeTrustedAddress(address)
+            lightningVersion++
+        } catch (e: IllegalArgumentException) {
+            throw UserError(e.message ?: "Endereço não encontrado.")
+        } catch (e: IllegalStateException) {
+            throw UserError(e.message ?: "Armazenamento do Envio Relâmpago inválido.")
+        }
+    }
+
+    internal fun applyLightningMultiplier(multiplier: com.lockwallet.data.rpc.LightningMultiplier) {
+        try {
+            lightningPolicy.setMultiplier(multiplier)
+            lightningVersion++
+        } catch (e: IllegalStateException) {
+            throw UserError(e.message ?: "Armazenamento do Envio Relâmpago inválido.")
+        }
+    }
+
+    /** Estimates the Lightning ComputeBudget exclusively via [TxCoordinator.lightningBudgetFor]. */
+    suspend fun refreshLightningEstimate(trustedAddress: String, multiplier: com.lockwallet.data.rpc.LightningMultiplier) {
+        val w = wallet() ?: return
+        val dest = SolanaPublicKey.fromBase58OrNull(trustedAddress) ?: return
+        lightningFeeError = null
+        try {
+            val budget = net {
+                coordinator.lightningBudgetFor(
+                    com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS,
+                    listOf(w.address, dest),
+                    multiplier,
+                )
+            }
+            lightningEstimatedBudget = budget
+        } catch (_: RpcException) {
+            lightningEstimatedBudget = null
+            lightningFeeError = S.FEE_UNKNOWN
+        }
+    }
+
+    /**
+     * Prepares and authorizes an Envio Relâmpago SOL transfer strictly to a previously registered
+     * trusted address, using an isolated [TxCoordinator.lightningBudgetFor] compute budget.
+     */
+    fun sendLightningSol(
+        trustedAddress: String,
+        amountText: String,
+        multiplier: com.lockwallet.data.rpc.LightningMultiplier,
+    ) = c.launchOp {
+        val w = wallet() ?: throw UserError(S.NO_WALLET)
+        if (lightningPolicy.isTampered()) throw UserError("Armazenamento do Envio Relâmpago inválido.")
+        val trusted = lightningPolicy.trustedAddress(trustedAddress)
+            ?: throw UserError("Selecione um endereço previamente cadastrado nos Endereços confiáveis.")
+        val to = SolanaPublicKey.fromBase58OrNull(trusted.address) ?: throw UserError(S.BAD_ADDRESS)
+        if (to == w.address) throw UserError(S.SELF_SEND)
+        val pinOnlyMode = !c.lightningBiometricReady
+        val amount = UserAmount.sol(amountText)
+        if (pinOnlyMode && amount > com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS) {
+            throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL por transferência.")
+        }
+        val dailyLimit = policy.dailyLimitLamports
+        if (dailyLimit > 0L) {
+            val left = (dailyLimit - policy.spentInWindow(policyNow())).coerceAtLeast(0L)
+            if (amount > left) {
+                throw UserError("Acima do limite diário. Disponível nas próximas 24 h: ${Fmt.sol(left)} SOL.")
+            }
+        }
+        val (intent, budget) = net {
+            val me = w.address
+            val bal = reader.balance(me)
+            val rent0 = reader.rentExempt(0)
+            val dest = reader.account(to)
+            if (dest?.executable == true) throw UserError(S.DEST_EXECUTABLE)
+            val b = coordinator.lightningBudgetFor(
+                com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS,
+                listOf(me, to),
+                multiplier,
+            )
+            val fee = b.totalFeeLamports
+            if (amount <= 0L || amount > bal - fee) throw UserError(S.insufficient(bal, fee))
+            val remaining = bal - amount - fee
+            if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - fee))
+            if (dest == null && amount < rent0) throw UserError(S.newAccountMin(rent0))
+            TxIntent(
+                TxKind.SEND_SOL,
+                me,
+                "Relâmpago (${multiplier.label}): ${Fmt.sol(amount)} SOL → ${trusted.label}",
+                to.toBase58(),
+                amount,
+                9,
+                null,
+                listOf(SystemIx.transfer(me, to, amount)),
+                autoBudget = true,
+                budget = b,
+            ) to b
+        }
+        lightningEstimatedBudget = budget
+        lightningPrepared?.let { coordinator.cancel(it) }
+        val prep = net { coordinator.prepare(intent) }
+        if (!prep.signable) {
+            val reason = prep.blockers.firstOrNull()?.let { TxText.blocker(it) }
+                ?: prep.analysis.blockers.firstOrNull()?.let { TxText.finding(it) }
+                ?: S.FEE_UNKNOWN
+            coordinator.cancel(prep)
+            throw UserError(reason)
+        }
+        lightningPrepared = prep
+        lightningSelectedDest = to.toBase58()
+        c.authorizeLightningSendInOp()
+    }
+
+    internal suspend fun signLightningAndSubmit(s: UnlockedWallet, pinOnlyMode: Boolean) {
+        val p = lightningPrepared
+        val selectedDest = lightningSelectedDest
+        val sig: ByteArray
+        try {
+            if (p == null || !p.signable || selectedDest == null || s.info.address != p.intent.wallet) {
+                throw UserError("Nenhuma transferência Relâmpago pronta para assinatura.")
+            }
+            if (lightningPolicy.isTampered() || lightningPolicy.trustedAddress(selectedDest) == null) {
+                throw UserError("O destinatário não consta nos Endereços confiáveis.")
+            }
+            if (p.intent.counterparty != selectedDest) {
+                throw UserError("O destinatário da transação diverge do endereço selecionado.")
+            }
+            val expectedDest = SolanaPublicKey.fromBase58OrNull(selectedDest)
+                ?: throw UserError(S.BAD_ADDRESS)
+            if (!net { coordinator.stillValid(p) }) {
+                throw UserError(S.BLOCKHASH_EXPIRED)
+            }
+            val maxCap = if (pinOnlyMode) com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS else null
+            if (maxCap != null && (p.intent.amountUnits ?: Long.MAX_VALUE) > maxCap) {
+                throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL.")
+            }
+            sig = c.io { s.signLightningApproved(p.messageBytes, p.messageHash, expectedDest, maxCap) }
+        } finally {
+            s.close()
+        }
+        val rec = net { coordinator.submit(p, sig) }
+        p.intent.counterparty?.let { prefs.recipients = prefs.recipients + it }
+        recordPolicySpend(p.intent.amountUnits ?: 0L)
+        records[rec.signature] = rec
+        lightningPrepared = null
+        lightningSelectedDest = null
+        c.go(Screen.TxStatus(rec.signature))
+    }
 
     /** Called with the freshly unlocked session (closed here). Signs the approved bytes, persists, sends. */
     internal suspend fun signAndSubmit(s: UnlockedWallet) {

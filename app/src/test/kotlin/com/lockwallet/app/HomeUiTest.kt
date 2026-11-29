@@ -281,7 +281,7 @@ class MainUiTest {
         val c = start()
         waitFor { c.chain.balance is Loadable.Ready }
         rule.onNodeWithTag("privacy-entry").assertDoesNotExist()
-        for (t in listOf("home-send", "home-receive", "home-stake", "home-scan")) rule.onNodeWithTag(t).assertExists()
+        for (t in listOf("home-send", "home-receive", "home-stake", "home-lightning")) rule.onNodeWithTag(t).assertExists()
     }
 
     @Test fun reviewShowsFeeAndSignNeedsTypedTailForNewRecipient() {

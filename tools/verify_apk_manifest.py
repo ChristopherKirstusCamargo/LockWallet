@@ -7,6 +7,7 @@ import argparse, re, subprocess, sys
 
 ALLOWED_PERMISSION_SUFFIXES = (".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",  # androidx.core signature perm
                                "android.permission.USE_BIOMETRIC", "android.permission.HIDE_OVERLAY_WINDOWS",
+                               "android.permission.REQUEST_INSTALL_PACKAGES",  # verified self-update via PackageInstaller
                                "android.permission.INTERNET",  # HTTPS only (NSC: cleartext off)
                                "android.permission.CAMERA")  # QR scanning, runtime-requested at use
 EXPECTED_EXPORTED = {"com.lockwallet.app.MainActivity"}

@@ -38,6 +38,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.lockwallet.app.update.AppUpdater
 import com.lockwallet.app.AppController
 import com.lockwallet.app.AuthPurpose
 import com.lockwallet.app.FlowMode
@@ -71,7 +77,10 @@ fun SettingsTab(c: AppController, p: Platform) {
         }
     }
 
-    fun open(s: SettingsSection) { c.error = null; c.chain.notice = null; c.go(Screen.Settings(s)) }
+    fun open(s: SettingsSection) {
+        if (s == SettingsSection.LIGHTNING) c.openLightningSettings()
+        else { c.error = null; c.chain.notice = null; c.go(Screen.Settings(s)) }
+    }
     Group {
         SECTIONS.forEachIndexed { i, (sec, ic) ->
             if (i > 0) Divider()
@@ -81,18 +90,24 @@ fun SettingsTab(c: AppController, p: Platform) {
 }
 
 private val SECTIONS = listOf(
-    SettingsSection.SECURITY to Ic.SHIELD, SettingsSection.CURRENCY to Ic.COIN, SettingsSection.PRIVACY to Ic.EYE_OFF,
-    SettingsSection.WALLETS to Ic.WALLET, SettingsSection.APPEARANCE to Ic.MOON, SettingsSection.ABOUT to Ic.INFO,
+    SettingsSection.SECURITY to Ic.SHIELD, SettingsSection.LIGHTNING to Ic.BOLT, SettingsSection.CURRENCY to Ic.COIN,
+    SettingsSection.PRIVACY to Ic.EYE_OFF, SettingsSection.WALLETS to Ic.WALLET, SettingsSection.APPEARANCE to Ic.MOON,
+    SettingsSection.ABOUT to Ic.INFO,
 )
 
 private val SECTION_TITLES = mapOf(
-    SettingsSection.SECURITY to "Segurança", SettingsSection.CURRENCY to "Moeda", SettingsSection.PRIVACY to "Privacidade",
+    SettingsSection.SECURITY to "Segurança", SettingsSection.LIGHTNING to "Envio Relâmpago",
+    SettingsSection.CURRENCY to "Moeda", SettingsSection.PRIVACY to "Privacidade",
     SettingsSection.WALLETS to "Carteiras", SettingsSection.APPEARANCE to "Aparência", SettingsSection.ABOUT to "Sobre",
 )
 
 /** One Ajustes group on its own screen. Back returns to the Ajustes tab. */
 @Composable
 fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSection) {
+    if (section == SettingsSection.LIGHTNING) {
+        LightningSettingsScreen(c)
+        return
+    }
     val sheets = LocalSheets.current
     Screen(SECTION_TITLES[section]!!, onBack = { c.error = null; c.tab = Tab.SETTINGS; c.home() }) {
         when (section) {
@@ -181,8 +196,11 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
             SettingsSection.ABOUT -> Group {
                 ListRow("Ajuda", Ic.HELP, tag = "help-index") { sheets.show { HelpIndex() } }
                 Divider()
+                ListRow("Verificar atualizações", Ic.SHIELD, tag = "check-updates") { sheets.show { UpdateSheet() } }
+                Divider()
                 ListRow("Sobre a Lock Wallet", Ic.INFO, tag = "about") { sheets.show { HelpBody(Help.ABOUT) } }
             }
+            SettingsSection.LIGHTNING -> {}
         }
     }
 }
@@ -459,6 +477,73 @@ fun Export(c: AppController, p: Platform) {
     }
 }
 
+
+/** Self-update verification sheet against the official GitHub repository (HTTPS + SHA-256 + signing cert pin). */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.UpdateSheet() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val installed = remember { AppUpdater.installedArchiveInfo(ctx) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var release by remember { mutableStateOf<AppUpdater.ReleaseInfo?>(null) }
+
+    Text("Atualizações verificadas", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Body("Consulta a Release oficial no GitHub, confere o SHA-256 e exige o mesmo certificado digital desta instalação antes de instalar.")
+    installed?.let { info ->
+        Card(padding = 14.dp) {
+            DetailLine("Código instalado", info.longVersionCode.toString())
+            Label("Certificado de assinatura (SHA-256)")
+            Mono(info.signingCertSha256Hex.chunked(16).joinToString(" "), C.dim, 11)
+        }
+    }
+    release?.let { rel ->
+        Card(padding = 14.dp) {
+            DetailLine("Publicação GitHub", rel.tagName)
+            rel.expectedSha256Hex?.let { sha ->
+                Label("APK SHA-256 oficial")
+                Mono(sha.chunked(16).joinToString(" "), C.dim, 11)
+            }
+        }
+    }
+    status?.let { Notice(it, Ic.INFO, strong = true) }
+    if (busy) {
+        Busy("Verificando integridade e assinatura…")
+    } else {
+        Primary("Consultar GitHub", icon = Ic.GLOBE, tag = "update-check-btn") {
+            busy = true; status = null
+            scope.launch {
+                val res = withContext(Dispatchers.IO) { runCatching { AppUpdater.fetchLatestRelease() } }
+                res.onSuccess { rel ->
+                    release = rel
+                    status = "Release encontrada (${rel.tagName}). Pronta para conferência criptográfica e instalação."
+                }.onFailure { err ->
+                    status = err.message ?: "Não foi possível consultar atualizações agora."
+                }
+                busy = false
+            }
+        }
+        release?.let { rel ->
+            Secondary("Baixar, verificar e instalar", icon = Ic.SHIELD, tag = "update-install-btn") {
+                busy = true; status = null
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching { AppUpdater.downloadVerifyAndInstall(ctx, rel) }
+                    }
+                    res.onSuccess { vr ->
+                        status = when (vr) {
+                            is AppUpdater.VerifyResult.Verified -> "APK verificado (código ${vr.archiveInfo.longVersionCode}). Instalador do Android aberto."
+                            is AppUpdater.VerifyResult.Rejected -> "Bloqueado por segurança: ${vr.reason}"
+                        }
+                    }.onFailure { err ->
+                        status = err.message ?: "Falha ao baixar ou verificar atualização."
+                    }
+                    busy = false
+                }
+            }
+        }
+    }
+}
 
 /** Mirrors LWRP's NFC + strict UTF-8 length check so invalid passwords are rejected before export. */
 private fun utf8NfcByteLength(value: String): Int {

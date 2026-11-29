@@ -47,6 +47,14 @@ class TxIntent(
     val budget: ComputeBudget? = null,
 )
 
+/** Priority multipliers exclusively for Envio Relâmpago (never used by Traditional Send). */
+enum class LightningMultiplier(val factor: Int, val label: String) {
+    X2(2, "2x"),
+    X3(3, "3x"),
+    X4(4, "4x"),
+    X5(5, "5x"),
+}
+
 /** Compute budget the wallet attaches to its own transactions. */
 data class ComputeBudget(val unitLimit: Long, val microLamportsPerUnit: Long) {
     init { require(unitLimit in 1..com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS && microLamportsPerUnit >= 0) }
@@ -136,8 +144,10 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         /** Micro-lamports per compute unit. Floor keeps landing when fee markets report 0; cap bounds cost. */
         const val PRICE_FLOOR = 20_000L
         const val PRICE_CAP = 2_000_000L
-        /** Ceiling of the priority fee on the wallet's own transactions: 0.001 SOL. */
+        /** Ceiling of the priority fee on traditional wallet transactions: 0.001 SOL. */
         const val MAX_OWN_PRIORITY = 1_000_000L
+        /** Ceiling of the priority fee on Envio Relâmpago transactions: 0.005 SOL (matches TransactionAnalyzer.MAX_PRIORITY_LAMPORTS). */
+        const val MAX_LIGHTNING_PRIORITY = 5_000_000L
         /** Limit used when the probe simulation does not report consumed units. */
         const val DEFAULT_UNITS = 200_000L
         /** Fixed limit for a plain SOL transfer (system transfer + 2 compute-budget instructions ≈ 450 CU). */
@@ -163,6 +173,33 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         val price = priorityPrice(writable)
         val maxPrice = MAX_OWN_PRIORITY * 1_000_000 / unitLimit
         return ComputeBudget(unitLimit, minOf(price, maxPrice))
+    }
+
+    /**
+     * Isolated priority fee estimation for Envio Relâmpago.
+     *
+     * Unlike [priorityPrice], this fails closed if [getRecentPrioritizationFees] throws [RpcException]
+     * (it never silently falls back to a fabricated fee). Applies [multiplier] (2x..5x) strictly to the
+     * reference micro-lamports/CU priority price — never to the 5,000-lamport base signature fee — and
+     * clamps within [MAX_LIGHTNING_PRIORITY]. Zero shared state with [budgetFor].
+     */
+    fun lightningBudgetFor(
+        unitLimit: Long,
+        writable: List<SolanaPublicKey>,
+        multiplier: LightningMultiplier,
+    ): ComputeBudget {
+        require(unitLimit in 1..com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS)
+        val fees = net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) }
+        val nz = fees.filter { it > 0 }.sorted()
+        val p75 = if (nz.isEmpty()) 0L else nz[minOf(nz.size * 3 / 4, nz.size - 1)]
+        val referencePrice = p75.coerceIn(PRICE_FLOOR, PRICE_CAP)
+        val multiplied = java.math.BigInteger.valueOf(referencePrice)
+            .multiply(java.math.BigInteger.valueOf(multiplier.factor.toLong()))
+        val maxPrice = java.math.BigInteger.valueOf(MAX_LIGHTNING_PRIORITY)
+            .multiply(java.math.BigInteger.valueOf(1_000_000L))
+            .divide(java.math.BigInteger.valueOf(unitLimit))
+        val clamped = multiplied.min(maxPrice).longValueExact()
+        return ComputeBudget(unitLimit, clamped)
     }
 
     private fun writableKeys(ixs: List<Instruction>, payer: SolanaPublicKey) =

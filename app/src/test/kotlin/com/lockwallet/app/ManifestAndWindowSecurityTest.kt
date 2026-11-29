@@ -29,7 +29,8 @@ class ManifestAndWindowSecurityTest {
         val pkg = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         val requested = pkg.requestedPermissions?.toList().orEmpty()
             .filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }.toSet()
-        assertEquals(setOf("android.permission.USE_BIOMETRIC", "android.permission.HIDE_OVERLAY_WINDOWS", "android.permission.INTERNET",
+        assertEquals(setOf("android.permission.USE_BIOMETRIC", "android.permission.HIDE_OVERLAY_WINDOWS",
+            "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.INTERNET",
             "android.permission.CAMERA"), requested)
     }
 
@@ -38,7 +39,7 @@ class ManifestAndWindowSecurityTest {
         @Suppress("DEPRECATION")
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         assertEquals(info.versionName, BuildConfig.VERSION_NAME)
-        assertEquals(23L, info.longVersionCode)
+        assertEquals(24L, info.longVersionCode)
     }
 
     @Test fun signingAndPolicyChangesAlwaysRequirePin() {

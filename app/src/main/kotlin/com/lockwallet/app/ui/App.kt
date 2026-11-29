@@ -67,7 +67,7 @@ private fun depth(s: Screen): Int = when (s) {
     is Screen.TxStatus, Screen.PinCreate, Screen.BioChoice -> 4
     is Screen.Authorize -> 5
     Screen.Warning, is Screen.RestoreInput, Screen.Length -> 2
-    is Screen.Send, is Screen.Token, is Screen.StakeAccount -> 1
+    is Screen.Send, is Screen.LightningSend, is Screen.Token, is Screen.StakeAccount -> 1
     else -> 1
 }
 
@@ -153,6 +153,7 @@ private fun ScreenContent(c: AppController, p: Platform, screen: Screen) {
         is Screen.Reveal -> Reveal(c)
         is Screen.Export -> Export(c, p)
         is Screen.Send -> if (s.tokenAccount == null) SendSol(c, p) else SendToken(c, p, s.tokenAccount)
+        Screen.LightningSend -> LightningSendScreen(c)
         Screen.Review -> Review(c)
         Screen.Privacy -> PrivacyScreen(c, p)
         is Screen.TxStatus -> TxStatus(c, p, s.signature)
