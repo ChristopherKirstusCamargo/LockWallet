@@ -738,7 +738,7 @@ private fun BackgroundUpdateBanner(phase: AppUpdater.Phase, onOpen: () -> Unit) 
         is AppUpdater.Phase.Failed -> phase.message
         AppUpdater.Phase.Idle -> ""
     }
-    Card(padding = 14.dp, onClick = onOpen) {
+    Card(Modifier.pressable { onOpen() }, padding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(
                 if (phase is AppUpdater.Phase.Installed || phase is AppUpdater.Phase.UpToDate) Ic.CHECK

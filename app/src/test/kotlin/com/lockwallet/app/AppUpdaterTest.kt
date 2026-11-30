@@ -165,49 +165,42 @@ class AppUpdaterTest {
         shadowApp.clearNextStartedActivities()
         AppUpdater.clearSessionsForTest()
 
-        // Register a legitimate system PackageInstaller confirmation activity and an untrusted third-party activity.
+        // Register a legitimate system PackageInstaller confirmation activity and an untrusted
+        // third-party activity. The production sanitizer only consults
+        // PackageManager.resolveActivity(intent, MATCH_SYSTEM_ONLY); Robolectric 4.18's
+        // manifest-based component registration (installPackage/addIntentFilterForComponent)
+        // does not make cross-app components resolvable for explicit intents, so we stub the
+        // resolution outcome directly. Security semantics are preserved: the system activity
+        // carries ApplicationInfo.FLAG_SYSTEM, the third-party one does not.
+        fun installerResolveInfo(pkg: String, act: String, appFlags: Int) =
+            android.content.pm.ResolveInfo().apply {
+                activityInfo = android.content.pm.ActivityInfo().apply {
+                    packageName = pkg
+                    name = act
+                    applicationInfo = android.content.pm.ApplicationInfo().apply {
+                        packageName = pkg
+                        flags = appFlags
+                    }
+                    exported = true
+                    enabled = true
+                }
+            }
         val sysPkg = "com.android.packageinstaller"
         val sysAct = "$sysPkg.ConfirmInstallActivity"
-        val sysAppInfo = android.content.pm.ApplicationInfo().apply {
-            packageName = sysPkg
-            flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
-        }
-        val sysActInfo = android.content.pm.ActivityInfo().apply {
-            packageName = sysPkg
-            name = sysAct
-            applicationInfo = sysAppInfo
-            exported = true
-        }
-        shadowPm.installPackage(android.content.pm.PackageInfo().apply {
-            packageName = sysPkg
-            applicationInfo = sysAppInfo
-            activities = arrayOf(sysActInfo)
-        })
-        shadowPm.addIntentFilterForActivity(
-            android.content.ComponentName(sysPkg, sysAct),
-            android.content.IntentFilter("android.content.pm.action.CONFIRM_INSTALL"),
+        @Suppress("DEPRECATION")
+        shadowPm.addResolveInfoForIntent(
+            android.content.Intent("android.content.pm.action.CONFIRM_INSTALL")
+                .setComponent(android.content.ComponentName(sysPkg, sysAct)),
+            installerResolveInfo(sysPkg, sysAct, android.content.pm.ApplicationInfo.FLAG_SYSTEM),
         )
 
         val evilPkg = "com.evil.spoofinstaller"
         val evilAct = "$evilPkg.FakeConfirmActivity"
-        val evilAppInfo = android.content.pm.ApplicationInfo().apply {
-            packageName = evilPkg
-            flags = 0 // Non-system app!
-        }
-        val evilActInfo = android.content.pm.ActivityInfo().apply {
-            packageName = evilPkg
-            name = evilAct
-            applicationInfo = evilAppInfo
-            exported = true
-        }
-        shadowPm.installPackage(android.content.pm.PackageInfo().apply {
-            packageName = evilPkg
-            applicationInfo = evilAppInfo
-            activities = arrayOf(evilActInfo)
-        })
-        shadowPm.addIntentFilterForActivity(
-            android.content.ComponentName(evilPkg, evilAct),
-            android.content.IntentFilter("com.evil.CONFIRM"),
+        @Suppress("DEPRECATION")
+        shadowPm.addResolveInfoForIntent(
+            android.content.Intent("com.evil.CONFIRM")
+                .setComponent(android.content.ComponentName(evilPkg, evilAct)),
+            installerResolveInfo(evilPkg, evilAct, 0), // Non-system app!
         )
 
         // 1) Unknown session ID or mismatched token is rejected before inspecting EXTRA_INTENT.
