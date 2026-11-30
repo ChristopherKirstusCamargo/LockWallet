@@ -56,8 +56,10 @@ sealed interface AuthPurpose {
     data class LoosenPolicy(val change: PolicyChange) : AuthPurpose
     /** Open Envio Relâmpago settings: requires PIN + Biometric (when device supports biometrics). */
     data object OpenLightningSettings : AuthPurpose
-    /** Register a new trusted address in Envio Relâmpago: PIN + Biometric + 1h cooldown. */
-    data class AddLightningAddress(val address: String, val label: String) : AuthPurpose
+    /** Register a new trusted address in Envio Relâmpago: PIN + Biometric + 1h cooldown.
+     *  [networkMs] carries the dual-endpoint verified network time captured at validation so the
+     *  save after authentication survives a transient RPC failure without weakening the anchor. */
+    data class AddLightningAddress(val address: String, val label: String, val networkMs: Long = 0L) : AuthPurpose
     /** Rename a trusted address in Envio Relâmpago: PIN + Biometric. */
     data class RenameLightningAddress(val address: String, val label: String) : AuthPurpose
     /** Remove a trusted address in Envio Relâmpago: PIN + Biometric. */
@@ -78,6 +80,15 @@ sealed interface PolicyChange {
 
 /** Biometrics replace the PIN only for view unlock; every explicit authorization purpose requires the PIN. */
 fun AuthPurpose?.biometricAllowed(): Boolean = this == null
+
+/** Envio Relâmpago administrative purposes: they hop from the (authorized) Lightning settings screen to the
+ *  Authorize screen and back, so the settings session must survive the round trip (§3.1–3.3). */
+fun AuthPurpose?.isLightningAdminPurpose(): Boolean =
+    this is AuthPurpose.OpenLightningSettings ||
+        this is AuthPurpose.AddLightningAddress ||
+        this is AuthPurpose.RenameLightningAddress ||
+        this is AuthPurpose.RemoveLightningAddress ||
+        this is AuthPurpose.SetLightningMultiplier
 
 enum class Tab { HOME, STAKE, PRIVACY, SETTINGS }
 
@@ -400,6 +411,10 @@ class AppController(
     var lightningSettingsAuthorized by mutableStateOf(false)
         private set
 
+    /** Address/label of the last add attempt, so a failed save after authentication does not wipe the form. */
+    var pendingLightningForm by mutableStateOf<Pair<String, String>?>(null)
+        internal set
+
     fun openLightningSettings() {
         error = null
         chain.notice = null
@@ -408,8 +423,9 @@ class AppController(
     }
 
     fun requestAddLightningAddress(address: String, label: String) = launchOp {
-        chain.validateNewLightningAddress(address, label)
-        go(Screen.Authorize(AuthPurpose.AddLightningAddress(address.trim(), label.trim())))
+        val netMs = chain.validateNewLightningAddress(address, label)
+        pendingLightningForm = address.trim() to label.trim()
+        go(Screen.Authorize(AuthPurpose.AddLightningAddress(address.trim(), label.trim(), netMs)))
     }
 
     fun requestRenameLightningAddress(address: String, label: String) = launchOp {
@@ -509,7 +525,12 @@ class AppController(
 
     fun go(s: Screen) {
         error = null
-        if (s !is Screen.Settings || s.section != SettingsSection.LIGHTNING) {
+        // A Lightning admin hop (add/rename/remove/multiplier) leaves the authorized settings session intact:
+        // it returns to Settings(LIGHTNING) right after the PIN+bio confirmation. Clearing the flag here made the
+        // still-composed settings screen re-issue openLightningSettings() mid-transition, silently replacing the
+        // pending purpose (the “asks PIN+biometrics forever and never saves” loop).
+        val lightningAdminHop = s is Screen.Authorize && s.purpose.isLightningAdminPurpose()
+        if (!lightningAdminHop && (s !is Screen.Settings || s.section != SettingsSection.LIGHTNING)) {
             lightningSettingsAuthorized = false
         }
         if (s is Screen.Authorize || s is Screen.Lock) bioAutoPrompted = false
@@ -594,8 +615,17 @@ class AppController(
         if (now - lastInteraction >= idleLockMinutes * 60_000L) { lockNow(); touch() }
     }
 
-    fun onPause() { foreground = false; lockForBackground() }
-    fun onStop() { foreground = false; lockForBackground() }
+    fun onPause() { foreground = false; if (!authPromptActive) lockForBackground() }
+    fun onStop() { foreground = false; if (!authPromptActive) lockForBackground() }
+
+    /** True while the app's own BiometricPrompt is on screen. On some ROMs the system prompt pauses the
+     *  activity; that is not a user departure, so the in-flight authorization is not invalidated. */
+    @Volatile var authPromptActive = false
+        internal set
+
+    /** Called by the activity when its biometric prompt ends: if the app is no longer in the foreground
+     *  (user left while the prompt was up), the vault locks now — never stays unlocked in the background. */
+    fun authPromptEnded() { if (!foreground && !authPromptActive) lockForBackground() }
     fun onStart() {
         if (locked) refreshBiometric()
         foreground = true
@@ -794,6 +824,9 @@ class AppController(
                     is UnlockResult.Success -> {
                         if (requestEpoch != lifecycleEpoch) {
                             r.session.close()
+                            // A lock happened mid-confirmation (e.g. the app went to the background). The user
+                            // already typed PIN+bio and deserves a clear reason instead of silence.
+                            if (purpose != null) error = "Sessão encerrada por segurança. Confirme de novo."
                             return@launchOp
                         }
                         lockMessage = null; lockoutMs = 0
@@ -925,7 +958,8 @@ class AppController(
                 s.close()
                 var opError: String? = null
                 try {
-                    chain.applyAddLightningAddress(purpose.address, purpose.label)
+                    chain.applyAddLightningAddress(purpose.address, purpose.label, purpose.networkMs)
+                    pendingLightningForm = null
                 } catch (e: ChainModel.UserError) {
                     opError = e.message
                 } catch (e: Exception) {

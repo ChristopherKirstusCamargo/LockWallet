@@ -6,7 +6,7 @@
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão no código (`main`)** | `5.5.0` (`versionCode 26`) |
+| **Versão no código (`main`)** | `5.6.0` (`versionCode 27`) |
 | **Release oficial publicada** | [Lock Wallet `v5.5.0` (`versionCode 26`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) — APK assinado SHA-256 `ee7cfe9cf5a468d894f994879521eb9dee56c404e9b57e8917d1c0fad46510a3` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
@@ -132,10 +132,10 @@ python3 -m pip install --user -r tools/requirements-security.txt
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 ./gradlew ciCheck
-./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.5.0 -o LockWallet-5.5.0.cdx.json
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.6.0 -o LockWallet-5.6.0.cdx.json
 ```
 
-- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.5.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
+- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.6.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
 ---
 

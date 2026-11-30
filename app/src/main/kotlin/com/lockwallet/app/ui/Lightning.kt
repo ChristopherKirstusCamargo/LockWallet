@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockwallet.app.AppController
 import com.lockwallet.app.Loadable
+import com.lockwallet.app.Screen
+import com.lockwallet.app.SettingsSection
 import com.lockwallet.app.Tab
 import com.lockwallet.app.policy.LightningPolicy
 import com.lockwallet.core.solana.Amounts
@@ -166,7 +168,13 @@ private fun LightningFeeSelectorAndBreakdown(
 @Composable
 fun LightningSettingsScreen(c: AppController) {
     if (!c.lightningSettingsAuthorized) {
-        LaunchedEffect(Unit) { c.openLightningSettings() }
+        LaunchedEffect(Unit) {
+            // Only re-request authorization when this screen really is the active destination. Firing while a
+            // navigation to an Authorize purpose (add/rename/remove/multiplier) is in flight used to replace the
+            // pending purpose with OpenLightningSettings: the PIN then re-opened settings and the address was
+            // never saved — the “PIN + biometrics loop” reported on device.
+            if (c.screen == Screen.Settings(SettingsSection.LIGHTNING)) c.openLightningSettings()
+        }
         return
     }
     @Suppress("UNUSED_VARIABLE") val lv = c.chain.lightningVersion
@@ -177,8 +185,10 @@ fun LightningSettingsScreen(c: AppController) {
     val v = valuation(c)
     val sheets = LocalSheets.current
 
-    var label by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
+    // A failed save after authentication restores what was typed instead of wiping the form.
+    val savedForm = c.pendingLightningForm
+    var label by remember { mutableStateOf(savedForm?.second ?: "") }
+    var address by remember { mutableStateOf(savedForm?.first ?: "") }
     var cooldownMs by remember { mutableLongStateOf(c.chain.lightningRemainingCooldownMs()) }
 
     LaunchedEffect(lv, addresses.firstOrNull()?.address) {
@@ -602,7 +612,7 @@ fun LightningSendScreen(c: AppController) {
                     Icon(Ic.SHIELD, C.text, 18.dp)
                     Label(tr("Verified destination · ${entry.label}", "核验目标地址 · ${entry.label}", "सत्यापित पता · ${entry.label}", "Destino verificado · ${entry.label}", "الوجهة الموثقة · ${entry.label}", "Destination vérifiée · ${entry.label}", "যাচাইকৃত গন্তব্য · ${entry.label}", "Destino verificado · ${entry.label}", "Tujuan terverifikasi · ${entry.label}", "تصدیق شدہ منزل · ${entry.label}"))
                 }
-                Mono(groupedAddress(entry.address), C.text, 13, Modifier.fillMaxWidth())
+                GroupedAddressLines(entry.address)
             }
         }
 
@@ -617,7 +627,7 @@ fun LightningSendScreen(c: AppController) {
             onMax = null,
         )
 
-        Group(tr("Lightning priority", "闪电优先倍率", "त्वरित प्राथमिकता", "Prioridade Relâmpago".let { tr("Lightning priority", "闪电优先倍率", "त्वरित प्राथमिकता", "Prioridad Relámpago", "أولوية الإرسال السريع", "Priorité Éclair", "লাইটনিং অগ্রাধিকার", "Prioridade Relâmpago", "Prioritas Kilat", "لائٹننگ ترجیح") }, "أولوية الإرسال السريع", "Priorité Éclair", "লাইটনিং অগ্রাধিকার", "Prioridade Relâmpago", "Prioritas Kilat", "لائٹننگ ترجیح")) {
+        Group(tr("Lightning priority", "闪电优先倍率", "त्वरित प्राथमिकता", "Prioridad Relámpago", "أولوية الإرسال السريع", "Priorité Éclair", "লাইটনিং অগ্রাধিকার", "Prioridade Relâmpago", "Prioritas Kilat", "لائٹننگ ترجیح")) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 LightningFeeSelectorAndBreakdown(
                     selectedMultiplier = multiplier,

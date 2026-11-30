@@ -299,7 +299,16 @@ fun PillButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = t
         .pressable(enabled) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(horizontal = 22.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, fg, 20.dp); Spacer(Modifier.width(8.dp)) }
-        Text(text, color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
+        // Shrinks first and only then wraps to a second line, so long CTAs (e.g. “Configurar endereços
+        // confiáveis”) never clip on small phones with large fonts.
+        androidx.compose.foundation.text.BasicText(
+            text,
+            style = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 21.sp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 12.5.sp, maxFontSize = 17.sp, stepSize = 0.5.sp),
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
     }
 }
 
@@ -327,7 +336,15 @@ fun Chip(text: String, modifier: Modifier = Modifier, icon: Ic? = null, inverted
         .then(if (onClick != null) Modifier.pressable { onClick() } else Modifier).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, fg, 14.dp); Spacer(Modifier.width(5.dp)) }
-        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Shrinks before truncating so status pills like “AUTORIZAÇÃO NECESSÁRIA” survive large font scales.
+        androidx.compose.foundation.text.BasicText(
+            text,
+            style = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.5.sp, maxFontSize = 13.sp, stepSize = 0.5.sp),
+        )
     }
 }
 
@@ -911,6 +928,21 @@ fun shortAddress(a: String) = if (a.length > 10) a.take(4) + "…" + a.takeLast(
 
 /** Full address in groups of 4 so a human can actually compare it character by character. */
 fun groupedAddress(a: String) = a.chunked(4).joinToString(" ")
+
+/** Long addresses as two balanced grouped lines (22+22 chars for a canonical key), so verification never
+ *  ends with a lone orphan chunk on the last line at any width. */
+fun groupedAddressLines(a: String): List<String> {
+    if (a.length <= 24) return listOf(groupedAddress(a))
+    val mid = (a.length + 1) / 2
+    return listOf(a.take(mid).chunked(4).joinToString(" "), a.drop(mid).chunked(4).joinToString(" "))
+}
+
+/** Mono address block rendered as balanced lines (no mid-number wrap, no orphan group). */
+@Composable
+fun GroupedAddressLines(a: String, color: Color = C.text, size: Int = 13) =
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        groupedAddressLines(a).forEach { Mono(it, color, size, Modifier.fillMaxWidth()) }
+    }
 
 /** Monogram avatar with an optional locally stored profile photo. */
 @Composable

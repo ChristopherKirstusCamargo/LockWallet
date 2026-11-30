@@ -152,13 +152,18 @@ fun StakeNew(c: AppController) {
         if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = amount.isNotBlank() && picked != null, tag = "review") { c.chain.reviewStakeCreate(amount, picked!!) }
     }) {
         val bal = c.chain.balance.valueOrNull()
+        LaunchedEffect(Unit) { c.chain.safely { c.chain.refreshStakeMinimum() } }
         AmountEntry(
             amount, { amount = it }, "SOL", "stake-amount",
             fiatHint = if (c.hideBalance) "Disponível: •••• SOL" else bal?.let { "Disponível: ${Fmt.sol(it)} SOL" },
             onMax = null,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) { Label("Mínimo", modifier = Modifier.weight(1f)); HelpIcon(Help.MIN_STAKE, 16.dp) }
-        Row(verticalAlignment = Alignment.CenterVertically) { Label("Recomendados", modifier = Modifier.weight(1f)); HelpIcon(Help.CURATED_ORDER, 16.dp); HelpIcon(Help.CURATED, 16.dp) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Mínimo", modifier = Modifier.weight(1f))
+            c.chain.stakeMinimumLamports?.let { Text("${Fmt.sol(it)} SOL", color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+            HelpIcon(Help.MIN_STAKE, 16.dp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) { Label("Recomendados", modifier = Modifier.weight(1f)); HelpIcon(Help.CURATED_ORDER, 16.dp) }
         val vs = c.chain.validators
         when {
             curated.isNotEmpty() -> {

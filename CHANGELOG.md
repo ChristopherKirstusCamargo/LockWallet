@@ -2,6 +2,26 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.6.0] — 2026-11-30 — Envio Relâmpago funcionando e revisão de layout em todas as telas (versionCode 27)
+
+### Correção funcional — Envio Relâmpago (o “loop de PIN + biometria que nunca salva”)
+- **Corrida de navegação no cadastro de endereços confiáveis corrigida (`LightningSettingsScreen` / `AppController.go`):** ao tocar “+ Adicionar endereço”, a tela de configurações ainda composta via `go()` zerava `lightningSettingsAuthorized` e o guarda automático reemitia `openLightningSettings()` no meio da transição, **substituindo silenciosamente o propósito `AddLightningAddress` por `OpenLightningSettings`**. O usuário digitava PIN + biometria, a carteira apenas reabria as configurações e o endereço nunca era salvo — indefinidamente. Agora: (a) o hop de autorização administrativa do Envio Relâmpago preserva a sessão de configurações autorizada; (b) o guarda só reautentica quando `Settings(LIGHTNING)` é realmente o destino ativo; (c) a mesma garantia vale para renomear, remover e alterar multiplicador.
+- **Salvar sobrevive a RPC instável:** `applyAddLightningAddress` agora reutiliza o horário de rede duplo-endpoint validado no momento do pedido (carregado no próprio `AuthPurpose.AddLightningAddress`) quando a segunda cotação falha (rate-limit em RPCs públicos), em vez de descartar toda a autenticação do usuário. A âncora monotônica continua sendo capturada no instante do salvamento, então o intervalo de 1 h nunca encurta.
+- **Formulário preservado em falha:** endereço e identificação digitados são restaurados na tela quando o salvamento falha após o PIN (antes o formulário voltava vazio); limpos apenas no sucesso.
+- **Persistência fora da main thread:** a gravação do `lightning-policy.json` (I/O + MAC Keystore + fsync) roda agora em `Dispatchers.IO`.
+- **Feedback em vez de silêncio:** se a sessão expirar no meio da confirmação (app em segundo plano), o usuário vê “Sessão encerrada por segurança. Confirme de novo.” em vez de nada acontecer.
+- **Ciclo de vida endurecido no prompt biométrico (`MainActivity` / `AppController`):** `authPromptActive` impede que um pause do ROM durante o prompt do sistema invalide a autorização em andamento; se o usuário sair do app com o prompt aberto, o cofre tranca assim que o prompt encerra (nunca permanece desbloqueado em segundo plano).
+- **Regressões cobertas por testes:** `LightningAuthFlowRegressionTest` (4 testes) reproduz o bug original (falha no código antigo, passa no corrigido), protege renomear/remover e valida o fallback de horário de rede e a preservação do formulário.
+
+### Revisão de layout em todas as telas (design language preservado)
+- **Linhas de detalhe (`DetailLine`) nunca mais quebram números:** rótulo encolhe (10–15 sp) em vez de truncar; valor permanece em uma única linha alinhada à direita (9–15 sp) em vez de quebrar “0,000” / “05 SOL” no meio do número — afeta taxas do Envio Relâmpago, revisão de envio, stake e status de transação.
+- **Endereço completo em duas linhas equilibradas (22+22):** `GroupedAddressLines` substitui o bloco único de 44 caracteres nas telas de revisão e no cartão de destino verificado do Envio Relâmpago — sem grupo órfão na última linha, facilitando a conferência humana.
+- **Pílulas de status e botões primários sobrevivem a fontes grandes:** `Chip` encolhe o texto (9,5–13 sp) antes de elipsar (“AUTORIZAÇÃO NECESSÁRIA” inteira em 320 dp + 1,3×); `PillButton` encolhe primeiro e só então usa a segunda linha (“Configurar endereços confiáveis” sem cortes).
+- **Saldo do cartão de origem aceita duas linhas** (“2,00 SOL disponíveis” sem “dis…” em telas pequenas).
+- **Stake (`Novo stake`):** o mínimo de delegação real da rede (exibido ao lado de “Mínimo”) passa a ser carregado via `getStakeMinimumDelegation`; removido o ícone de ajuda duplicado em “Recomendados”.
+- **Código limpo:** removido artefato de merge na chamada `tr()` do grupo “Prioridade Relâmpago” em `Lightning.kt`.
+- **Simulação visual completa:** `LayoutSimulationTest` / `LayoutStressTest` renderizam 58 capturas reais (360 dp e 320 dp + fonte 1,3×, tema claro/escuro, telas roladas) para revisão de design contínua; todas as telas passaram por inspeção visual assistida.
+
 ## [5.5.0] — 2026-11-30 — remediação adversarial R1–R7, atualizador em segundo plano e maturidade de CI (versionCode 26)
 
 ### Segurança e criptografia aplicada

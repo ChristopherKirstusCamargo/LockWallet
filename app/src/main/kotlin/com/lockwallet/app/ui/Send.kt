@@ -174,7 +174,7 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
                     Text(name.take(14), color = C.dim, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Text(balance ?: "Carregando saldo…", color = C.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(balance ?: "Carregando saldo…", color = C.dim, fontSize = 13.sp, maxLines = 2, lineHeight = 17.sp, overflow = TextOverflow.Ellipsis)
         }
         if (subtitle != null) {
             Spacer(Modifier.width(8.dp))
@@ -402,7 +402,7 @@ fun Review(c: AppController) {
                     Label(if (pt.intent.kind == TxKind.STAKE_CREATE) "Validador" else "Para", modifier = Modifier.weight(1f))
                     HelpIcon(if (pt.intent.kind == TxKind.STAKE_CREATE) Help.VALIDATOR else Help.FIRST_SEND, 16.dp)
                 }
-                Mono(groupedAddress(cp), C.text, 16)
+                GroupedAddressLines(cp, C.text, 16)
             }
             val tail = info.confirmSuffix
             if (tail != null && pt.signable) Card {
@@ -468,9 +468,29 @@ private fun Modifier.androidxRotate(deg: Float) = this.rotate(deg)
 @Composable
 fun DetailLine(k: String, v: String, help: HelpTopic? = null) =
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(k, color = C.dim, fontSize = 15.sp); if (help != null) HelpIcon(help, 14.dp)
-        Spacer(Modifier.weight(1f))
-        Text(v, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End, modifier = Modifier.padding(start = 12.dp))
+        // Key shrinks (never truncates mid-word) and only ellipsizes as a last resort.
+        androidx.compose.foundation.text.BasicText(
+            k,
+            Modifier.weight(1.15f),
+            style = androidx.compose.ui.text.TextStyle(color = C.dim, fontSize = 15.sp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp, stepSize = 0.5.sp),
+        )
+        if (help != null) HelpIcon(help, 14.dp)
+        Spacer(Modifier.width(10.dp))
+        // Value always stays on ONE line, flush right: it shrinks first and only ellipsizes as a last
+        // resort — decimal values and units ("0,00000015 SOL") must never split across lines.
+        androidx.compose.foundation.text.BasicText(
+            v,
+            Modifier.weight(0.85f),
+            style = androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 15.sp, stepSize = 0.5.sp),
+        )
     }
 
 /** Custom check row (spring tick). */

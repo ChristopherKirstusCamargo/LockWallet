@@ -839,6 +839,15 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         return lightningPolicy.remainingCooldownMs(netMs, clk.bootCount(), clk.elapsedRealtimeMs())
     }
 
+    /** Stake protocol minimum (getStakeMinimumDelegation), cached for the stake screens; null while unknown/offline. */
+    var stakeMinimumLamports by mutableStateOf<Long?>(null)
+        private set
+
+    suspend fun refreshStakeMinimum() {
+        if (stakeMinimumLamports != null) return
+        runCatching { net { reader.minimumDelegation() } }.getOrNull()?.let { stakeMinimumLamports = it }
+    }
+
     suspend fun refreshLightningCooldownClock() {
         fetchNetworkTimeOrNull()
         lightningVersion++
@@ -854,7 +863,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
     }
 
-    suspend fun validateNewLightningAddress(rawAddress: String, rawLabel: String) {
+    /** Returns the dual-endpoint verified network time (epoch ms) on success; used as the cooldown anchor
+     *  fallback captured at request time so the post-auth save survives transient RPC failures. */
+    suspend fun validateNewLightningAddress(rawAddress: String, rawLabel: String): Long {
         if (lightningPolicy.isTampered()) throw UserError("Armazenamento do Envio Relâmpago inválido.")
         val w = wallet() ?: throw UserError(S.NO_WALLET)
         val clean = rawAddress.trim()
@@ -871,16 +882,26 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (rem > 0L) {
             throw UserError("Aguarde ${com.lockwallet.app.policy.LightningPolicy.formatRemaining(rem)} para cadastrar um novo endereço confiável.")
         }
+        return netNow
     }
 
-    internal suspend fun applyAddLightningAddress(rawAddress: String, rawLabel: String) {
+    /** Registers the address after PIN+bio authorization. [fallbackNetworkMs] is the verified network time
+     *  captured when the request was validated: if the fresh dual-endpoint quote fails right now (public
+     *  RPCs rate-limit easily), the save still anchors to a verified time instead of discarding the user's
+     *  authentication. The monotonic anchor is always taken now, so the effective cooldown never shortens. */
+    internal suspend fun applyAddLightningAddress(rawAddress: String, rawLabel: String, fallbackNetworkMs: Long = 0L) {
         val w = wallet() ?: throw UserError(S.NO_WALLET)
         val key = SolanaPublicKey.fromBase58OrNull(rawAddress.trim()) ?: throw UserError(S.BAD_ADDRESS)
         if (key == w.address) throw UserError(S.SELF_SEND)
-        val netNow = policyNow()
+        val netNow = try {
+            policyNow()
+        } catch (e: UserError) {
+            if (fallbackNetworkMs > 0L) fallbackNetworkMs else throw e
+        }
         val clk = c.provider.attemptClock()
         try {
-            lightningPolicy.addTrustedAddress(key.toBase58(), rawLabel, netNow, clk.bootCount(), clk.elapsedRealtimeMs())
+            // Disk write + Keystore MAC + fsync stay off the main thread (net = Dispatchers.IO).
+            net { lightningPolicy.addTrustedAddress(key.toBase58(), rawLabel, netNow, clk.bootCount(), clk.elapsedRealtimeMs()) }
             lightningVersion++
         } catch (e: IllegalArgumentException) {
             throw UserError(e.message ?: S.BAD_ADDRESS)

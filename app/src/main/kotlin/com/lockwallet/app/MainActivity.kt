@@ -239,26 +239,36 @@ open class MainActivity : FragmentActivity() {
         title: String,
         subtitle: String,
         description: String?,
-    ): Boolean = suspendCancellableCoroutine { cont ->
-        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                if (cont.isActive) cont.resume(result.cryptoObject?.cipher != null)
+    ): Boolean = try {
+        // The system prompt may pause the activity on some ROMs; that is not a user leaving the app.
+        if (::controller.isInitialized) controller.authPromptActive = true
+        suspendCancellableCoroutine { cont ->
+            val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (cont.isActive) cont.resume(result.cryptoObject?.cipher != null)
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            })
+            val builder = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(BIOMETRIC_STRONG)
+                .setNegativeButtonText(S.USE_PIN)
+                .setConfirmationRequired(true)
+            if (!description.isNullOrBlank()) {
+                builder.setDescription(description)
             }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                if (cont.isActive) cont.resume(false)
-            }
-        })
-        val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setAllowedAuthenticators(BIOMETRIC_STRONG)
-            .setNegativeButtonText(S.USE_PIN)
-            .setConfirmationRequired(true)
-        if (!description.isNullOrBlank()) {
-            builder.setDescription(description)
+            prompt.authenticate(builder.build(), BiometricPrompt.CryptoObject(cipher))
+            cont.invokeOnCancellation { prompt.cancelAuthentication() }
         }
-        prompt.authenticate(builder.build(), BiometricPrompt.CryptoObject(cipher))
-        cont.invokeOnCancellation { prompt.cancelAuthentication() }
+    } finally {
+        if (::controller.isInitialized) {
+            controller.authPromptActive = false
+            // Left the app while the prompt was up: lock now so the vault never stays unlocked off-screen.
+            controller.authPromptEnded()
+        }
     }
 
     /**

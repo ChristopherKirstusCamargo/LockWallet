@@ -290,7 +290,9 @@ class MainUiTest {
         rule.runOnUiThread { c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,5", false) }
         waitFor { c.screen == Screen.Review && !c.busy }
         rule.onNodeWithText("Taxa de rede").performScrollTo().assertExists()
-        rule.onNodeWithText("GcXb fQ5y Y3ux CyBN DPBb R5Fj umHf 89E7 YHXu ULfG DBBv").assertExists()
+        // The full destination is rendered as two balanced grouped lines (no orphan chunk on the last line).
+        rule.onNodeWithText("GcXb fQ5y Y3ux CyBN DPBb R5").assertExists()
+        rule.onNodeWithText("Fjum Hf89 E7YH XuUL fGDB Bv").assertExists()
         rule.onNodeWithTag("sign").assertIsNotEnabled()
         // New address: the review asks for its last 4 characters instead of a tick box.
         rule.onNodeWithTag("ack").assertDoesNotExist()
