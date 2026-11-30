@@ -264,4 +264,178 @@ class NetworkTest {
         assertEquals(5_000_000L, degraded.value)
         org.junit.Assert.assertFalse(degraded.crossChecked)
     }
+
+    @Test fun r2ValidateResolvedHostRetainsMultiplePublicIpsAndBlocksPrivateOrReboundIps() {
+        fun ip(raw: String) = java.net.InetAddress.getByName(raw)
+        var currentRecords = listOf(ip("1.1.1.1"), ip("1.0.0.1"), ip("1.1.1.1"))
+        val transport = HttpsRpcTransport(dns = DnsResolver { currentRecords })
+
+        // Deduplicates while preserving ordered failover IPs.
+        val initial = transport.validateResolvedHost("https://rpc.custom-node.example/v1")
+        assertEquals(listOf(ip("1.1.1.1"), ip("1.0.0.1")), initial)
+
+        // Partial rotation retains only the previously pinned intersection.
+        currentRecords = listOf(ip("1.0.0.1"), ip("9.9.9.9"))
+        val rotated = transport.validateResolvedHost("https://rpc.custom-node.example/v1")
+        assertEquals(listOf(ip("1.0.0.1")), rotated)
+
+        // Complete mid-session DNS swap to an unpinned public IP is rejected.
+        currentRecords = listOf(ip("8.8.8.8"))
+        try {
+            transport.validateResolvedHost("https://rpc.custom-node.example/v1")
+            fail("mid-session DNS swap should be rejected")
+        } catch (e: RpcException) {
+            assertEquals(RpcException.Kind.TRANSPORT, e.kind)
+        }
+
+        // Mixed public + private/loopback DNS answers are always rejected fail-closed.
+        transport.clearPinnedHosts()
+        for (poisoned in listOf(
+            listOf(ip("1.1.1.1"), ip("127.0.0.1")),
+            listOf(ip("1.1.1.1"), ip("192.168.1.50")),
+            listOf(ip("169.254.169.254")),
+            emptyList(),
+        )) {
+            currentRecords = poisoned
+            try {
+                transport.validateResolvedHost("https://rpc.custom-node.example/v1")
+                fail("poisoned DNS answer $poisoned should be rejected")
+            } catch (e: RpcException) {
+                assertEquals(RpcException.Kind.TRANSPORT, e.kind)
+            }
+        }
+    }
+
+    @Test fun r2PinnedIpSslSocketFactoryEnforcesIpSetSocketStateSniAndHostnameVerification() {
+        fun ip(raw: String) = java.net.InetAddress.getByName(raw)
+        val approved = listOf(ip("1.1.1.1"), ip("1.0.0.1"))
+
+        // Constructor refuses empty or disallowed IPs up front.
+        assertTrue(runCatching {
+            PinnedIpSslSocketFactory(
+                delegate = javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory(),
+                sniHost = "rpc.example.com",
+                approvedAddresses = listOf(ip("127.0.0.1")),
+                connectTimeoutMs = 2_000,
+            )
+        }.isFailure)
+
+        val dummySession = java.lang.reflect.Proxy.newProxyInstance(
+            javax.net.ssl.SSLSession::class.java.classLoader,
+            arrayOf(javax.net.ssl.SSLSession::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "isValid" -> true
+                "getProtocol" -> "TLSv1.3"
+                "getCipherSuite" -> "TLS_AES_256_GCM_SHA384"
+                else -> null
+            }
+        } as javax.net.ssl.SSLSession
+
+        class FakeConnectedSocket(
+            private val remoteIp: java.net.InetAddress,
+            private val connectedFlag: Boolean = true,
+            var closedFlag: Boolean = false,
+        ) : java.net.Socket() {
+            override fun isConnected(): Boolean = connectedFlag
+            override fun isClosed(): Boolean = closedFlag
+            override fun close() { closedFlag = true }
+            override fun getRemoteSocketAddress(): java.net.SocketAddress = java.net.InetSocketAddress(remoteIp, 443)
+            override fun getInetAddress(): java.net.InetAddress = remoteIp
+            override fun getPort(): Int = 443
+        }
+
+        class FakeSslSocket : javax.net.ssl.SSLSocket() {
+            var handshakeStarted = false
+            var closedFlag = false
+            private var sslParams = javax.net.ssl.SSLParameters()
+            override fun getSSLParameters(): javax.net.ssl.SSLParameters = sslParams
+            override fun setSSLParameters(params: javax.net.ssl.SSLParameters) { sslParams = params }
+            override fun startHandshake() { handshakeStarted = true }
+            override fun close() { closedFlag = true }
+            override fun isClosed(): Boolean = closedFlag
+            override fun getSession(): javax.net.ssl.SSLSession = dummySession
+            override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+            override fun getEnabledCipherSuites(): Array<String> = emptyArray()
+            override fun setEnabledCipherSuites(suites: Array<String>?) {}
+            override fun getSupportedProtocols(): Array<String> = arrayOf("TLSv1.3")
+            override fun getEnabledProtocols(): Array<String> = arrayOf("TLSv1.3")
+            override fun setEnabledProtocols(protocols: Array<String>?) {}
+            override fun addHandshakeCompletedListener(listener: javax.net.ssl.HandshakeCompletedListener?) {}
+            override fun removeHandshakeCompletedListener(listener: javax.net.ssl.HandshakeCompletedListener?) {}
+            override fun setUseClientMode(mode: Boolean) {}
+            override fun getUseClientMode(): Boolean = true
+            override fun setNeedClientAuth(need: Boolean) {}
+            override fun getNeedClientAuth(): Boolean = false
+            override fun setWantClientAuth(want: Boolean) {}
+            override fun getWantClientAuth(): Boolean = false
+            override fun setEnableSessionCreation(flag: Boolean) {}
+            override fun getEnableSessionCreation(): Boolean = true
+        }
+
+        var lastSsl: FakeSslSocket? = null
+        val fakeDelegate = object : javax.net.ssl.SSLSocketFactory() {
+            override fun getDefaultCipherSuites(): Array<String> = emptyArray()
+            override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+            override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket =
+                FakeSslSocket().also { lastSsl = it }
+            override fun createSocket(host: String?, port: Int): java.net.Socket = throw UnsupportedOperationException()
+            override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int): java.net.Socket =
+                throw UnsupportedOperationException()
+            override fun createSocket(host: java.net.InetAddress?, port: Int): java.net.Socket = throw UnsupportedOperationException()
+            override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int): java.net.Socket =
+                throw UnsupportedOperationException()
+        }
+
+        var acceptCertHostname = true
+        val factory = PinnedIpSslSocketFactory(
+            delegate = fakeDelegate,
+            sniHost = "rpc.example.com",
+            approvedAddresses = approved,
+            connectTimeoutMs = 2_000,
+            hostnameVerifier = javax.net.ssl.HostnameVerifier { host, _ -> acceptCertHostname && host == "rpc.example.com" },
+        )
+
+        // 1) Unconnected createSocket() is unconditionally blocked.
+        assertTrue(runCatching { factory.createSocket() }.exceptionOrNull() is java.io.IOException)
+
+        // 2) Unconnected or closed underlying sockets are rejected.
+        val unconnected = FakeConnectedSocket(ip("1.1.1.1"), connectedFlag = false)
+        assertTrue(runCatching { factory.createSocket(unconnected, "rpc.example.com", 443, true) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(unconnected.closedFlag)
+
+        val alreadyClosed = FakeConnectedSocket(ip("1.1.1.1"), connectedFlag = true, closedFlag = true)
+        assertTrue(runCatching { factory.createSocket(alreadyClosed, "rpc.example.com", 443, true) }.exceptionOrNull() is java.io.IOException)
+
+        // 3) Socket connected to unapproved public IP or private IP is rejected and closed (blocks HttpsURLConnection DNS-rebinding bypass!).
+        val reboundPublic = FakeConnectedSocket(ip("9.9.9.9"))
+        assertTrue(runCatching { factory.createSocket(reboundPublic, "rpc.example.com", 443, true) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(reboundPublic.closedFlag)
+
+        val reboundPrivate = FakeConnectedSocket(ip("127.0.0.1"))
+        assertTrue(runCatching { factory.createSocket(reboundPrivate, "rpc.example.com", 443, true) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(reboundPrivate.closedFlag)
+
+        // 4) InetAddress overload with unapproved IP fails immediately before TCP connect.
+        assertTrue(runCatching { factory.createSocket(ip("8.8.8.8"), 443) }.exceptionOrNull() is java.io.IOException)
+
+        // 5) Host mismatch on wrapper overload is rejected and closes underlying socket.
+        val wrongHostSock = FakeConnectedSocket(ip("1.1.1.1"))
+        assertTrue(runCatching { factory.createSocket(wrongHostSock, "attacker.example.com", 443, true) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(wrongHostSock.closedFlag)
+
+        // 6) Approved IP + matching host enforces HTTPS endpoint ID, SNI, handshake, and HostnameVerifier.
+        val validRaw = FakeConnectedSocket(ip("1.1.1.1"))
+        val tlsSock = factory.createSocket(validRaw, "rpc.example.com", 443, true) as FakeSslSocket
+        assertTrue(tlsSock.handshakeStarted)
+        assertEquals("HTTPS", tlsSock.sslParameters.endpointIdentificationAlgorithm)
+        assertEquals(listOf(javax.net.ssl.SNIHostName("rpc.example.com")), tlsSock.sslParameters.serverNames)
+
+        // 7) Certificate / hostname verification failure aborts and closes the TLS socket.
+        acceptCertHostname = false
+        val badCertRaw = FakeConnectedSocket(ip("1.0.0.1"))
+        val err = runCatching { factory.createSocket(badCertRaw, "rpc.example.com", 443, true) }.exceptionOrNull()
+        assertTrue(err is javax.net.ssl.SSLPeerUnverifiedException)
+        assertTrue(lastSsl!!.closedFlag)
+    }
 }

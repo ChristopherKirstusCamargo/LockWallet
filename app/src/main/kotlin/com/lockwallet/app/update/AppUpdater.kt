@@ -1,13 +1,26 @@
 package com.lockwallet.app.update
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lockwallet.app.ui.tr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -16,25 +29,38 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Cryptographically verified self-updater against the official GitHub repository.
+ * Private, non-exported BroadcastReceiver (`android:exported="false"`) dedicated exclusively to
+ * Android [PackageInstaller] session status callbacks (R1 / R7).
+ */
+class UpdateStatusReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        AppUpdater.handleInstallerBroadcast(context, intent)
+    }
+}
+
+/**
+ * Cryptographically verified self-updater against the official GitHub repository, with
+ * Play Store-style background progress and hardened private installer callback routing (R1 / R7).
  *
  * Security model:
  *  1. Strict HTTPS + pinned GitHub hosts (`api.github.com`, `github.com`,
  *     `objects.githubusercontent.com`, `release-assets.githubusercontent.com`),
  *     with manual redirect checking so redirects cannot escape the pinned host set.
  *  2. SHA-256 verification of the downloaded APK against `LockWallet.apk.sha256`
- *     using constant-time comparison (`MessageDigest.isEqual`).
- *  3. Anti-downgrade check (`archiveVersionCode > installedVersionCode`) and exact
- *     package-name pinning (`com.lockwallet.app`).
+ *     using constant-time comparison (`MessageDigest.isEqual`), re-verified while streaming
+ *     into `PackageInstaller.Session` (zero TOCTOU).
+ *  3. Anti-downgrade check (`archiveVersionCode > installedVersionCode`), single-signer enforcement,
+ *     and exact package-name pinning (`com.lockwallet.app`).
  *  4. Signing-certificate pinning: the downloaded APK's signing certificate SHA-256
- *     must match the currently installed app's signing certificate SHA-256 in
- *     constant time (`MessageDigest.isEqual`). Because the maintainer stores the
- *     release signing key offline (never in GitHub or CI), even a compromised GitHub
- *     release without the maintainer's key is rejected before installation.
- *  5. Streams the verified APK directly to `PackageInstaller.Session` without
- *     exporting any `FileProvider` or component, and deletes temp files in `finally`.
+ *     must match the currently installed app's signing certificate SHA-256 in constant time.
+ *  5. Private callback isolation (R1 / R7): `PackageInstaller.Session.commit()` targets the explicit,
+ *     non-exported [UpdateStatusReceiver] class (`Context.applicationContext`, never `context.javaClass`)
+ *     carrying a 128-bit per-session random token. Any confirmation `EXTRA_INTENT` is sanitized
+ *     (no URI grant flags, no ClipData, system-only activity resolution via `MATCH_SYSTEM_ONLY`).
  */
 object AppUpdater {
     const val REPO_OWNER = "ChristopherKirstusCamargo"
@@ -42,16 +68,92 @@ object AppUpdater {
     const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val APK_ASSET_NAME = "LockWallet.apk"
     const val SHA256_ASSET_NAME = "LockWallet.apk.sha256"
-    const val ACTION_UPDATE_STATUS = "com.lockwallet.app.UPDATE_INSTALL_STATUS"
+    const val ACTION_UPDATE_STATUS = "com.lockwallet.app.action.PACKAGE_UPDATE_STATUS"
+    internal const val EXTRA_SESSION_TOKEN = "com.lockwallet.app.extra.SESSION_TOKEN"
     const val MAX_JSON_BYTES = 512 * 1024
     const val MAX_SHA_BYTES = 4096
     const val MAX_APK_BYTES = 128L * 1024L * 1024L
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 25_000
     private const val MAX_REDIRECTS = 5
+    private const val SESSION_TTL_MS = 30L * 60_000L
+
+    private const val FORBIDDEN_URI_FLAGS: Int =
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val rng = SecureRandom()
+    @Volatile private var activeJob: Job? = null
+
+    internal data class ActiveSession(
+        val sessionId: Int,
+        val token: String,
+        val versionCode: Long,
+        val tagName: String,
+        val createdAtElapsedMs: Long,
+    )
+
+    private val activeSessions = ConcurrentHashMap<Int, ActiveSession>()
+
+    sealed interface Phase {
+        val progressFraction: Float? get() = null
+        val isRunningInBackground: Boolean get() = false
+
+        data object Idle : Phase
+        data object Checking : Phase {
+            override val progressFraction: Float = 0.06f
+            override val isRunningInBackground: Boolean = true
+        }
+        data class UpToDate(val installedCode: Long, val releaseTag: String) : Phase
+        data class Available(val release: ReleaseInfo, val installedCode: Long) : Phase
+        data class PermissionRequired(val release: ReleaseInfo) : Phase
+        data class Downloading(
+            val release: ReleaseInfo,
+            val bytesRead: Long,
+            val totalBytes: Long,
+        ) : Phase {
+            override val progressFraction: Float
+                get() = if (totalBytes > 0L) {
+                    (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) * 0.82f + 0.06f
+                } else 0.35f
+            override val isRunningInBackground: Boolean = true
+        }
+        data class Verifying(val release: ReleaseInfo) : Phase {
+            override val progressFraction: Float = 0.91f
+            override val isRunningInBackground: Boolean = true
+        }
+        data class Installing(val release: ReleaseInfo, val versionCode: Long) : Phase {
+            override val progressFraction: Float = 0.97f
+            override val isRunningInBackground: Boolean = true
+        }
+        data class AwaitingConfirmation(
+            val release: ReleaseInfo,
+            val versionCode: Long,
+            val confirmIntent: Intent,
+        ) : Phase {
+            override val progressFraction: Float = 0.99f
+        }
+        data class Installed(val tagName: String, val versionCode: Long) : Phase {
+            override val progressFraction: Float = 1f
+        }
+        data class Failed(val message: String, val release: ReleaseInfo? = null) : Phase
+    }
+
+    sealed interface BroadcastOutcome {
+        data object Accepted : BroadcastOutcome
+        data class LaunchedConfirmation(val intent: Intent) : BroadcastOutcome
+        data class Rejected(val reason: String) : BroadcastOutcome
+    }
+
+    /** Live Play Store-style background state observed by Settings / UpdateSheet. */
+    var phase by mutableStateOf<Phase>(Phase.Idle)
+        internal set
 
     /** Latest status reported back by Android's PackageInstaller callback. */
-    var latestInstallStatus by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var latestInstallStatus by mutableStateOf<String?>(null)
 
     val ALLOWED_HOSTS = setOf(
         "api.github.com",
@@ -85,6 +187,269 @@ object AppUpdater {
         ) : VerifyResult
 
         data class Rejected(val reason: String) : VerifyResult
+    }
+
+    /** Builds the explicit, package-pinned callback Intent targeting the private [UpdateStatusReceiver] (R7). */
+    internal fun buildStatusCallbackIntent(context: Context, sessionToken: String): Intent {
+        val appCtx = context.applicationContext ?: context
+        return Intent(appCtx, UpdateStatusReceiver::class.java)
+            .setAction(ACTION_UPDATE_STATUS)
+            .setPackage(appCtx.packageName)
+            .putExtra(EXTRA_SESSION_TOKEN, sessionToken)
+    }
+
+    internal fun registerSessionForTest(
+        sessionId: Int,
+        token: String,
+        versionCode: Long = 26L,
+        tagName: String = "v5.5.0",
+    ) {
+        activeSessions[sessionId] = ActiveSession(sessionId, token, versionCode, tagName, SystemClock.elapsedRealtime())
+    }
+
+    internal fun clearSessionsForTest() {
+        activeSessions.clear()
+        phase = Phase.Idle
+        latestInstallStatus = null
+    }
+
+    /**
+     * Validates and sanitizes the `EXTRA_INTENT` confirmation activity supplied by Android's
+     * [PackageInstaller] on `STATUS_PENDING_USER_ACTION` (R1).
+     *
+     * Rejects any intent carrying URI grant flags, ClipData, non-package/content data schemes,
+     * or resolving outside system-installed apps (`MATCH_SYSTEM_ONLY`).
+     */
+    internal fun sanitizeConfirmationIntent(context: Context, rawConfirm: Intent?): Intent? {
+        if (rawConfirm == null) return null
+        if ((rawConfirm.flags and FORBIDDEN_URI_FLAGS) != 0) return null
+        if (rawConfirm.clipData != null) return null
+        val scheme = rawConfirm.data?.scheme?.lowercase()
+        if (scheme != null && scheme != "package" && scheme != "content") return null
+
+        val pm = context.packageManager
+        @Suppress("DEPRECATION")
+        val resolved = pm.resolveActivity(rawConfirm, PackageManager.MATCH_SYSTEM_ONLY) ?: return null
+        val actInfo = resolved.activityInfo ?: return null
+        val appFlags = actInfo.applicationInfo?.flags ?: 0
+        val isSystem = (appFlags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+        if (!isSystem) return null
+        if (actInfo.packageName.isNullOrBlank() || actInfo.name.isNullOrBlank()) return null
+
+        return Intent(rawConfirm).apply {
+            component = ComponentName(actInfo.packageName, actInfo.name)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+    }
+
+    /** Processes callbacks arriving at the private [UpdateStatusReceiver] (R1). */
+    internal fun handleInstallerBroadcast(context: Context, intent: Intent?): BroadcastOutcome {
+        if (intent == null || intent.action != ACTION_UPDATE_STATUS) {
+            return BroadcastOutcome.Rejected("unexpected action")
+        }
+        val expectedComponent = ComponentName(context.packageName, UpdateStatusReceiver::class.java.name)
+        if (intent.component != null && intent.component != expectedComponent) {
+            return BroadcastOutcome.Rejected("unexpected component")
+        }
+        pruneExpiredSessions()
+        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val active = activeSessions[sessionId]
+            ?: return BroadcastOutcome.Rejected("unknown or expired session id")
+        val token = intent.getStringExtra(EXTRA_SESSION_TOKEN) ?: ""
+        if (!MessageDigest.isEqual(active.token.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))) {
+            return BroadcastOutcome.Rejected("session token mismatch")
+        }
+        val pkgName = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
+        if (!pkgName.isNullOrEmpty() && pkgName != context.packageName) {
+            return BroadcastOutcome.Rejected("package mismatch")
+        }
+
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
+        return when {
+            status == PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val rawConfirm = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+                val safeConfirm = sanitizeConfirmationIntent(context, rawConfirm)
+                if (safeConfirm == null) {
+                    activeSessions.remove(sessionId)
+                    val msg = tr(
+                        en = "Blocked invalid installer confirmation intent.",
+                        zh = "已拦截无效的系统安装确认请求。",
+                        hi = "अमान्य इंस्टॉलर पुष्टिकरण अनुरोध रोका गया।",
+                        es = "Se bloqueó una solicitud de confirmación inválida.",
+                        ar = "تم حظر طلب تأكيد تثبيت غير صالح.",
+                        fr = "Intention de confirmation d’installation invalide bloquée.",
+                        bn = "অবৈধ ইনস্টলার নিশ্চিতকরণ অনুরোধ ব্লক করা হয়েছে।",
+                        pt = "Intenção de confirmação inválida bloqueada por segurança.",
+                        id = "Permintaan konfirmasi penginstal tidak valid diblokir.",
+                        ur = "غیر معتبر انسٹالر تصدیقی درخواست بلاک کر دی گئی۔",
+                    )
+                    latestInstallStatus = msg
+                    phase = Phase.Failed(msg)
+                    BroadcastOutcome.Rejected("unsafe confirmation intent")
+                } else {
+                    val currentRel = (phase as? Phase.Installing)?.release
+                        ?: ReleaseInfo(active.tagName, "", "", null, "")
+                    phase = Phase.AwaitingConfirmation(currentRel, active.versionCode, safeConfirm)
+                    runCatching { context.startActivity(safeConfirm) }
+                    BroadcastOutcome.LaunchedConfirmation(safeConfirm)
+                }
+            }
+            status == PackageInstaller.STATUS_SUCCESS -> {
+                activeSessions.remove(sessionId)
+                val msg = tr(
+                    en = "Update installed successfully.",
+                    zh = "更新已成功安装。",
+                    hi = "अपडेट सफलतापूर्वक इंस्टॉल हो गया।",
+                    es = "Actualización instalada correctamente.",
+                    ar = "تم تثبيت التحديث بنجاح.",
+                    fr = "Mise à jour installée avec succès.",
+                    bn = "আপডেট সফলভাবে ইনস্টল হয়েছে।",
+                    pt = "Atualização concluída com sucesso.",
+                    id = "Pembaruan berhasil dipasang.",
+                    ur = "اپ ڈیٹ کامیابی سے انسٹال ہو گئی۔",
+                )
+                latestInstallStatus = msg
+                phase = Phase.Installed(active.tagName, active.versionCode)
+                BroadcastOutcome.Accepted
+            }
+            status >= PackageInstaller.STATUS_FAILURE -> {
+                activeSessions.remove(sessionId)
+                val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.take(120)
+                val base = tr(
+                    en = "Installation cancelled or refused by Android",
+                    zh = "安装已取消或被 Android 拒绝",
+                    hi = "इंस्टॉलेशन रद्द किया गया या Android द्वारा अस्वीकार किया गया",
+                    es = "Instalación cancelada o rechazada por Android",
+                    ar = "تم إلغاء التثبيت أو رفضه بواسطة Android",
+                    fr = "Installation annulée ou refusée par Android",
+                    bn = "ইনস্টলেশন বাতিল বা Android দ্বারা প্রত্যাখ্যাত হয়েছে",
+                    pt = "Instalação cancelada ou recusada pelo Android",
+                    id = "Pemasangan dibatalkan atau ditolak oleh Android",
+                    ur = "انسٹالیشن منسوخ کر دی گئی یا Android نے مسترد کر دی",
+                )
+                val msg = if (!detail.isNullOrBlank()) "$base ($detail)" else base
+                latestInstallStatus = msg
+                phase = Phase.Failed(msg)
+                BroadcastOutcome.Accepted
+            }
+            else -> BroadcastOutcome.Rejected("unhandled status $status")
+        }
+    }
+
+    private fun pruneExpiredSessions() {
+        val now = SystemClock.elapsedRealtime()
+        activeSessions.entries.removeIf { (_, s) -> now - s.createdAtElapsedMs > SESSION_TTL_MS }
+    }
+
+    /** Checks GitHub in the background without tying coroutine lifetime to any UI sheet. */
+    fun checkInBackground(context: Context) {
+        if (phase.isRunningInBackground) return
+        val appCtx = context.applicationContext ?: context
+        activeJob = bgScope.launch {
+            phase = Phase.Checking
+            latestInstallStatus = null
+            val installed = installedArchiveInfo(appCtx)
+            runCatching { fetchLatestRelease() }
+                .onSuccess { rel ->
+                    val currentTag = "v${com.lockwallet.app.BuildConfig.VERSION_NAME}"
+                    phase = if (installed != null && rel.tagName.equals(currentTag, ignoreCase = true)) {
+                        Phase.UpToDate(installed.longVersionCode, rel.tagName)
+                    } else {
+                        Phase.Available(rel, installed?.longVersionCode ?: 0L)
+                    }
+                }
+                .onFailure { err ->
+                    phase = Phase.Failed(
+                        err.message ?: tr(
+                            en = "Could not check updates right now.",
+                            zh = "当前无法查询更新。",
+                            hi = "अभी अपडेट की जाँच नहीं हो सकी।",
+                            es = "No se pudo consultar actualizaciones ahora.",
+                            ar = "تعذر التحقق من التحديثات الآن.",
+                            fr = "Impossible de vérifier les mises à jour.",
+                            bn = "এখন আপডেট দেখা যায়নি।",
+                            pt = "Não foi possível consultar atualizações agora.",
+                            id = "Gagal memeriksa pembaruan saat ini.",
+                            ur = "اس وقت اپ ڈیٹس چیک نہیں ہو سکیں۔",
+                        ),
+                    )
+                }
+        }
+    }
+
+    /**
+     * One-tap Play Store-style background update: fetches release metadata if needed, verifies
+     * install permission, streams APK download with live byte progress, verifies SHA-256 + RSA-4096
+     * certificate, and commits a `USER_ACTION_NOT_REQUIRED` session via [UpdateStatusReceiver].
+     */
+    fun startBackgroundUpdate(context: Context, knownRelease: ReleaseInfo? = null) {
+        if (phase.isRunningInBackground) return
+        val appCtx = context.applicationContext ?: context
+        activeJob = bgScope.launch {
+            latestInstallStatus = null
+            val rel = knownRelease ?: run {
+                phase = Phase.Checking
+                try {
+                    fetchLatestRelease()
+                } catch (e: Exception) {
+                    phase = Phase.Failed(e.message ?: "Falha ao consultar Release oficial.")
+                    return@launch
+                }
+            }
+            if (!appCtx.packageManager.canRequestPackageInstalls()) {
+                phase = Phase.PermissionRequired(rel)
+                return@launch
+            }
+            phase = Phase.Downloading(rel, 0L, 0L)
+            runCatching {
+                downloadVerifyAndInstall(
+                    context = appCtx,
+                    release = rel,
+                    onDownloadProgress = { read, total ->
+                        phase = Phase.Downloading(rel, read, total)
+                    },
+                    onStageVerifying = {
+                        phase = Phase.Verifying(rel)
+                    },
+                    onStageInstalling = { verCode ->
+                        phase = Phase.Installing(rel, verCode)
+                    },
+                )
+            }.onSuccess { vr ->
+                if (vr is VerifyResult.Rejected) {
+                    phase = Phase.Failed(vr.reason, rel)
+                }
+            }.onFailure { err ->
+                phase = Phase.Failed(
+                    err.message ?: tr(
+                        en = "Failed to download or verify update.",
+                        zh = "下载或验证更新失败。",
+                        hi = "अपडेट डाउनलोड या सत्यापित करने में विफल।",
+                        es = "Error al descargar o verificar actualización.",
+                        ar = "فشل تنزيل أو فحص التحديث.",
+                        fr = "Échec du téléchargement ou de la vérification.",
+                        bn = "ডাউনলোড বা যাচাই ব্যর্থ হয়েছে।",
+                        pt = "Falha ao baixar ou verificar atualização.",
+                        id = "Gagal mengunduh atau memverifikasi pembaruan.",
+                        ur = "اپ ڈیٹ ڈاؤن لوڈ یا تصدیق میں ناکامی۔",
+                    ),
+                    rel,
+                )
+            }
+        }
+    }
+
+    /** Automatically resumes a pending update once the user grants install-unknown-apps in Android Settings. */
+    fun resumeIfPermissionGranted(context: Context) {
+        val p = phase
+        if (p is Phase.PermissionRequired && context.packageManager.canRequestPackageInstalls()) {
+            startBackgroundUpdate(context, p.release)
+        }
     }
 
     /** Validates that [rawUrl] is HTTPS, has no userinfo/fragment, and points strictly to a pinned GitHub host. */
@@ -238,21 +603,29 @@ object AppUpdater {
      * Downloads, cryptographically verifies, and hands off an update APK to Android's [PackageInstaller].
      * Re-hashes the exact bytes written into the installer session (eliminating TOCTOU) and deletes temp files.
      */
-    fun downloadVerifyAndInstall(context: Context, release: ReleaseInfo): VerifyResult {
+    fun downloadVerifyAndInstall(
+        context: Context,
+        release: ReleaseInfo,
+        onDownloadProgress: ((bytesRead: Long, totalBytes: Long) -> Unit)? = null,
+        onStageVerifying: (() -> Unit)? = null,
+        onStageInstalling: ((versionCode: Long) -> Unit)? = null,
+    ): VerifyResult {
+        val appCtx = context.applicationContext ?: context
         latestInstallStatus = null
-        val installed = installedArchiveInfo(context)
+        val installed = installedArchiveInfo(appCtx)
             ?: return VerifyResult.Rejected("Não foi possível ler o certificado da instalação atual.")
         val expectedSha = release.expectedSha256Hex
             ?: return VerifyResult.Rejected("SHA-256 esperado ausente.")
         val expectedDigest = hexToBytes(expectedSha)
             ?: return VerifyResult.Rejected("Digest SHA-256 esperado inválido.")
-        val tmpDir = File(context.cacheDir, "updates").apply {
+        val tmpDir = File(appCtx.cacheDir, "updates").apply {
             mkdirs()
             listFiles()?.forEach { stale -> runCatching { stale.delete() } }
         }
         val tmpApk = File(tmpDir, "update-${System.nanoTime()}.apk")
         try {
-            downloadFile(release.apkUrl, tmpApk, MAX_APK_BYTES)
+            downloadFile(release.apkUrl, tmpApk, MAX_APK_BYTES, onDownloadProgress)
+            onStageVerifying?.invoke()
             val expectedLength = tmpApk.length()
             val result = verifyDownloadedApk(
                 apkFile = tmpApk,
@@ -260,10 +633,18 @@ object AppUpdater {
                 installedPackageName = installed.packageName,
                 installedVersionCode = installed.longVersionCode,
                 installedCertSha256Hex = installed.signingCertSha256Hex,
-                inspector = androidArchiveInspector(context),
+                inspector = androidArchiveInspector(appCtx),
             )
             if (result is VerifyResult.Verified) {
-                installVerifiedApk(context, tmpApk, expectedDigest, expectedLength)
+                onStageInstalling?.invoke(result.archiveInfo.longVersionCode)
+                installVerifiedApk(
+                    appCtx = appCtx,
+                    apkFile = tmpApk,
+                    expectedDigest = expectedDigest,
+                    expectedLength = expectedLength,
+                    versionCode = result.archiveInfo.longVersionCode,
+                    tagName = release.tagName,
+                )
             }
             return result
         } finally {
@@ -272,16 +653,24 @@ object AppUpdater {
     }
 
     private fun installVerifiedApk(
-        context: Context,
+        appCtx: Context,
         apkFile: File,
         expectedDigest: ByteArray,
         expectedLength: Long,
+        versionCode: Long,
+        tagName: String,
     ) {
-        val installer = context.packageManager.packageInstaller
+        val installer = appCtx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
+            setAppPackageName(appCtx.packageName)
+            setInstallReason(PackageManager.INSTALL_REASON_USER)
+            // API 31+ (minSdk = 31): enables silent Play Store-style self-update whenever OS policy permits,
+            // falling back cleanly to STATUS_PENDING_USER_ACTION via our private UpdateStatusReceiver.
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val sessionId = installer.createSession(params)
+        val tokenBytes = ByteArray(16).also(rng::nextBytes)
+        val sessionToken = bytesToHex(tokenBytes)
         var committed = false
         installer.openSession(sessionId).use { session ->
             try {
@@ -306,19 +695,28 @@ object AppUpdater {
                 if (written != expectedLength || !MessageDigest.isEqual(md.digest(), expectedDigest)) {
                     throw IOException("Integridade SHA-256 falhou ao gravar a sessão de instalação.")
                 }
-                val intent = Intent(context, context.javaClass)
-                    .setAction(ACTION_UPDATE_STATUS)
-                    .setPackage(context.packageName)
-                val pending = PendingIntent.getActivity(
-                    context,
+                pruneExpiredSessions()
+                activeSessions[sessionId] = ActiveSession(
+                    sessionId = sessionId,
+                    token = sessionToken,
+                    versionCode = versionCode,
+                    tagName = tagName,
+                    createdAtElapsedMs = SystemClock.elapsedRealtime(),
+                )
+                val callbackIntent = buildStatusCallbackIntent(appCtx, sessionToken)
+                val pending = PendingIntent.getBroadcast(
+                    appCtx,
                     sessionId,
-                    intent,
+                    callbackIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
                 session.commit(pending.intentSender)
                 committed = true
             } finally {
-                if (!committed) runCatching { session.abandon() }
+                if (!committed) {
+                    activeSessions.remove(sessionId)
+                    runCatching { session.abandon() }
+                }
             }
         }
     }
@@ -355,7 +753,7 @@ object AppUpdater {
     private fun downloadText(rawUrl: String, maxBytes: Int, accept: String): String {
         val conn = openPinnedConnection(rawUrl, accept)
         try {
-            val out = java.io.ByteArrayOutputStream()
+            val out = ByteArrayOutputStream()
             val buf = ByteArray(4096)
             conn.inputStream.use { input ->
                 while (true) {
@@ -371,13 +769,21 @@ object AppUpdater {
         }
     }
 
-    private fun downloadFile(rawUrl: String, target: File, maxBytes: Long) {
+    private fun downloadFile(
+        rawUrl: String,
+        target: File,
+        maxBytes: Long,
+        onProgress: ((bytesRead: Long, totalBytes: Long) -> Unit)? = null,
+    ) {
         val conn = openPinnedConnection(rawUrl, "application/octet-stream")
         try {
             val len = conn.contentLengthLong
             if (len > maxBytes) throw IOException("APK excede o tamanho máximo.")
+            val totalExpected = if (len > 0L) len else 0L
             var total = 0L
+            var lastReported = 0L
             val buf = ByteArray(16_384)
+            onProgress?.invoke(0L, totalExpected)
             FileOutputStream(target).use { out ->
                 conn.inputStream.use { input ->
                     while (true) {
@@ -386,10 +792,15 @@ object AppUpdater {
                         total += n
                         if (total > maxBytes) throw IOException("APK excede o tamanho máximo.")
                         out.write(buf, 0, n)
+                        if (onProgress != null && (total - lastReported >= 65_536L || total == totalExpected)) {
+                            lastReported = total
+                            onProgress(total, totalExpected)
+                        }
                     }
                 }
                 out.fd.sync()
             }
+            onProgress?.invoke(total, if (totalExpected > 0L) totalExpected else total)
         } finally {
             conn.disconnect()
         }

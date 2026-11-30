@@ -151,12 +151,29 @@ class UnlockedWallet internal constructor(
      * custody session signs; no arbitrary V1 message signing is exposed.
      */
     @Synchronized
-    fun signPrivacyPrepared(handle: Long, message: ByteArray, approvedHash: ByteArray, operation: String): ByteArray {
+    fun signPrivacyPrepared(
+        handle: Long,
+        message: ByteArray,
+        approvedHash: ByteArray,
+        operation: String,
+        expectedAmountLamports: Long,
+        expectedCounterparty: String,
+    ): ByteArray {
         requirePin()
-        if (message.isEmpty() || (message[0].toInt() and 0xff) != 0x81 || approvedHash.size != 32) {
+        if (message.isEmpty() || (message[0].toInt() and 0xff) != 0x81 || approvedHash.size != 32 ||
+            expectedAmountLamports <= 0L || expectedCounterparty.isBlank()
+        ) {
             throw CustodyException(CustodyException.Reason.NOT_APPROVED)
         }
-        if (!PrivacyRingNative.verifyAndConsume(handle, message, approvedHash, operation)) {
+        if (!PrivacyRingNative.verifyAndConsume(
+                handle,
+                message,
+                approvedHash,
+                operation,
+                expectedAmountLamports,
+                expectedCounterparty,
+            )
+        ) {
             throw CustodyException(CustodyException.Reason.NOT_APPROVED)
         }
         val pending = PendingMaterial.fromEnvelope(
@@ -195,8 +212,29 @@ class UnlockedWallet internal constructor(
     internal fun hasPin(): Boolean = pinKey != null
     private fun requirePin() { if (pinKey == null) throw CustodyException(CustodyException.Reason.AUTH_REQUIRED) }
 
-    /** Phrase words for re-view (each CharArray must be wiped by the caller). PIN sessions only. */
-    fun words(): List<CharArray> = requirePin().let { PendingMaterial }.fromEnvelope(PendingMaterial.KIND_BIP39, material.copy()).use { it.words() }
+    /**
+     * Phrase words for re-view (each CharArray must be wiped by the caller). PIN sessions only.
+     * Explicitly rejects non-mnemonic / private-key wallets and corrupted envelope headers (R6).
+     */
+    fun words(): List<CharArray> {
+        requirePin()
+        if (!info.isMnemonic || info.profile == AccountProfile.NONE) {
+            throw CustodyException(CustodyException.Reason.BAD_ACCOUNT)
+        }
+        if (header.size != LocalEnvelope.HEADER_LEN ||
+            (header[38].toInt() and 0xff) != LocalEnvelope.KIND_BIP39 ||
+            material.size !in LocalEnvelope.BIP39_LENGTHS
+        ) {
+            throw CustodyException(CustodyException.Reason.CORRUPTED)
+        }
+        return try {
+            PendingMaterial.fromEnvelope(PendingMaterial.KIND_BIP39, material.copy()).use { it.words() }
+        } catch (e: CustodyException) {
+            throw e
+        } catch (_: Exception) {
+            throw CustodyException(CustodyException.Reason.CORRUPTED)
+        }
+    }
 
     /** Copy of the material, e.g. to derive another account of the same seed. */
     fun toPending(): PendingMaterial = requirePin().let { PendingMaterial }.fromEnvelope(

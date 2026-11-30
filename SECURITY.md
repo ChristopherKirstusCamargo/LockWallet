@@ -7,33 +7,23 @@ terceirizada**, e os testes automatizados rodam em JVM, Robolectric e Rust host 
 Comece sempre com valores pequenos.
 
 ## Como relatar
-- Relate vulnerabilidades **em privado**, pelo recurso “Report a vulnerability” (aba *Security*) do repositório no
-  GitHub. Não abra issue pública com detalhes exploráveis.
-- Inclua o SHA-256 do APK, aparelho/Android e passos para reproduzir.
-- Escopo: app Android, `:core:*`, `:custody:*`, `:data:*`, `native/privacy-ring`, ferramentas de build e scripts em `tools/`.
-- Não há prazo de resposta garantido.
+- Relate vulnerabilidades **em privado**, pelo recurso **“Report a vulnerability”** (*GitHub Private Vulnerability Reporting*, aba *Security → Advisories*) do repositório `https://github.com/ChristopherKirstusCamargo/LockWallet/security/advisories/new`. Não abra issue ou discussão pública com detalhes exploráveis.
+- Inclua na denúncia: versão (`versionName` / `versionCode`), SHA-256 do APK, modelo do aparelho/versão do Android, configuração de rede (RPC padrão ou personalizado) e passos mínimos para reprodução ou prova de conceito (PoC).
+- Escopo coberto: aplicativo Android (`:app`), módulos `:core:*`, `:custody:*`, `:data:*`, ponte nativa Rust (`native/privacy-ring`), workflows de CI e scripts de verificação em `tools/`. Fora de escopo: indisponibilidade de RPCs públicos de terceiros, engenharia social fora do app e aparelhos previamente comprometidos com root/Xposed/Frida ativo.
+- Expectativa operacional honesta: o projeto é mantido de forma independente por um único mantenedor voluntário (**Zhar**), sem equipe de plantão 24/7, SLA comercial ou programa pago de *bug bounty*. Relatos críticos de perda ou bloqueio de fundos recebem prioridade máxima de triagem assim que recebidos; a divulgação pública coordenada ocorre preferencialmente após a publicação de uma Release corretiva assinada.
 
-## Versões com suporte e chave de assinatura
-- Apenas a Release mais recente publicada neste repositório (`releases/latest`) recebe suporte, verificada pelo **SHA-256 do APK**
-  (`LockWallet.apk.sha256`) e pelo **digest SHA-256 fixo do certificado de assinatura**:
+## Versões com suporte, chave de assinatura e continuidade operacional
+- Apenas a Release mais recente publicada neste repositório (`releases/latest`) recebe suporte ativo, verificada pelo **SHA-256 do APK** (`LockWallet.apk.sha256`) e pelo **digest SHA-256 fixo do certificado de assinatura**:
   `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
-- **Chave RSA-4096 PKCS12 offline persistente:** a chave privada de assinatura permanece **estritamente offline** sob posse
-  exclusiva do mantenedor — nunca entra no repositório Git, em artefatos de CI nem em Secrets do GitHub Actions. Manter a
-  mesma chave offline permite atualizações seguras no lugar (*in-place*) via `AppUpdater`, que exige correspondência em tempo
-  constante desse certificado único (`hasMultipleSigners() == false`) antes de instalar qualquer pacote.
+- **Chave RSA-4096 PKCS12 offline persistente:** a chave privada permanece **estritamente offline** sob posse exclusiva do mantenedor — nunca entra no repositório Git, em artefatos de CI nem em Secrets do GitHub Actions. Manter a mesma chave offline permite atualizações seguras *in-place* via `AppUpdater`, que exige correspondência em tempo constante desse certificado único (`hasMultipleSigners() == false`) antes de instalar qualquer pacote.
+- **Risco de mantenedor único e plano de contingência:** como não há custódia compartilhada da chave de assinatura, eventual perda irreversível do arquivo mestre offline impediria atualizações *in-place* futuras (já que o Android e o `AppUpdater` recusariam uma nova chave). Os fundos do usuário **nunca ficam presos** ao APK assinado: toda carteira usa padrões abertos (frase BIP-39 inglesa de 12/24 palavras com SLIP-0010 `m/44'/501'/n'/0'`, chave Ed25519 ou pacote `.lwrp` v1 documentado). Em caso de rotação emergencial de chave, um aviso assinado no repositório orientará o usuário a validar seu backup BIP-39/`.lwrp` antes de desinstalar a versão antiga e instalar a nova linha de assinatura.
 
 ## Garantias do desenho (resumo)
 - **Sem backend, sem telemetria, sem analytics.** O app fala apenas via HTTPS com RPCs da Solana Mainnet (conferidos pelo
   *genesis hash*), cotações públicas do SOL (Coinbase/Kraken), Releases oficiais do GitHub (no atualizador opcional) e,
   opcionalmente, um endpoint Helius dedicado configurado pelo usuário para o saldo confidencial.
-- **Proteção contra DNS rebinding e SSRF em RPC personalizado:** `HttpsRpcTransport` resolve e valida todos os endereços IP
-  contra faixas privadas, loopback, link-local, CGNAT, ULA, IPv4-mapped e NAT64, fixando o IP público validado diretamente no
-  socket TCP (`PinnedIpSslSocketFactory`) enquanto preserva SNI e verificação X.509 estrita do hostname TLS. Leituras críticas
-  de saldo e contas cruzam dois RPCs independentes (`balanceVerified` / `accountVerified`), alertando caso apenas uma fonte
-  esteja disponível e bloqueando divergências ativas.
-- **Sem assinatura às cegas.** Envio tradicional, Envio Relâmpago e stake passam pelo analisador com allowlist fechada;
-  programas fora dela são recusados. Em todos os fluxos, o hash SHA-256 revisado é exatamente o hash assinado na camada de
-  custódia e a simulação prévia é obrigatória.
+- **Proteção contra DNS rebinding e SSRF em RPC personalizado (`R2`):** `HttpsRpcTransport` resolve todos os registros A/AAAA, rejeita o endpoint se qualquer IP resolvido cair em faixas privadas, loopback, link-local, CGNAT, ULA, multicast, documentação, IPv4-mapped ou NAT64, e abre a conexão HTTP/1.1 + TLS diretamente via `PinnedIpSslSocketFactory` sobre a lista ordenada de IPs públicos aprovados (com *failover* sem nova resolução DNS implícita), exigindo `HTTPS` endpoint identification, `SNIHostName` e `HostnameVerifier` em todas as sobrecargas de `SSLSocketFactory`. Leituras críticas de saldo e contas cruzam dois RPCs independentes (`balanceVerified` / `accountVerified`).
+- **Sem assinatura às cegas (`R4`).** Envio tradicional, Envio Relâmpago e stake passam pelo analisador com allowlist fechada e classificação booleana explícita (`Finding.blocking`); programas fora dela são recusados. Em todos os fluxos, o hash SHA-256 revisado é exatamente o hash assinado na camada de custódia e a simulação prévia é obrigatória.
 - **Segredos nunca saem do aparelho** nem aparecem em logs ou estado persistente de UI. Nenhum `Log`, `println` ou
   `printStackTrace` no código de produção (`verifyForbiddenApis`; R8 remove `android.util.Log` de dependências no release).
 - **Janela protegida:** `FLAG_SECURE`, `filterTouchesWhenObscured`, `HIDE_OVERLAY_WINDOWS`; toques sob sobreposição parcial
@@ -61,18 +51,24 @@ Comece sempre com valores pequenos.
     (`dailyLimitLamports`)** é compartilhado por todos os fluxos de saída e revalidado imediatamente antes da assinatura sob
     exclusão mútua (`spendMutex`).
   - O horário da rede (`networkTimeMs`) exige resposta concordante (divergência máxima de `600 s`) de **dois endpoints RPC em
-    domínios independentes**, retornando `min(primário, secundário)` e falhando fechado se qualquer um falhar.
-- **Saldo confidencial (Default Ring — V1):**
+    domínios independentes**, retornando `min(primário, secundário)` e falhando fechado se qualquer um falhar. Nenhum caminho de
+    política consulta `System.currentTimeMillis()` (`R5`): gastos confirmados sem relógio de rede disponível são gravados em
+    `sp.unanchored` e ancorados no primeiro `settle` com horário validado.
+- **Saldo confidencial (Default Ring — V1, `R3`):**
   - Identidades confidenciais (`ShieldedAddress`) são validadas e fixadas pelos **97 bytes canônicos completos** em Base58
     (`curve_tag || signing_pk || nullifier_pk || viewing_pk`), impedindo falsificação por chave pública Solana de 32 bytes
     embutida (`SendPolicy.checkShielded`).
   - `TxCoordinator.preparePrivacyV1` exige simulação e verificação de variação máxima de saldo público em **dois RPCs
-    independentes**; a ponte nativa Rust valida localmente a prova Groth16 e a semântica da mensagem V1 (programa autorizado,
-    único signatário igual à carteira, teto de taxa de prioridade, árvore Merkle e conta de destino).
+    independentes**; a ponte nativa Rust valida localmente a prova Groth16, decodifica canonicamente a instrução V1 com os
+    deserializadores oficiais do SDK (`DepositIxData::deserialize` / `TransactIxData::deserialize`), confere a testemunha
+    criptográfica pré-prova (`SppProofInputs`: `private_tx_hash`, `tx_viewing_pk`, `salt`, `nullifiers`, `outputs`, `owner_tag`) e
+    valida posições exatas de contas e `settlement_accounts` antes do consumo único em `verify_and_consume`.
   - Retiradas públicas para endereços de terceiros exibem alerta explícito de correlação on-chain de valor e tempo.
-- **Atualizador interno (`AppUpdater`):** consulta apenas hosts HTTPS fixados do GitHub, rejeita APKs com múltiplos
-  signatários, faz hash SHA-256 em *streaming* diretamente na escrita de `PackageInstaller.Session` (zero janela TOCTOU em
-  disco), fixa o certificado oficial em tempo constante e usa `PendingIntent` explícito restrito ao próprio pacote.
+- **Atualizador interno (`AppUpdater` + `UpdateStatusReceiver`, `R1`/`R7`):** consulta apenas hosts HTTPS fixados do GitHub,
+  rejeita APKs com múltiplos signatários, valida SHA-256 em *streaming* diretamente na escrita de `PackageInstaller.Session`
+  (`USER_ACTION_NOT_REQUIRED`, zero janela TOCTOU em disco), fixa o certificado oficial em tempo constante e entrega callbacks
+  exclusivamente ao `UpdateStatusReceiver` privado (`android:exported="false"`, construído com `applicationContext`), exigindo
+  token aleatório de 128 bits da sessão ativa e sanitização `MATCH_SYSTEM_ONLY` de qualquer `EXTRA_INTENT` de confirmação.
 - **Internacionalização segura:** 10 idiomas (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`)
   com detecção automática via `LocaleList` do Android (sem GPS, IP ou operadora), suporte RTL completo com proteção LTR em
   endereços/hashes/PIN/frase e frase BIP-39 mantida invariavelmente na wordlist canônica inglesa de 2.048 palavras.

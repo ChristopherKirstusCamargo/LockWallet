@@ -8,9 +8,7 @@ output, and deterministic per-domain campaign metrics under
   - docs/verification/final-report.json
   - docs/verification/verification-curve.svg
 
-Zero fabricated numbers: every value is read directly from executed test
-reports and verified domain outputs. Refuses to emit a completed report if any
-test failed or if any required domain metric is missing when `--require-full` is set.
+Hardened against XXE/entity expansion and path traversal (§3.3, §3.4).
 """
 
 from __future__ import annotations
@@ -19,14 +17,22 @@ import argparse
 import datetime
 import html
 import json
-import os
 import pathlib
 import platform
 import re
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as stdlib_et
 
+try:
+    import defusedxml.ElementTree as safe_et  # type: ignore
+except ImportError:
+    safe_et = None
+
+MAX_XML_BYTES = 8 * 1024 * 1024
+MAX_JSON_BYTES = 2 * 1024 * 1024
+MAX_LOG_BYTES = 8 * 1024 * 1024
+FORBIDDEN_XML_DECL = re.compile(rb"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 DOMAIN_ORDER = [
     ("A_cryptography", "A. Cryptography", ":core:crypto"),
@@ -47,6 +53,30 @@ JUNIT_DIRS = [
 ]
 
 
+def resolve_contained(root: pathlib.Path, candidate: pathlib.Path, must_exist: bool = True) -> pathlib.Path:
+    if candidate.exists() and candidate.is_symlink():
+        raise ValueError(f"Symlink disallowed inside repository path: {candidate}")
+    resolved = candidate.resolve(strict=must_exist)
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Path {resolved} escapes repository root {root}")
+    return resolved
+
+
+def safe_parse_xml(path: pathlib.Path, root: pathlib.Path):
+    resolved = resolve_contained(root, path, must_exist=True)
+    if not resolved.is_file():
+        raise ValueError(f"Expected regular XML file: {resolved}")
+    size = resolved.stat().st_size
+    if size > MAX_XML_BYTES:
+        raise ValueError(f"XML report exceeds {MAX_XML_BYTES} bytes: {resolved}")
+    raw = resolved.read_bytes()
+    if FORBIDDEN_XML_DECL.search(raw):
+        raise ValueError(f"Forbidden DOCTYPE/ENTITY in XML report: {resolved}")
+    if safe_et is not None:
+        return safe_et.fromstring(raw)
+    return stdlib_et.fromstring(raw)
+
+
 def parse_junit_reports(root: pathlib.Path) -> dict:
     total = 0
     failures = 0
@@ -56,23 +86,24 @@ def parse_junit_reports(root: pathlib.Path) -> dict:
     by_module = {}
 
     for mod, rel in JUNIT_DIRS:
-        d = root / rel
+        d_candidate = root / rel
         m_tests = m_fail = m_err = m_skip = 0
         m_time = 0.0
-        if d.is_dir():
-            for xml_path in sorted(d.glob("TEST-*.xml")):
-                tree = ET.parse(xml_path)
-                suite = tree.getroot()
-                t = int(suite.attrib.get("tests", 0))
-                f = int(suite.attrib.get("failures", 0))
-                e = int(suite.attrib.get("errors", 0))
-                s = int(suite.attrib.get("skipped", 0))
-                tm = float(suite.attrib.get("time", 0.0))
-                m_tests += t
-                m_fail += f
-                m_err += e
-                m_skip += s
-                m_time += tm
+        if d_candidate.exists():
+            d = resolve_contained(root, d_candidate, must_exist=True)
+            if d.is_dir():
+                for xml_path in sorted(d.glob("TEST-*.xml")):
+                    suite = safe_parse_xml(xml_path, root)
+                    t = int(suite.attrib.get("tests", 0))
+                    f = int(suite.attrib.get("failures", 0))
+                    e = int(suite.attrib.get("errors", 0))
+                    s = int(suite.attrib.get("skipped", 0))
+                    tm = float(suite.attrib.get("time", 0.0))
+                    m_tests += t
+                    m_fail += f
+                    m_err += e
+                    m_skip += s
+                    m_time += tm
         passed = m_tests - m_fail - m_err - m_skip
         by_module[mod] = {
             "executed": m_tests,
@@ -97,32 +128,36 @@ def parse_junit_reports(root: pathlib.Path) -> dict:
     }
 
 
-def parse_rust_tests(rust_log_path: pathlib.Path | None) -> dict:
-    if not rust_log_path or not rust_log_path.is_file():
+def parse_rust_tests(rust_log_path: pathlib.Path | None, root: pathlib.Path) -> dict:
+    if not rust_log_path or not rust_log_path.exists():
         return {"executed": 0, "passed": 0, "failed": 0, "skipped": 0, "source": "not_provided"}
-    txt = rust_log_path.read_text(encoding="utf-8", errors="replace")
+    resolved = resolve_contained(root, rust_log_path, must_exist=True)
+    if not resolved.is_file() or resolved.stat().st_size > MAX_LOG_BYTES:
+        raise RuntimeError(f"Invalid or oversized Rust log: {resolved}")
+    txt = resolved.read_text(encoding="utf-8", errors="replace")
     m = re.search(
         r"test result:\s+\w+\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored",
         txt,
     )
     if not m:
-        raise RuntimeError(f"Could not parse Rust test summary in {rust_log_path}")
+        raise RuntimeError(f"Could not parse Rust test summary in {resolved}")
     passed, failed, ignored = int(m.group(1)), int(m.group(2)), int(m.group(3))
     return {
         "executed": passed + failed + ignored,
         "passed": passed,
         "failed": failed,
         "skipped": ignored,
-        "source": str(rust_log_path),
+        "source": str(resolved.relative_to(root)),
     }
 
 
-def load_domain_metrics(metrics_dir: pathlib.Path) -> list[dict]:
+def load_domain_metrics(metrics_dir: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    resolved_dir = resolve_contained(root, metrics_dir, must_exist=True)
     domains = []
     for key, label, module in DOMAIN_ORDER:
-        p = metrics_dir / f"{key}.json"
-        if not p.is_file():
-            raise RuntimeError(f"Missing verification campaign metrics file: {p}")
+        p = resolve_contained(root, resolved_dir / f"{key}.json", must_exist=True)
+        if not p.is_file() or p.stat().st_size > MAX_JSON_BYTES:
+            raise RuntimeError(f"Invalid or missing verification campaign metrics file: {p}")
         data = json.loads(p.read_text(encoding="utf-8"))
         data["label"] = label
         data["expected_module"] = module
@@ -131,11 +166,11 @@ def load_domain_metrics(metrics_dir: pathlib.Path) -> list[dict]:
 
 
 def git_commit(root: pathlib.Path) -> str:
-    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, shell=False, text=True).strip()
 
 
 def git_short(root: pathlib.Path) -> str:
-    return subprocess.check_output(["git", "rev-parse", "--short=10", "HEAD"], cwd=root, text=True).strip()
+    return subprocess.check_output(["git", "rev-parse", "--short=10", "HEAD"], cwd=root, shell=False, text=True).strip()
 
 
 def render_svg(report: dict) -> str:
@@ -146,7 +181,6 @@ def render_svg(report: dict) -> str:
     junit = report["junit"]
     rust = report["rust"]
 
-    # Build cumulative progression starting at 0 through each domain
     points = [("Start", 0)]
     acc = 0
     for d in domains:
@@ -206,7 +240,7 @@ def render_svg(report: dict) -> str:
     fuzz_fmt = f"{report['campaign']['total_fuzz_samples']:,}".replace(",", ".")
     prop_fmt = f"{report['campaign']['total_property_ops']:,}".replace(",", ".")
 
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Lock Wallet Security Verification Curve">
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Lock Wallet Automated Verification Curve">
   <defs>
     <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
@@ -214,10 +248,10 @@ def render_svg(report: dict) -> str:
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="{w}" height="{h}" rx="12" fill="#0a0a0a" stroke="#262626" stroke-width="1"/>
-  <text x="36" y="40" fill="#fafafa" font-size="15" font-weight="700" letter-spacing="1.4" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">LOCK WALLET — SECURITY VERIFICATION CURVE</text>
-  <text x="36" y="61" fill="#8c8c8c" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">ENGINE: DETERMINISTIC VERIFICATION CAMPAIGN · COMMIT {html.escape(commit_short)} · {html.escape(date_iso)}</text>
+  <text x="36" y="40" fill="#fafafa" font-size="15" font-weight="700" letter-spacing="1.4" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">LOCK WALLET — AUTOMATED TEST CAMPAIGN CURVE</text>
+  <text x="36" y="61" fill="#8c8c8c" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">DETERMINISTIC CI SUITE · COMMIT {html.escape(commit_short)} · {html.escape(date_iso)}</text>
   <rect x="{right - 178}" y="22" width="178" height="40" rx="8" fill="#141414" stroke="#2e2e2e" stroke-width="1"/>
-  <text x="{right - 89}" y="38" fill="#8c8c8c" font-size="9.5" letter-spacing="1" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">SAMPLES VERIFIED</text>
+  <text x="{right - 89}" y="38" fill="#8c8c8c" font-size="9.5" letter-spacing="1" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">SAMPLES EXECUTED</text>
   <text x="{right - 89}" y="55" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">{total_fmt}</text>
   {"".join(grid_lines)}
   <line x1="{left}" y1="{top}" x2="{left}" y2="{bottom}" stroke="#404040" stroke-width="1.2"/>
@@ -226,8 +260,8 @@ def render_svg(report: dict) -> str:
   <polyline points="{poly_pts}" fill="none" stroke="#f5f5f5" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
   {"".join(node_elems)}
   <line x1="36" y1="390" x2="{w - 36}" y2="390" stroke="#1f1f1f" stroke-width="1"/>
-  <text x="36" y="416" fill="#a3a3a3" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">JUnit: {junit_fmt} passed ({junit['failed']} failed) · Rust: {rust['passed']} passed · Fuzz samples: {fuzz_fmt} · Property ops: {prop_fmt}</text>
-  <text x="{w - 36}" y="416" fill="#737373" font-size="10.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">JVM / Robolectric / Rust · Not an external audit</text>
+  <text x="36" y="416" fill="#a3a3a3" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">JUnit: {junit_fmt} executed ({junit['failed']} failed) · Rust: {rust['passed']} passed · Fuzz: {fuzz_fmt} · Property ops: {prop_fmt}</text>
+  <text x="{w - 36}" y="416" fill="#737373" font-size="10.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">Simulated CI (JVM/Robolectric/Rust) · No external audit</text>
 </svg>
 '''
     return svg
@@ -241,13 +275,17 @@ def main() -> int:
     ap.add_argument("--require-full", action="store_true")
     args = ap.parse_args()
 
-    root = pathlib.Path(args.root).resolve()
-    metrics_dir = (root / args.metrics_dir).resolve()
-    rust_log = (root / args.rust_log).resolve() if args.rust_log else None
+    try:
+        root = pathlib.Path(args.root).resolve(strict=True)
+        metrics_dir = resolve_contained(root, root / args.metrics_dir, must_exist=True)
+        rust_log = resolve_contained(root, root / args.rust_log, must_exist=False) if args.rust_log else None
 
-    junit = parse_junit_reports(root)
-    rust = parse_rust_tests(rust_log)
-    domains = load_domain_metrics(metrics_dir)
+        junit = parse_junit_reports(root)
+        rust = parse_rust_tests(rust_log, root)
+        domains = load_domain_metrics(metrics_dir, root)
+    except (OSError, ValueError, RuntimeError, stdlib_et.ParseError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     if junit["failed"] != 0 or rust["failed"] != 0:
         print(f"ERROR: failing tests detected (junit={junit['failed']}, rust={rust['failed']})", file=sys.stderr)
@@ -263,11 +301,11 @@ def main() -> int:
             print("ERROR: partial campaign metrics cannot be published as full", file=sys.stderr)
             return 1
         if total_samples < 100_000:
-            print(f"ERROR: total_samples={total_samples} < 100000", file=sys.stderr)
+            print("ERROR: total_samples=%d < 100000" % total_samples, file=sys.stderr)
             return 1
 
     report = {
-        "engine": "LOCK WALLET — SECURITY VERIFICATION ENGINE",
+        "engine": "LOCK WALLET — AUTOMATED TEST VERIFICATION RUNNER",
         "metadata": {
             "commit": git_commit(root),
             "commit_short": git_short(root),
@@ -276,7 +314,9 @@ def main() -> int:
                 "os": f"{platform.system()} {platform.release()}",
                 "arch": platform.machine(),
                 "python": platform.python_version(),
-                "java_runtime": subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True).splitlines()[0],
+                "java_runtime": subprocess.check_output(
+                    ["java", "-version"], stderr=subprocess.STDOUT, shell=False, text=True
+                ).splitlines()[0],
             },
         },
         "junit": junit,
@@ -293,15 +333,26 @@ def main() -> int:
         "limitations": [
             "Automated tests run on JVM, Robolectric, and host Rust — not on a physical Android device with hardware StrongBox/TEE or live BiometricPrompt hardware.",
             "Live Solana Mainnet RPC tests (:data:rpc:mainnetTest) are separated from hermetic offline CI and campaign suites.",
-            "This verification campaign is not an independent external security audit and does not prove absence of vulnerabilities.",
+            "Internal automated testing does not constitute an independent external security audit and does not prove the absence of vulnerabilities.",
         ],
     }
 
-    out_dir = root / "docs" / "verification"
+    out_dir = resolve_contained(root, root / "docs" / "verification", must_exist=False)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "final-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    (out_dir / "verification-curve.svg").write_text(render_svg(report), encoding="utf-8")
-    print(f"Generated docs/verification/final-report.json and verification-curve.svg ({total_samples} samples, {junit['executed']} JUnit tests, {rust['executed']} Rust tests)")
+    for out_name, payload in (
+        ("final-report.json", json.dumps(report, indent=2) + "\n"),
+        ("verification-curve.svg", render_svg(report)),
+    ):
+        target = out_dir / out_name
+        if target.exists() and target.is_symlink():
+            print(f"ERROR: refusing to write through symlink {target}", file=sys.stderr)
+            return 1
+        target.write_text(payload, encoding="utf-8")
+
+    print(
+        f"Generated docs/verification/final-report.json and verification-curve.svg "
+        f"({total_samples} samples, {junit['executed']} JUnit tests, {rust['executed']} Rust tests)"
+    )
     return 0
 
 

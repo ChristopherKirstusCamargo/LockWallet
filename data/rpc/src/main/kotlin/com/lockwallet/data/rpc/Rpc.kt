@@ -3,14 +3,20 @@ package com.lockwallet.data.rpc
 import com.lockwallet.core.solana.SolanaPublicKey
 import com.lockwallet.core.solana.tx.Blockhash
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
-import java.net.URL
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 class RpcException(val kind: Kind, message: String, val rpcCode: Long? = null) : Exception(message) {
@@ -35,21 +41,29 @@ fun interface RpcTransport {
  * User-Agent, bounded body, no retries here (callers decide). Only public data (addresses, signed
  * transactions) is ever sent — never seeds or keys (spec §12.1).
  *
- * Anti-DNS-rebinding (AS-1): resolves all A/AAAA records via [dns], rejects the endpoint if ANY resolved IP is
- * loopback/private/link-local/CGNAT/multicast/reserved, and connects the TCP socket directly to a validated IP
- * while wrapping TLS over [HttpsURLConnection] with the original hostname so SNI and X.509 hostname verification
- * remain intact without a second unvalidated DNS lookup.
+ * Anti-DNS-rebinding & socket pinning (R2):
+ *  1. Resolves all A/AAAA records via [dns], rejects the endpoint if ANY resolved IP is disallowed
+ *     (loopback, private, link-local, CGNAT, ULA, multicast, documentation, IPv4-mapped, NAT64), and retains
+ *     the complete ordered list of approved public IPs for failover.
+ *  2. Opens the TCP + TLS connection directly through [PinnedIpSslSocketFactory] rather than delegating to
+ *     `HttpsURLConnection` (which performs a second unvalidated DNS lookup on Android before calling
+ *     `createSocket(Socket, ...)`). Every [SSLSocketFactory] overload enforces the approved IP set, SNI,
+ *     HTTPS endpoint identification, and standard X.509 [HostnameVerifier].
  */
 class HttpsRpcTransport(
     private val timeoutMs: Int = 12_000,
     private val dns: DnsResolver = DnsResolver.SYSTEM,
     private val sslSocketFactoryProvider: () -> SSLSocketFactory = { HttpsURLConnection.getDefaultSSLSocketFactory() },
+    private val hostnameVerifierProvider: () -> HostnameVerifier = { HttpsURLConnection.getDefaultHostnameVerifier() },
 ) : RpcTransport {
     private val pinnedSessionIps = ConcurrentHashMap<String, Set<String>>()
 
     fun clearPinnedHosts() = pinnedSessionIps.clear()
 
-    fun validateResolvedHost(url: String): InetAddress {
+    private fun addrKey(addr: InetAddress): String =
+        addr.address.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    fun validateResolvedHost(url: String): List<InetAddress> {
         val validUrl = RpcClient.validateUrl(url) ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad url")
         val uri = try { URI(validUrl) } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "bad url") }
         val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad host")
@@ -57,80 +71,337 @@ class HttpsRpcTransport(
         if (resolved.isEmpty() || resolved.any { RpcClient.isDisallowedAddress(it) }) {
             throw RpcException(RpcException.Kind.TRANSPORT, "disallowed rpc address")
         }
-        val currentSet = resolved.mapNotNull { it.hostAddress }.toSet()
-        if (currentSet.isEmpty()) throw RpcException(RpcException.Kind.TRANSPORT, "dns empty")
+        val seen = HashSet<String>()
+        val uniqueApproved = resolved.filter { seen.add(addrKey(it)) }
+        if (uniqueApproved.isEmpty()) throw RpcException(RpcException.Kind.TRANSPORT, "dns empty")
+
         val defaultHosts = setOf("api.mainnet-beta.solana.com", "solana-rpc.publicnode.com")
         val normHost = host.lowercase().trimEnd('.')
         if (normHost !in defaultHosts && !normHost.endsWith(".helius-rpc.com") && normHost != "helius-rpc.com") {
+            val currentSet = uniqueApproved.map(::addrKey).toSet()
             val prev = pinnedSessionIps.putIfAbsent(normHost, currentSet)
-            if (prev != null && prev.intersect(currentSet).isEmpty()) {
-                throw RpcException(RpcException.Kind.TRANSPORT, "custom rpc dns changed mid-session")
+            if (prev != null) {
+                val intersection = uniqueApproved.filter { addrKey(it) in prev }
+                if (intersection.isEmpty()) {
+                    throw RpcException(RpcException.Kind.TRANSPORT, "custom rpc dns changed mid-session")
+                }
+                return intersection
             }
         }
-        return resolved.first()
+        return uniqueApproved
     }
 
     override fun post(url: String, body: String, maxBytes: Int): String {
-        require(url.startsWith("https://")) { "https only" }
-        val pinnedAddr = validateResolvedHost(url)
-        val parsed = URL(url)
-        val rawHost = parsed.host.removePrefix("[").removeSuffix("]")
-        val c = try { parsed.openConnection() as HttpsURLConnection } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "connect") }
+        val validUrl = RpcClient.validateUrl(url) ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad url")
+        val approvedIps = validateResolvedHost(validUrl)
+        val uri = try { URI(validUrl) } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "bad url") }
+        val rawHost = uri.host?.removePrefix("[")?.removeSuffix("]") ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad host")
+        val port = if (uri.port > 0) uri.port else 443
+        val hostHeader = if (uri.port > 0 && uri.port != 443) "${uri.host}:${uri.port}" else uri.host
+        val requestTarget = buildString {
+            append(uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
+            if (!uri.rawQuery.isNullOrEmpty()) {
+                append('?')
+                append(uri.rawQuery)
+            }
+        }
+        val payload = body.toByteArray(Charsets.UTF_8)
+        val factory = PinnedIpSslSocketFactory(
+            delegate = sslSocketFactoryProvider(),
+            sniHost = rawHost,
+            approvedAddresses = approvedIps,
+            connectTimeoutMs = timeoutMs,
+            hostnameVerifier = hostnameVerifierProvider(),
+        )
         try {
-            c.sslSocketFactory = PinnedIpSslSocketFactory(sslSocketFactoryProvider(), rawHost, pinnedAddr, timeoutMs)
-            c.requestMethod = "POST"; c.doOutput = true
-            c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
-            c.instanceFollowRedirects = false; c.useCaches = false
-            c.setRequestProperty("User-Agent", "LockWallet")
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("Accept", "application/json")
-            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = c.responseCode
-            if (code == 429) throw RpcException(RpcException.Kind.RATE_LIMITED, "rate limited")
-            // Some nodes answer JSON-RPC errors with a non-200 status (e.g. 410 "faucet closed"): surface the error body.
-            val stream = if (code == 200) c.inputStream else (c.errorStream ?: throw RpcException(RpcException.Kind.HTTP, "http $code"))
-            stream.use { s ->
-                val out = ByteArrayOutputStream(); val buf = ByteArray(8192)
-                while (true) {
-                    val n = s.read(buf); if (n < 0) break
-                    out.write(buf, 0, n)
-                    if (out.size() > maxBytes) throw RpcException(RpcException.Kind.MALFORMED, "response too large")
+            factory.createSocket(rawHost, port).use { sock ->
+                sock.soTimeout = timeoutMs
+                val reqHeader = buildString {
+                    append("POST ").append(requestTarget).append(" HTTP/1.1\r\n")
+                    append("Host: ").append(hostHeader).append("\r\n")
+                    append("User-Agent: LockWallet\r\n")
+                    append("Content-Type: application/json\r\n")
+                    append("Accept: application/json\r\n")
+                    append("Accept-Encoding: identity\r\n")
+                    append("Connection: close\r\n")
+                    append("Content-Length: ").append(payload.size).append("\r\n\r\n")
+                }.toByteArray(Charsets.US_ASCII)
+                val out = sock.getOutputStream()
+                out.write(reqHeader)
+                out.write(payload)
+                out.flush()
+
+                val input = sock.getInputStream()
+                val statusLine = readAsciiHeaderLine(input, 4096)
+                    ?: throw RpcException(RpcException.Kind.TRANSPORT, "empty http response")
+                val statusParts = statusLine.split(' ', limit = 3)
+                if (statusParts.size < 2 || !statusParts[0].startsWith("HTTP/1.")) {
+                    throw RpcException(RpcException.Kind.HTTP, "invalid status line")
                 }
-                val text = out.toString("UTF-8")
-                if (code != 200 && !text.contains("\"jsonrpc\"")) throw RpcException(RpcException.Kind.HTTP, "http $code")
+                val code = statusParts[1].toIntOrNull()
+                    ?: throw RpcException(RpcException.Kind.HTTP, "invalid status code")
+                if (code == 429) throw RpcException(RpcException.Kind.RATE_LIMITED, "rate limited")
+
+                var contentLength: Long = -1L
+                var chunked = false
+                var headerBytes = statusLine.length
+                while (true) {
+                    val line = readAsciiHeaderLine(input, 8192)
+                        ?: throw RpcException(RpcException.Kind.HTTP, "truncated http headers")
+                    if (line.isEmpty()) break
+                    headerBytes += line.length
+                    if (headerBytes > 32_768) throw RpcException(RpcException.Kind.MALFORMED, "headers too large")
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        val name = line.substring(0, colon).trim().lowercase()
+                        val value = line.substring(colon + 1).trim()
+                        if (name == "content-length") {
+                            val parsedLen = value.toLongOrNull()
+                            if (parsedLen == null || parsedLen < 0L) {
+                                throw RpcException(RpcException.Kind.MALFORMED, "bad content-length")
+                            }
+                            contentLength = parsedLen
+                        } else if (name == "transfer-encoding" && value.lowercase().contains("chunked")) {
+                            chunked = true
+                        } else if (name == "content-encoding" && value.lowercase() != "identity") {
+                            throw RpcException(RpcException.Kind.MALFORMED, "unexpected content-encoding")
+                        }
+                    }
+                }
+                if (code in 300..399) throw RpcException(RpcException.Kind.HTTP, "redirects disallowed ($code)")
+                if (contentLength > maxBytes.toLong()) {
+                    throw RpcException(RpcException.Kind.MALFORMED, "response too large")
+                }
+                val bodyBytes = when {
+                    chunked -> readChunkedBody(input, maxBytes)
+                    contentLength >= 0L -> readFixedBody(input, contentLength.toInt())
+                    else -> readBoundedToEof(input, maxBytes)
+                }
+                val text = String(bodyBytes, Charsets.UTF_8)
+                if (code != 200 && !text.contains("\"jsonrpc\"")) {
+                    throw RpcException(RpcException.Kind.HTTP, "http $code")
+                }
                 return text
             }
-        } catch (e: RpcException) { throw e } catch (_: Exception) {
+        } catch (e: RpcException) {
+            throw e
+        } catch (_: Exception) {
             throw RpcException(RpcException.Kind.TRANSPORT, "network error")
-        } finally { c.disconnect() }
+        }
+    }
+
+    private fun readAsciiHeaderLine(input: InputStream, maxLen: Int): String? {
+        val buf = ByteArrayOutputStream()
+        var sawAny = false
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (sawAny) String(buf.toByteArray(), Charsets.ISO_8859_1).trimEnd('\r') else null
+            sawAny = true
+            if (b == '\n'.code) {
+                return String(buf.toByteArray(), Charsets.ISO_8859_1).trimEnd('\r')
+            }
+            if (buf.size() >= maxLen) throw RpcException(RpcException.Kind.MALFORMED, "header line too long")
+            buf.write(b)
+        }
+    }
+
+    private fun readFixedBody(input: InputStream, expectedBytes: Int): ByteArray {
+        val out = ByteArray(expectedBytes)
+        var offset = 0
+        while (offset < expectedBytes) {
+            val n = input.read(out, offset, expectedBytes - offset)
+            if (n < 0) throw EOFException("truncated http body")
+            offset += n
+        }
+        return out
+    }
+
+    private fun readBoundedToEof(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (out.size() + n > maxBytes) throw RpcException(RpcException.Kind.MALFORMED, "response too large")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun readChunkedBody(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val sizeLine = readAsciiHeaderLine(input, 256)
+                ?: throw EOFException("truncated chunk header")
+            val hexPart = sizeLine.substringBefore(';').trim()
+            val chunkSize = hexPart.toLongOrNull(16)
+                ?: throw RpcException(RpcException.Kind.MALFORMED, "invalid chunk size")
+            if (chunkSize < 0L || out.size().toLong() + chunkSize > maxBytes.toLong()) {
+                throw RpcException(RpcException.Kind.MALFORMED, "response too large")
+            }
+            if (chunkSize == 0L) {
+                // Consume trailing CRLF / optional trailers cleanly.
+                while (true) {
+                    val trailer = readAsciiHeaderLine(input, 1024) ?: break
+                    if (trailer.isEmpty()) break
+                }
+                return out.toByteArray()
+            }
+            val chunk = readFixedBody(input, chunkSize.toInt())
+            out.write(chunk)
+            val crlf = readAsciiHeaderLine(input, 16)
+            if (crlf == null || crlf.isNotEmpty()) {
+                throw RpcException(RpcException.Kind.MALFORMED, "missing chunk terminator")
+            }
+        }
     }
 }
 
-/** Connects TCP directly to [pinnedAddress] (no second DNS lookup) and layers TLS with [sniHost] for SNI + cert verification. */
-private class PinnedIpSslSocketFactory(
+/**
+ * Connects TCP strictly to [approvedAddresses] (with ordered multi-IP failover and zero second DNS lookup)
+ * and enforces the same IP + state + SNI + X.509 hostname verification across all [SSLSocketFactory] overloads (R2).
+ */
+internal class PinnedIpSslSocketFactory(
     private val delegate: SSLSocketFactory,
-    private val sniHost: String,
-    private val pinnedAddress: InetAddress,
+    val sniHost: String,
+    val approvedAddresses: List<InetAddress>,
     private val connectTimeoutMs: Int,
+    private val hostnameVerifier: HostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier(),
 ) : SSLSocketFactory() {
+    init {
+        require(sniHost.isNotBlank()) { "sniHost required" }
+        require(approvedAddresses.isNotEmpty()) { "approvedAddresses required" }
+        require(approvedAddresses.none { RpcClient.isDisallowedAddress(it) }) { "disallowed IP in approvedAddresses" }
+    }
+
     override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
     override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
-    private fun openPinned(port: Int): Socket {
-        val raw = Socket()
-        try {
-            raw.connect(InetSocketAddress(pinnedAddress, if (port > 0) port else 443), connectTimeoutMs)
-            return delegate.createSocket(raw, sniHost, if (port > 0) port else 443, true)
-        } catch (t: Throwable) {
-            runCatching { raw.close() }
-            throw t
+
+    fun isApprovedAddress(addr: InetAddress?): Boolean =
+        addr != null &&
+            !RpcClient.isDisallowedAddress(addr) &&
+            approvedAddresses.any { it.address.contentEquals(addr.address) }
+
+    private fun validateRequestedHost(host: String?) {
+        if (host == null) return
+        val clean = host.removePrefix("[").removeSuffix("]").trimEnd('.')
+        if (!clean.equals(sniHost, ignoreCase = true)) {
+            throw IOException("TLS host mismatch: expected $sniHost, got $clean")
         }
     }
-    override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket =
-        delegate.createSocket(s, sniHost, port, autoClose)
-    override fun createSocket(host: String?, port: Int): Socket = openPinned(port)
-    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket = openPinned(port)
-    override fun createSocket(host: InetAddress?, port: Int): Socket = openPinned(port)
-    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket = openPinned(port)
+
+    private fun completeTlsHandshake(ssl: SSLSocket): SSLSocket {
+        try {
+            ssl.soTimeout = connectTimeoutMs
+            ssl.sslParameters = ssl.sslParameters.apply {
+                endpointIdentificationAlgorithm = "HTTPS"
+                runCatching { serverNames = listOf(SNIHostName(sniHost)) }
+            }
+            ssl.startHandshake()
+            if (!hostnameVerifier.verify(sniHost, ssl.session)) {
+                throw SSLPeerUnverifiedException("hostname verification failed for $sniHost")
+            }
+            return ssl
+        } catch (e: IOException) {
+            runCatching { ssl.close() }
+            throw e
+        } catch (t: Throwable) {
+            runCatching { ssl.close() }
+            throw IOException("TLS handshake failed", t)
+        }
+    }
+
+    private fun openPinned(
+        port: Int,
+        localAddress: InetAddress? = null,
+        localPort: Int = 0,
+        specificTarget: InetAddress? = null,
+    ): Socket {
+        val tlsPort = if (port > 0) port else 443
+        val candidates = if (specificTarget != null) {
+            if (!isApprovedAddress(specificTarget)) {
+                throw IOException("target IP is not in the approved set")
+            }
+            listOf(specificTarget)
+        } else {
+            approvedAddresses
+        }
+        var lastError: IOException? = null
+        for (addr in candidates) {
+            if (!isApprovedAddress(addr)) {
+                throw IOException("disallowed or unapproved IP")
+            }
+            val raw = Socket()
+            try {
+                if (localAddress != null || localPort > 0) {
+                    raw.bind(InetSocketAddress(localAddress, localPort))
+                }
+                raw.connect(InetSocketAddress(addr, tlsPort), connectTimeoutMs)
+                val wrapped = delegate.createSocket(raw, sniHost, tlsPort, true)
+                val ssl = wrapped as? SSLSocket ?: run {
+                    runCatching { wrapped.close() }
+                    throw IOException("delegate did not return SSLSocket")
+                }
+                return completeTlsHandshake(ssl)
+            } catch (e: IOException) {
+                runCatching { raw.close() }
+                lastError = e
+            } catch (t: Throwable) {
+                runCatching { raw.close() }
+                lastError = IOException("pinned connect failed", t)
+            }
+        }
+        throw lastError ?: IOException("unable to connect to any approved IP")
+    }
+
+    override fun createSocket(): Socket =
+        throw IOException("unconnected SSLSocket is disallowed; connect through approved IPs")
+
+    override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket {
+        if (s == null) throw IOException("underlying socket is null")
+        if (s.isClosed || !s.isConnected) {
+            if (autoClose) runCatching { s.close() }
+            throw IOException("underlying socket must be open and connected")
+        }
+        val remote = (s.remoteSocketAddress as? InetSocketAddress)?.address ?: s.inetAddress
+        if (!isApprovedAddress(remote)) {
+            if (autoClose) runCatching { s.close() }
+            throw IOException("underlying socket remote IP is unapproved or disallowed")
+        }
+        try {
+            validateRequestedHost(host)
+        } catch (e: IOException) {
+            if (autoClose) runCatching { s.close() }
+            throw e
+        }
+        val tlsPort = if (port > 0) port else (if (s.port > 0) s.port else 443)
+        val wrapped = delegate.createSocket(s, sniHost, tlsPort, autoClose)
+        val ssl = wrapped as? SSLSocket ?: run {
+            if (autoClose) runCatching { wrapped.close() }
+            throw IOException("delegate did not return SSLSocket")
+        }
+        return completeTlsHandshake(ssl)
+    }
+
+    override fun createSocket(host: String?, port: Int): Socket {
+        validateRequestedHost(host)
+        return openPinned(port)
+    }
+
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket {
+        validateRequestedHost(host)
+        return openPinned(port, localHost, localPort)
+    }
+
+    override fun createSocket(host: InetAddress?, port: Int): Socket {
+        val target = host ?: throw IOException("target InetAddress is null")
+        return openPinned(port, specificTarget = target)
+    }
+
+    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket {
+        val target = address ?: throw IOException("target InetAddress is null")
+        return openPinned(port, localAddress, localPort, specificTarget = target)
+    }
 }
 
 /** Carries the `context.slot` reported alongside an on-chain RPC value for temporal reconciliation (AS-2). */

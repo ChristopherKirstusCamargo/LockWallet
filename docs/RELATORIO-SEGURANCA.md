@@ -1,8 +1,10 @@
-# Relatório de segurança — Lock Wallet
+# Relatório de segurança — Lock Wallet (registro histórico das rodadas 2.0–5.0)
 
-> **Versão final (26/11/2026):** a revisão da versão final (saldo confidencial, sobreposição, acessibilidade, área
+> **Nota de atualização (`v5.3.0`–`v5.5.0`, 30/11/2026):** este documento mantém o histórico em linguagem simples das rodadas 2.0 a 5.0. Desde a `v5.3.0`+, a assinatura de releases utiliza chave RSA-4096 offline persistente (`1705dd89...`), o Envio Relâmpago permite confirmação biométrica contextual exclusivamente para destinos cadastrados com PIN + biometria + intervalo de 1 h, e a `v5.5.0` adicionou as correções `R1`–`R7` documentadas em [`../SECURITY.md`](../SECURITY.md) e [`../CHANGELOG.md`](../CHANGELOG.md).
+
+> **Revisão de 26/11/2026:** a revisão técnica F-01 a F-25 (saldo confidencial, sobreposição, acessibilidade, área
 > de transferência, envenenamento de endereço, proteções de envio, cadeia de fornecimento) está em
-> [`REVISAO-SEGURANCA.md`](REVISAO-SEGURANCA.md). As seções abaixo descrevem as rodadas anteriores e continuam válidas.
+> [`REVISAO-SEGURANCA.md`](REVISAO-SEGURANCA.md). As seções abaixo descrevem as rodadas anteriores e continuam válidas como histórico.
 
 Público: usuários e revisores · Data-base: 19/11/2026 · App avaliado: **Lock Wallet (versão final)** — inclui tudo o que foi testado nas
 rodadas anteriores. O app não mostra número de versão.

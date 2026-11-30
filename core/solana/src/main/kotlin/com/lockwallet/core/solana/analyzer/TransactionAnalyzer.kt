@@ -29,16 +29,39 @@ sealed interface Op {
     data class ComputeUnitPrice(val microLamports: Long) : Op
 }
 
-enum class Finding {
-    // blockers
-    MALFORMED, UNSUPPORTED_FORMAT, EXTRA_SIGNER, FEE_PAYER_MISMATCH, UNKNOWN_PROGRAM, UNKNOWN_INSTRUCTION, BAD_ACCOUNTS,
-    UNEXPECTED_WRITABLE, AUTHORITY_NOT_WALLET, LOCKUP_OR_CUSTODIAN, BAD_DERIVED_ADDRESS, STAKE_ACCOUNT_NOT_CREATED_HERE,
-    DUPLICATE_COMPUTE_BUDGET, COMPUTE_LIMIT_TOO_HIGH, CLOSE_TO_THIRD_PARTY, SELF_TRANSFER, ZERO_AMOUNT,
-    TOKEN_UNVERIFIED_CONTEXT, TOKEN_POLICY_BLOCKED, TOKEN_DECIMALS_MISMATCH, UNKNOWN_VALIDATOR, FEE_TOO_HIGH, EMPTY,
+enum class Finding(val blocking: Boolean) {
+    // blockers (explicitly declared: reordering or adding entries never alters classification — R4)
+    MALFORMED(blocking = true),
+    UNSUPPORTED_FORMAT(blocking = true),
+    EXTRA_SIGNER(blocking = true),
+    FEE_PAYER_MISMATCH(blocking = true),
+    UNKNOWN_PROGRAM(blocking = true),
+    UNKNOWN_INSTRUCTION(blocking = true),
+    BAD_ACCOUNTS(blocking = true),
+    UNEXPECTED_WRITABLE(blocking = true),
+    AUTHORITY_NOT_WALLET(blocking = true),
+    LOCKUP_OR_CUSTODIAN(blocking = true),
+    BAD_DERIVED_ADDRESS(blocking = true),
+    STAKE_ACCOUNT_NOT_CREATED_HERE(blocking = true),
+    DUPLICATE_COMPUTE_BUDGET(blocking = true),
+    COMPUTE_LIMIT_TOO_HIGH(blocking = true),
+    CLOSE_TO_THIRD_PARTY(blocking = true),
+    SELF_TRANSFER(blocking = true),
+    ZERO_AMOUNT(blocking = true),
+    TOKEN_UNVERIFIED_CONTEXT(blocking = true),
+    TOKEN_POLICY_BLOCKED(blocking = true),
+    TOKEN_DECIMALS_MISMATCH(blocking = true),
+    UNKNOWN_VALIDATOR(blocking = true),
+    FEE_TOO_HIGH(blocking = true),
+    EMPTY(blocking = true),
+
     // warnings (do not block)
-    PRIORITY_FEE, WITHDRAW_TO_OTHER, DELINQUENT_VALIDATOR, TOKEN_DELEGATE_SET, MINT_FREEZE_AUTHORITY, NEW_RECIPIENT_ACCOUNT,
-    ;
-    val blocking: Boolean get() = ordinal <= EMPTY.ordinal
+    PRIORITY_FEE(blocking = false),
+    WITHDRAW_TO_OTHER(blocking = false),
+    DELINQUENT_VALIDATOR(blocking = false),
+    TOKEN_DELEGATE_SET(blocking = false),
+    MINT_FREEZE_AUTHORITY(blocking = false),
+    NEW_RECIPIENT_ACCOUNT(blocking = false),
 }
 
 /** Facts fetched from chain by the data layer and checked here deterministically. */

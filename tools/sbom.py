@@ -3,15 +3,55 @@
 
 Input: output of `./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q` (file or stdin)
        + gradle/verification-metadata.xml (sha256 of the exact artifacts Gradle verified).
-Offline, deterministic, stdlib only. Usage:
-  tools/sbom.py deps.txt --version 1.0.0 --apk-sha256 <hex> -o dist/LockWallet-1.0.0.cdx.json
+Hardened against XXE/entity expansion and path traversal (§3.3, §3.4).
+Usage:
+  tools/sbom.py deps.txt --version 5.5.0 --apk-sha256 <hex> -o dist/LockWallet-5.5.0.cdx.json
 """
-import argparse, json, re, sys, uuid, xml.etree.ElementTree as ET
+import argparse
+import json
+import re
+import sys
+import uuid
+import xml.etree.ElementTree as stdlib_et
 from pathlib import Path
 
+try:
+    import defusedxml.ElementTree as safe_et  # type: ignore
+except ImportError:
+    safe_et = None
+
+MAX_INPUT_BYTES = 16 * 1024 * 1024
+VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]{1,64}$")
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+FORBIDDEN_XML_DECL = re.compile(rb"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
 LINE = re.compile(r"^[\s|\\+`-]*([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+):?([^\s]*)(?:\s*->\s*([^\s]+))?")
 
-def resolved(text):
+
+def safe_read_bytes(path: Path, max_bytes: int, root_dir: Path | None = None) -> bytes:
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink path: {path}")
+    resolved = path.resolve(strict=True)
+    if root_dir is not None and not resolved.is_relative_to(root_dir):
+        raise ValueError(f"Path escapes authorized root {root_dir}: {resolved}")
+    if not resolved.is_file():
+        raise ValueError(f"Not a regular file: {resolved}")
+    size = resolved.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"File exceeds {max_bytes} bytes: {resolved}")
+    return resolved.read_bytes()
+
+
+def safe_parse_xml_bytes(raw: bytes):
+    if len(raw) > MAX_INPUT_BYTES:
+        raise ValueError("XML input exceeds maximum size")
+    if FORBIDDEN_XML_DECL.search(raw):
+        raise ValueError("Forbidden DOCTYPE/ENTITY declaration in XML input")
+    if safe_et is not None:
+        return safe_et.fromstring(raw)
+    return stdlib_et.fromstring(raw)
+
+
+def resolved_deps(text: str) -> dict:
     out = {}
     for raw in text.splitlines():
         if not re.match(r"^[\s|\\+`-]+", raw) or "project :" in raw:
@@ -27,35 +67,55 @@ def resolved(text):
         out[(g, a)] = ver
     return out
 
-def hashes(meta):
+
+def hashes(meta_path: Path, repo_root: Path) -> dict:
     ns = {"v": "https://schema.gradle.org/dependency-verification"}
     res = {}
-    root = ET.parse(meta).getroot()
+    raw = safe_read_bytes(meta_path, MAX_INPUT_BYTES, root_dir=repo_root)
+    root = safe_parse_xml_bytes(raw)
     for comp in root.iterfind(".//v:components/v:component", ns):
         key = (comp.get("group"), comp.get("name"), comp.get("version"))
         for art in comp.iterfind("v:artifact", ns):
-            n = art.get("name")
+            n = art.get("name") or ""
             s = art.find("v:sha256", ns)
             if s is None or n.endswith(("-sources.jar", "-javadoc.jar")):
                 continue
-            # Prefer the binary; metadata-only components (KMP roots, relocations) fall back to .module/.pom.
             rank = 0 if n.endswith((".jar", ".aar")) else 1 if n.endswith(".module") else 2
             res.setdefault(key, []).append((rank, n, s.get("value")))
     for k in res:
         res[k] = [(n, v) for _, n, v in sorted(res[k])]
     return res
 
-def main():
+
+def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("deps", nargs="?")
+    ap.add_argument("--root", default=".")
     ap.add_argument("--meta", default="gradle/verification-metadata.xml")
     ap.add_argument("--version", required=True)
     ap.add_argument("--apk-sha256")
     ap.add_argument("-o", "--out", required=True)
     a = ap.parse_args()
-    text = Path(a.deps).read_text() if a.deps else sys.stdin.read()
-    deps = resolved(text)
-    hs = hashes(a.meta)
+
+    if not VERSION_RE.match(a.version):
+        print("Invalid --version format", file=sys.stderr)
+        return 1
+    if a.apk_sha256 and not SHA256_RE.match(a.apk_sha256):
+        print("Invalid --apk-sha256 (expected 64 hex chars)", file=sys.stderr)
+        return 1
+
+    repo_root = Path(a.root).resolve(strict=True)
+    if a.deps:
+        text = safe_read_bytes(Path(a.deps), MAX_INPUT_BYTES).decode("utf-8", errors="strict")
+    else:
+        raw_stdin = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
+        if len(raw_stdin) > MAX_INPUT_BYTES:
+            print("stdin exceeds maximum allowed size", file=sys.stderr)
+            return 1
+        text = raw_stdin.decode("utf-8", errors="strict")
+
+    deps = resolved_deps(text)
+    hs = hashes(repo_root / a.meta, repo_root)
     comps, missing = [], []
     for (g, n), v in sorted(deps.items()):
         purl = f"pkg:maven/{g}/{n}@{v}"
@@ -66,22 +126,37 @@ def main():
         elif not n.endswith("-bom") and n != "bom":
             missing.append(purl)
         comps.append(c)
-    app = {"type": "application", "bom-ref": "lockwallet-app", "name": "LockWallet", "version": a.version,
-           "licenses": [{"license": {"id": "Apache-2.0"}}]}
+
+    app = {
+        "type": "application",
+        "bom-ref": "lockwallet-app",
+        "name": "LockWallet",
+        "version": a.version,
+        "licenses": [{"license": {"id": "Apache-2.0"}}],
+    }
     if a.apk_sha256:
-        app["hashes"] = [{"alg": "SHA-256", "content": a.apk_sha256}]
+        app["hashes"] = [{"alg": "SHA-256", "content": a.apk_sha256.lower()}]
+
     bom = {
-        "bomFormat": "CycloneDX", "specVersion": "1.5",
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
         "serialNumber": "urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, f"lockwallet/{a.version}/{a.apk_sha256}")),
         "version": 1,
         "metadata": {"component": app, "tools": [{"name": "lockwallet tools/sbom.py"}]},
         "components": comps,
         "dependencies": [{"ref": "lockwallet-app", "dependsOn": [c["bom-ref"] for c in comps]}],
     }
-    Path(a.out).write_text(json.dumps(bom, indent=2, sort_keys=False) + "\n")
-    print(f"SBOM: {len(comps)} components, {len(comps)-len(missing)} with SHA-256; without hash: {len(missing)}")
+    out_path = Path(a.out).expanduser()
+    if out_path.exists() and out_path.is_symlink():
+        print(f"Refusing to write through symlink: {out_path}", file=sys.stderr)
+        return 1
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(bom, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    print(f"SBOM: {len(comps)} components, {len(comps) - len(missing)} with SHA-256; without hash: {len(missing)}")
     for m in missing:
         print("  no-hash:", m)
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

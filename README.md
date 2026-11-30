@@ -1,49 +1,51 @@
 # Lock Wallet
 
-**Carteira Solana Mainnet de autocustódia para Android, projetada com foco em segurança verificável, transparência e design monocromático Liquid Glass.**
+**Carteira Solana Mainnet de autocustódia para Android, construída com foco em verificação local de transações, transparência de código e interface monocromática Liquid Glass.**
 
-[Download Oficial (`v5.4.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Verificação (100.000 amostras)](#verificação-de-segurança) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
+[Download Oficial (`v5.5.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
 
 | Propriedade | Detalhe |
 |---|---|
-| **Release oficial** | [Lock Wallet `v5.4.0` (`versionCode 25`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · 29/11/2026 |
+| **Versão no código (`main`)** | `5.5.0` (`versionCode 26`) |
+| **Release oficial publicada** | [Lock Wallet `v5.5.0` (`versionCode 26`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) *(enquanto o artefato `v5.5.0` aguarda assinatura offline pós-CI, `releases/latest` serve `v5.4.0` / `versionCode 25`, SHA-256 `612e5d0a173b59a2af3b3caf2d07e428cab0c09037bcdf9548708b6621af03ba`)* |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
-| **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo suporte RTL nativo |
-| **Assinatura** | **RSA-4096 PKCS12 offline persistente (v2 + v3)** — chave mantida exclusivamente offline pelo mantenedor (ausente do Git, GitHub e CI Secrets); garante continuidade criptográfica no `AppUpdater` |
-| **APK SHA-256** | `612e5d0a173b59a2af3b3caf2d07e428cab0c09037bcdf9548708b6621af03ba` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
+| **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
+| **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
+| **Assinatura** | **RSA-4096 PKCS12 offline persistente (v2 + v3)** — chave mantida exclusivamente offline pelo mantenedor (ausente do Git, GitHub e Secrets de CI); assegura continuidade criptográfica no `AppUpdater` |
 | **Certificado (SHA-256)** | `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` |
+| **Governança e manutenção** | Projeto independente mantido por um único mantenedor humano (**Zhar** / `@ChristopherKirstusCamargo`), com revisões assistidas por modelos de IA e ferramentas SAST — veja [`CONTRIBUTING.md`](CONTRIBUTING.md) e [`SECURITY.md`](SECURITY.md) |
 | **Licença** | [Apache-2.0](LICENSE) · [NOTICE](NOTICE) |
 
 ---
 
-## Verificação de Segurança
+## Campanha de Testes e Verificação em CI
 
-![Curva cumulativa de verificação de segurança — Lock Wallet](docs/verification/verification-curve.svg)
+![Curva cumulativa da campanha automatizada de testes — Lock Wallet](docs/verification/verification-curve.svg)
 
 > [!NOTE]
-> **Status oficial: 100% APROVADO — ZERO FALHAS** na campanha determinística de **100.000 amostras**, suíte completa JUnit/Robolectric e suíte nativa Rust (`privacy-ring`) executadas em `ubuntu-24.04` no GitHub Actions. Os hashes de commit e IDs de execução da `v5.4.0` são consolidados em [`docs/verification/final-report.json`](docs/verification/final-report.json).
+> **Escopo real da verificação automatizada:** as suítes abaixo são executadas em ambiente simulado de integração contínua (`ubuntu-24.04` no GitHub Actions: JVM, Robolectric e Rust host). Elas **não equivalem a auditoria externa independente contratada** e **não substituem testes automatizados em hardware físico TEE/StrongBox ou leitores biométricos reais**. Os artefatos brutos ficam consolidados em [`docs/verification/final-report.json`](docs/verification/final-report.json).
 
-| Camada de verificação | Executados | Aprovados | Falhas | Pulados | Execução CI |
-|---|---:|---:|---:|---:|---|
-| **Campanha Determinística (Fuzzing + Propriedades)** | **100.000** | **100.000** | **0** | **0** | [`verification-campaign.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/verification-campaign.yml) |
-| **Testes JUnit / Robolectric (Android + JVM)** | **5.620+** | **100%** | **0** | **0** | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
-| **Testes Nativos Rust (`privacy-ring`)** | **5** | **5** | **0** | **0** | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
+| Camada de verificação automatizada | Escopo medido no repositório | Execução CI |
+|---|---|---|
+| **Campanha Determinística (Fuzzing + Propriedades)** | **100.000 amostras** (`48.034` fuzzing + `51.966` propriedades) em 6 domínios | [`verification-campaign.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/verification-campaign.yml) |
+| **Suíte JUnit / Robolectric (Android + JVM)** | **90 arquivos de teste** (~`11.358` linhas de código de teste; `5.620+` casos parametrizados e unitários) | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
+| **Suíte Nativa Rust (`privacy-ring`)** | **5 testes unitários** cobrindo derivação TSPP, deserialização oficial V1 (`DepositIxData`/`TransactIxData`), compromissos e guardas anti-replay | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
+| **Documentação arquitetural e modelo de ameaças** | **23 ADRs** em [`docs/adr/`](docs/adr/) e modelo de ameaças (~`23 KB`) em [`docs/threat-model.md`](docs/threat-model.md) | Revisão contínua |
 
-| Domínio | Módulo | Ambiente | Semente | Fuzzing | Propriedades | Total | Status |
-|---|---|---|---:|---:|---:|---:|---|
-| **A. Cryptography** | `:core:crypto` | JVM | `0xA10C41` | 13.000 | 7.000 | **20.000** | Aprovado (0 falhas) |
-| **B. Custody & Auth** | `:custody:local` | Robolectric | `0xB20C42` | 9.334 | 10.666 | **20.000** | Aprovado (0 falhas) |
-| **C. Solana & TX Integrity** | `:core:solana` | JVM | `0xC30C43` | 13.200 | 8.800 | **22.000** | Aprovado (0 falhas) |
-| **D. RPC Communication** | `:data:rpc` | JVM | `0xD40C44` | 6.000 | 8.000 | **14.000** | Aprovado (0 falhas) |
-| **E. Policies & States** | `:app` | JVM | `0xE50C45` | 2.500 | 13.500 | **16.000** | Aprovado (0 falhas) |
-| **F. App & Integrity** | `:app` | JVM | `0xF60C46` | 4.000 | 4.000 | **8.000** | Aprovado (0 falhas) |
-| **TOTAL GERAL** | Todos | JVM / Robolectric / Rust | Determinístico | **48.034** | **51.966** | **100.000** | **100% Aprovado (0 falhas)** |
+| Domínio | Módulo | Ambiente CI | Semente | Fuzzing | Propriedades | Total de amostras |
+|---|---|---|---:|---:|---:|---:|
+| **A. Cryptography** | `:core:crypto` | JVM | `0xA10C41` | 13.000 | 7.000 | **20.000** |
+| **B. Custody & Auth** | `:custody:local` | Robolectric | `0xB20C42` | 9.334 | 10.666 | **20.000** |
+| **C. Solana & TX Integrity** | `:core:solana` | JVM | `0xC30C43` | 13.200 | 8.800 | **22.000** |
+| **D. RPC Communication** | `:data:rpc` | JVM | `0xD40C44` | 6.000 | 8.000 | **14.000** |
+| **E. Policies & States** | `:app` | JVM / Robolectric | `0xE50C45` | 2.500 | 13.500 | **16.000** |
+| **F. App & Integrity** | `:app` | JVM / Robolectric | `0xF60C46` | 4.000 | 4.000 | **8.000** |
+| **TOTAL DA CAMPANHA** | Todos | JVM / Robolectric / Rust | Determinístico | **48.034** | **51.966** | **100.000** |
 
-- Metodologia, invariantes e reprodução: [`docs/verification/methodology.md`](docs/verification/methodology.md) · Dados brutos em JSON: [`docs/verification/final-report.json`](docs/verification/final-report.json).
-- **Limitações declaradas:** os testes automatizados rodam em JVM, Robolectric e Rust host (não em hardware físico com StrongBox/TEE ou leitor biométrico real); testes online na Mainnet (`:data:rpc:mainnetTest`) são separados das suítes offline; contagem de amostras e auditorias internas/assistidas não equivalem a auditoria externa independente contratada nem garantem ausência absoluta de vulnerabilidades.
+- Metodologia, invariantes e reprodução: [`docs/verification/methodology.md`](docs/verification/methodology.md) · Relatório bruto: [`docs/verification/final-report.json`](docs/verification/final-report.json).
 
 > [!IMPORTANT]
-> **Modelo de confiança e aviso honesto:** a chave privada de assinatura **RSA-4096 PKCS12** permanece exclusivamente offline com o mantenedor (fora do Git, do GitHub e de Secrets de CI). O atualizador interno (`AppUpdater`) só aceita builds HTTPS da Release oficial com incremento estrito de `longVersionCode`, verificação de hash SHA-256 em *streaming* direto na sessão `PackageInstaller` (zero TOCTOU), rejeição de múltiplos signatários e **pinning em tempo constante do certificado SHA-256**. **Não houve auditoria externa independente contratada**; o software é fornecido “como está” ([LICENSE](LICENSE)). Comece sempre com valores pequenos.
+> **Modelo de confiança e aviso honesto:** a chave privada de assinatura **RSA-4096 PKCS12** permanece exclusivamente offline sob guarda de um único mantenedor (fora do Git, do GitHub e de Secrets de CI). **Não houve auditoria externa independente contratada por empresa especializada**; revisões com apoio de modelos de IA e scanners SAST elevaram a cobertura defensiva, mas não substituem auditoria humana formal nem testes em laboratório físico. O software é fornecido “como está” ([LICENSE](LICENSE)). Comece sempre com valores pequenos.
 
 ---
 
@@ -51,28 +53,27 @@
 
 A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Solana Mainnet**. As chaves permanecem no aparelho, toda transação é decodificada e simulada antes da aprovação, o stake é exclusivamente nativo e não existe servidor próprio, conta, telemetria nem anúncios.
 
-- **Exclusivamente Solana Mainnet:** sem pontes, sem redes de teste, sem faucets e sem swaps embutidos.
-- **Zero assinatura às cegas:** o analisador aplica uma allowlist fechada de instruções; o hash SHA-256 exibido e revisado é exatamente o hash assinado na camada de custódia (`signApproved` / `signLightningApproved` / `signPrivacyApproved`).
-- **Zero backend, zero telemetria, zero logs:** o app comunica-se apenas via HTTPS com RPCs Solana (validados pelo *genesis hash* e protegidos contra DNS rebinding por pinning de IP validado no socket TLS), cotações públicas do SOL (Coinbase/Kraken), verificação opcional de atualizações nas Releases do GitHub e, opcionalmente, um endpoint Helius dedicado configurado pelo próprio usuário para o saldo confidencial.
-- **Design Liquid Glass translúcido e fluido:** superfícies translúcidas em camadas com contraste WCAG verificado, física elástica de *overscroll* (efeito mola) com *pull-to-refresh* na tela inicial, navegação lateral e ajustes reorganizados de forma orgânica e suporte a 10 idiomas (incluindo layout espelhado RTL para Árabe e Urdu com preservação LTR estrita para dados criptográficos).
+- **Exclusivamente Solana Mainnet:** sem pontes, sem redes de teste, sem faucets, sem swaps embutidos e sem conexão externa a dApps/MWA.
+- **Zero assinatura às cegas:** o analisador aplica uma allowlist fechada de programas e instruções com severidade explícita por propriedade (`Finding.blocking`, imune à reordenação de enums); o hash SHA-256 revisado na tela é exatamente o hash assinado pela custódia (`signApproved` / `signLightningApproved` / `signPrivacyPrepared`).
+- **Zero backend, zero telemetria, zero logs:** o app comunica-se apenas via HTTPS com RPCs Solana (validados pelo *genesis hash* e protegidos contra DNS rebinding diretamente na abertura do socket TCP/TLS em `PinnedIpSslSocketFactory`, sem segunda resolução DNS implícita), cotações públicas do SOL (Coinbase/Kraken), consulta opcional às Releases oficiais do GitHub e, opcionalmente, um endpoint Helius dedicado configurado pelo usuário para o saldo confidencial.
+- **Design Liquid Glass translúcido e fluido:** superfícies translúcidas em camadas com contraste WCAG verificado por testes, física elástica de *overscroll* com *pull-to-refresh* na tela inicial, navegação lateral orgânica e suporte a 10 idiomas (incluindo layout RTL nativo para Árabe e Urdu com isolamento LTR para dados criptográficos).
 
 ---
 
-## Funcionalidades
+## Funcionalidades e destaques da `v5.5.0`
 
-- **Carteiras e custódia local:** criação ou restauração com frase BIP-39 inglesa canônica de 12 ou 24 palavras (wordlist de 2.048 palavras fixada por SHA-256 em qualquer idioma da interface, derivação SLIP-0010 `m/44'/501'/n'/0'`), importação de chave privada Base58 (preservando maiúsculas/minúsculas) ou keypair JSON, múltiplas carteiras e contas, renomeação e exclusão protegida por PIN.
-- **Cofre cifrado em camadas (LWLE v1):** entropia cifrada com AES-256-GCM + `DEK` cifrada com Argon2id (`STRONG_V2`: 64 MiB, 3 passagens) + encapsulamento final pela KEK não exportável do Android Keystore (TEE / StrongBox).
-- **Envio tradicional e recebimento:** envio de SOL e tokens SPL / Token-2022 com leitura de QR local segura (CameraX + ZXing), atalhos exatos (`25%`, `50%`, `75%`, `Máx` em aritmética `BigInteger` sem dupla truncagem), validação cruzada de saldo em dois RPCs independentes, simulação obrigatória e confirmação estritamente por **PIN**.
-- **Envio Relâmpago (Carga Rápida):**
-  - Configurado em `Ajustes → Envio Relâmpago` atrás de **PIN + biometria forte**, com seletor persistente de prioridade (`2x`, `3x`, `4x`, `5x`) e tabela comparativa ao vivo de taxas (`base`, `prioridade`, `total` e `diferença vs 2x`) mesmo antes de cadastrar endereços.
-  - **Endereços confiáveis com intervalo obrigatório de 1 hora:** valida formato canônico Base58 Solana e impõe espera persistente de 1 hora (`3.600.000 ms`) em `lightning-policy.json` autenticado por HMAC-SHA256 no Keystore (`LWLP1`) e **relógio duplo** (horário validado em dois RPCs independentes + `bootCount`/`elapsedRealtimeMs` monotônico).
-  - **Confirmação contextual e verificação em múltiplas camadas:** exibe o endereço completo de 44 caracteres na tela e no `BiometricPrompt` (junto ao valor exato e apelido), revalida o limite diário móvel de 24 h imediatamente antes da assinatura sob mutex e confere o destinatário dentro da custódia (`signLightningApproved`). Sem biometria utilizável, exige **PIN por envio com teto rígido de `0,5 SOL`**.
-- **Saldo confidencial endurecido (Default Ring — Solana Privacy Rings):**
-  - Valida e vincula os **97 bytes canônicos completos** de cada `ShieldedAddress` (`SendPolicy.checkShielded`), impedindo spoofing por chave pública de 32 bytes embutida.
-  - Exige simulação de taxa e variação máxima de saldo público em **dois RPCs independentes** (`TxCoordinator.preparePrivacyV1`), verificação local da prova Groth16 e guarda semântica nativa das instruções V1 em Rust, além de alerta explícito de correlação ao sacar para terceiros.
-- **Atualizações verificadas no aplicativo (`Ajustes → Sobre`):** baixa apenas de hosts HTTPS fixados do GitHub, valida SHA-256 em *streaming* dentro de `PackageInstaller.Session`, rejeita múltiplos certificados, fixa o certificado oficial em tempo constante e confirma o status da instalação via `PendingIntent` explícito restrito ao pacote.
-- **Internacionalização (10 idiomas):** seleção automática pela `LocaleList` do sistema (com fallback para `English`) ou escolha manual imediata em `Ajustes → Aparência → Idioma` entre `English`, `简体中文`, `हिन्दी`, `Español`, `العربية`, `Français`, `বাংলা`, `Português (Brasil)`, `Bahasa Indonesia` e `اردو`.
-- **Stake nativo, proteções opcionais de envio, backup cifrado (`.lwrp`), fotografia sanitizada (leitura limitada ≤ 10 MiB) e Central de Segurança.**
+- **Atualizador interno estilo Play Store em segundo plano (`Ajustes → Sobre`):**
+  - Download assíncrono em escopo de aplicação (continua baixando com barra animada e progresso em MB mesmo ao fechar a folha), verificação SHA-256 em *streaming* direto na `PackageInstaller.Session` (zero TOCTOU), anti-downgrade estrito (`longVersionCode`), rejeição de múltiplos signatários e pinning em tempo constante do certificado RSA-4096.
+  - Sessões configuradas com `USER_ACTION_NOT_REQUIRED` (atualização direta no Android 12+ sempre que permitido pelo sistema), retorno rápido automático após conceder permissão de instalação e roteamento isolado de callbacks para o `UpdateStatusReceiver` privado (`android:exported="false"`) autenticado por token aleatório de 128 bits por sessão e sanitização `MATCH_SYSTEM_ONLY` de qualquer `Intent` de confirmação.
+- **Transporte HTTPS/RPC com pinning real de múltiplos IPs públicos (`PinnedIpSslSocketFactory`):**
+  - Resolve e valida todos os registros A/AAAA contra faixas privadas, loopback, link-local, CGNAT, ULA, multicast, documentação, IPv4-mapped e NAT64, retendo a lista ordenada de IPs públicos aprovados com *failover* direto sobre socket TCP conectado e verificação estrita de SNI + `HostnameVerifier` em todas as sobrecargas — eliminando o segundo lookup DNS implícito de `HttpsURLConnection`.
+- **Validação semântica canônica no Saldo Confidencial (`native/privacy-ring`):**
+  - Substitui buscas heurísticas de bytes pelos deserializadores oficiais do SDK (`DepositIxData::deserialize`, `TransactIxData::deserialize`, `settlement_accounts`, `validate_input_tree_contexts`, `fetch_tag`), amarrando criptograficamente os `SppProofInputs` pré-prova (`private_tx_hash`, `tx_viewing_pk`, `salt`, `nullifiers`, `outputs` e `owner_tag`) à mensagem Solana V1 exata antes da assinatura única em `verify_and_consume`.
+- **Políticas de envio 100% independentes do relógio local (`SendPolicy`):**
+  - Zero chamadas a `System.currentTimeMillis()`. Caso o relógio duplo da rede falhe após a confirmação on-chain de um envio, o valor é persistido imediatamente em `sp.unanchored` (bloqueando excesso de limite mesmo após reinício do app) e reconciliado no primeiro horário de rede validado (`settle`), assim como contatos salvos offline (`UNANCHORED_CONTACT_TIME`).
+- **Custódia local endurecida (LWLE v1 / `STRONG_V2`):**
+  - Entropia cifrada com `AES-256-GCM` + `Argon2id` (`64 MiB`, 3 passagens) + KEK não exportável do Android Keystore (TEE / StrongBox); `words()` valida explicitamente tipo de conta BIP-39, cabeçalho autenticado do envelope e tamanho de entropia sem vazamento de material em exceções.
+- **Envio Relâmpago (Carga Rápida), Stake nativo curado, backup cifrado (`.lwrp` v1), fotografia sanitizada e Central de Segurança.**
 
 ---
 
@@ -87,63 +88,61 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
   └──► :core:solana
 ```
 
-- **Isolamento de módulos e APIs verificados em CI:** `:app` nunca acessa `:core:crypto` diretamente (`verifyModuleBoundaries`), e APIs proibidas (`Log`, `println`, `Float`/`Double` em módulos financeiros, endpoints de teste) falham o build (`verifyForbiddenApis`).
-- **Defesa contra RPC hostil e DNS rebinding:** `PinnedIpSslSocketFactory` impede *rebinding* para IPs internos após a validação DNS; `networkTimeMs()` exige concordância entre dois domínios RPC independentes (≤ `600 s`); `preparePrivacyV1` e reconciliação de expiração/falha exigem evidência concordante de dois RPCs independentes.
-- **Isolamento de taxas:** o envio tradicional mantém teto próprio de prioridade em `0,001 SOL` (`budgetFor`); o Envio Relâmpago usa orçamento isolado (`lightningBudgetFor`) com teto de `0,005 SOL`; acima de `0,005 SOL` o analisador bloqueia diretamente sobre os bytes serializados.
-- **Endurecimento Android e manifesto mínimo:** `FLAG_SECURE` travado no release, `setHideOverlayWindows(true)`, `filterTouchesWhenObscured`, `ACCESSIBILITY_DATA_SENSITIVE_YES` (Android 14+), `allowBackup=false`, regras de extração vazias, `localeConfig` declarado para os 10 idiomas e apenas 5 permissões (`INTERNET`, `USE_BIOMETRIC`, `HIDE_OVERLAY_WINDOWS`, `CAMERA`, `REQUEST_INSTALL_PACKAGES`), inspecionadas por [`tools/verify_apk_manifest.py`](tools/verify_apk_manifest.py).
+- **Fronteiras e APIs proibidas verificadas em CI:** `:app` não acessa `:core:crypto` diretamente (`verifyModuleBoundaries`), e APIs proibidas (`Log`, `println`, `Float`/`Double` em módulos financeiros/RPC, endpoints de teste) interrompem o build (`verifyForbiddenApis`).
+- **Isolamento de taxas:** envio tradicional limitado a `0,001 SOL` de prioridade (`budgetFor`); Envio Relâmpago isolado até `0,005 SOL` (`lightningBudgetFor`); qualquer mensagem acima de `0,005 SOL` é bloqueada pelo analisador sobre os bytes serializados.
+- **Superfície mínima de manifesto Android:** `MainActivity` é o único componente exportado; `UpdateStatusReceiver` permanece estritamente `android:exported="false"`; `FLAG_SECURE`, `setHideOverlayWindows(true)`, `filterTouchesWhenObscured`, `ACCESSIBILITY_DATA_SENSITIVE_YES` (Android 14+), `allowBackup=false`, regras de extração vazias e apenas 5 permissões, auditadas no APK compilado por [`tools/verify_apk_manifest.py`](tools/verify_apk_manifest.py).
 
-Referências técnicas: [`SECURITY.md`](SECURITY.md), [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md), [`docs/architecture.md`](docs/architecture.md), [`docs/threat-model.md`](docs/threat-model.md), [`docs/RELATORIO-SEGURANCA.md`](docs/RELATORIO-SEGURANCA.md), [`docs/REVISAO-SEGURANCA.md`](docs/REVISAO-SEGURANCA.md) e [`docs/adr/`](docs/adr/).
+Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CHANGELOG.md`](CHANGELOG.md), [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md), [`docs/architecture.md`](docs/architecture.md), [`docs/threat-model.md`](docs/threat-model.md) e [`docs/adr/`](docs/adr/).
 
 ---
 
 ## Instalação, verificação e atualizações
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.4.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
-2. Confira o hash do arquivo:
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.5.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+2. Confira o hash SHA-256 do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256
    ```
-3. Confira o certificado de assinatura (Android SDK `build-tools`):
+3. Confira a assinatura v2/v3 e o certificado único (Android SDK `build-tools`):
    ```bash
-   apksigner verify --print-certs LockWallet.apk
+   apksigner verify --verbose --print-certs LockWallet.apk
    ```
    O digest SHA-256 do certificado deve ser exatamente `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
-4. **Atualizações seguras no aplicativo:** instalações assinadas com essa chave oficial podem ser atualizadas diretamente em `Ajustes → Sobre`, preservando carteiras, PIN e preferências sem desinstalar.
+4. **Atualizações seguras no aplicativo:** instalações oficiais podem ser atualizadas diretamente em `Ajustes → Sobre` com acompanhamento em tempo real em segundo plano, preservando carteiras, PIN e preferências sem desinstalar.
 
 ---
 
-## Limitações conhecidas
+## Limitações conhecidas e riscos operacionais
 
-- **Sem auditoria externa independente contratada:** as revisões combinam auditoria interna, varredura adversária automatizada e 100.000 amostras determinísticas em CI, sem substituir auditoria formal em hardware físico.
-- **Aparelho com root ou SO comprometido:** sinais de root/hook/acessibilidade são informativos; um sistema comprometido pode observar a tela ou interagir com a janela ativa.
-- **Coação biométrica:** o desbloqueio de visualização é somente leitura (e “Bloquear agora” exige PIN imediatamente); no Envio Relâmpago, a biometria só autoriza transferências para endereços previamente cadastrados com PIN + biometria + espera de 1 h, respeitando o limite diário de SOL.
-- **RPCs em conluio e privacidade de rede:** no Saldo Confidencial, o provedor Helius enxerga IP, horários e contas públicas de depósito/retirada; retiradas diretamente para terceiros podem correlacionar valor e tempo on-chain.
+- **Sem auditoria externa independente contratada:** revisões internas, modelos de IA e testes em CI não substituem auditoria humana formal nem ensaios físicos em TEE/StrongBox.
+- **Risco operacional de mantenedor único (*bus factor = 1*):** a chave offline de assinatura pertence exclusivamente ao mantenedor. Caso essa chave seja perdida ou inutilizada, futuras atualizações *in-place* via `AppUpdater` deixarão de ser aceitas pelo pinning de certificado, exigindo exportação verificada da frase BIP-39 ou arquivo `.lwrp` pelo usuário e nova instalação limpa (procedimento documentado em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md)).
+- **Aparelho com root ou SO comprometido:** sinais de root/hook/acessibilidade na Central de Segurança são heurísticos e informativos.
+- **RPCs em conluio e metadados de rede:** no Saldo Confidencial, o provedor Helius enxerga IP, horários e contas públicas de depósito/retirada; retiradas públicas diretas para terceiros podem correlacionar valor e tempo on-chain.
 
 ---
 
-## Compilar e testar
+## Compilar, verificar reprodutibilidade e testar
 
-Requisitos: JDK 17+, Android SDK (`platforms;android-36`, `build-tools;36.0.0`, NDK `27.2.12479018`), Rust conforme [`rust-toolchain.toml`](rust-toolchain.toml) com `cargo-ndk` e Python 3.
+Requisitos fixados: JDK 21 (toolchain Kotlin JVM 17), Gradle `8.14.3`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`, NDK `27.2.12479018`), Rust `1.98.1` ([`rust-toolchain.toml`](rust-toolchain.toml)) com `cargo-ndk`, e Python 3 com [`tools/requirements-security.txt`](tools/requirements-security.txt).
 
 ```bash
 git clone https://github.com/ChristopherKirstusCamargo/LockWallet.git
 cd LockWallet
+python3 -m pip install --user -r tools/requirements-security.txt
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
-./gradlew ciCheck
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
-./gradlew :app:assembleRelease
+./gradlew ciCheck
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.5.0 -o LockWallet-5.5.0.cdx.json
 ```
 
-- **Build e assinatura offline:** sem `-Plockwallet.signingProps=...`, `:app:assembleRelease` produz `app-release-unsigned.apk` (inspeção/CI). A assinatura oficial é feita offline fora do repositório e dos servidores de CI.
-- **Campanha determinística completa (100.000 amostras):**
-  `./gradlew verificationCampaign -Plockwallet.campaign=true` seguido de `python3 tools/verification/generate_report.py --require-full`.
+- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.5.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
 ---
 
 ## English
 
-**Lock Wallet** is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), engineered around fail-closed security, transparent transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface.
+**Lock Wallet** (`v5.5.0`, `versionCode 26`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
 
-- **Verified release (`v5.4.0`, `versionCode 25`):** Signed offline with a persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub repositories, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). The built-in `AppUpdater` streams APK verification directly into `PackageInstaller.Session` (zero TOCTOU), enforces single-signer certificate pinning, rejects downgrades, and verifies installation status via package-pinned `PendingIntent`s.
-- **Hardened security architecture:** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK), IP-pinned custom RPC transport against DNS rebinding, slot-reconciled dual-RPC balance/account reads, dual-independent-RPC anti-coercion clock, contextual per-transfer biometric prompt for Envio Relâmpago restricted to HMAC-protected trusted addresses (with pre-signing rolling 24h daily limit enforcement), full 97-byte canonical `ShieldedAddress` binding, dual-RPC V1 confidential balance-drain simulation, and native Rust Groth16 + V1 semantic instruction guards.
-- **Honest disclaimer:** **No contracted third-party external security audit has been performed.** Automated suites run on JVM, Robolectric, and host Rust rather than physical TEE/StrongBox hardware. Start with small amounts. Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [`SECURITY.md`](SECURITY.md).
+- **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). In `v5.5.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
+- **Hardened security architecture (`v5.5.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory`, eliminating secondary DNS lookups and supporting multi-IP public failover), official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).
+- **Honest disclaimer:** Maintained by a single independent developer (**Zhar**) with AI-assisted adversarial code review and automated CI suites (`100,000` deterministic fuzz/property samples, `90` Kotlin test files, `5` Rust unit tests). **No independent third-party human security audit has been performed**, and CI runs on simulated JVM/Robolectric/Rust environments rather than physical TEE/StrongBox hardware. Start with small amounts. Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [`SECURITY.md`](SECURITY.md).

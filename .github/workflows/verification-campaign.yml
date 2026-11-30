@@ -54,6 +54,9 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - name: Install hardened XML parser for Python verification scripts
+        run: python3 -m pip install --user --break-system-packages -r tools/requirements-security.txt
+
       - name: Run native Rust tests
         run: |
           set -euo pipefail

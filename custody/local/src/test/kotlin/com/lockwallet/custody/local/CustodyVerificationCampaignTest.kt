@@ -37,6 +37,18 @@ import kotlin.random.Random
  * WalletRegistry fuzzing, and scoped Lightning signing invariants.
  */
 class CustodyVerificationCampaignTest {
+    /**
+     * Explicit test-only deterministic byte source isolated from production cryptography (§3.7).
+     * Avoids `SecureRandom(byte[])` constructor seeding (whose behavior varies by JCA provider and triggers SAST).
+     */
+    private class DeterministicTestRandom(seed: Long) : SecureRandom() {
+        private val prng = Random(seed)
+        override fun nextBytes(bytes: ByteArray) {
+            val generated = prng.nextBytes(bytes.size)
+            generated.copyInto(bytes)
+        }
+    }
+
     @get:Rule val tmp = TemporaryFolder()
     private val fullCampaign = System.getProperty("lockwallet.campaign") == "true"
     private val scale = if (fullCampaign) 1 else 50
@@ -125,7 +137,7 @@ class CustodyVerificationCampaignTest {
         val bioDir = tmp.newFolder("bio-camp")
         val bioKeys = FakeBioKeyStore()
         val bioClock = FakeClock(500_000L, 4)
-        val bioVault = BioVault(bioDir, bioKeys, bioClock, AtomicFiles(), SecureRandom(byteArrayOf(1, 2, 3)))
+        val bioVault = BioVault(bioDir, bioKeys, bioClock, AtomicFiles(), DeterministicTestRandom(0xB10FA017L))
         bioVault.enable()
         val goodBioState = File(bioDir, "state.lwbs").readBytes()
         for (i in 0 until bioTarget) {

@@ -11,7 +11,7 @@ Implementations used (none of them share code with the Kotlin implementation):
 Usage:  python generate_fixtures.py <output-dir>
 The output is deterministic (fixed RNG seed), so CI can regenerate and `git diff --exit-code`.
 """
-import hashlib, json, os, random, sys
+import hashlib, json, os, pathlib, random, sys
 from importlib.metadata import version
 
 from mnemonic import Mnemonic
@@ -21,10 +21,28 @@ from solders.pubkey import Pubkey
 import solders.system_program, solders.compute_budget, solders.token
 from solders.token.associated import get_associated_token_address
 
-OUT = sys.argv[1]
-os.makedirs(OUT, exist_ok=True)
+if len(sys.argv) != 2:
+    sys.exit("Usage: python generate_fixtures.py <output-dir>")
+
+OUT_ROOT = pathlib.Path(sys.argv[1]).expanduser().resolve()
+OUT_ROOT.mkdir(parents=True, exist_ok=True)
+OUT = str(OUT_ROOT)
 GEN_DATE = "2026-11-19"
 VERSIONS = {p: version(p) for p in ("mnemonic", "bip_utils", "solders", "PyNaCl")}
+
+# TEST_ONLY deterministic fixture constants (§3.6): public, reproducible inputs used solely to
+# generate offline test vectors. NEVER use any of these values in production or for real funds.
+TEST_ONLY_ARGON2_PASSWORDS = (
+    b"480917",
+    b"000000000000",
+    "correct horse battery staple ção".encode("utf-8"),
+)
+TEST_ONLY_LWRP_PASSWORDS = (
+    "lunar orbit candle mosaic velvet harbor tiger sketch",
+    "senha forte com acentuação é 2026",
+    "keypair export password 0001",
+)
+TEST_ONLY_LWLE_PIN = "480917"
 
 
 def meta(fid, purpose, source):
@@ -33,7 +51,12 @@ def meta(fid, purpose, source):
 
 
 def dump(name, obj):
-    with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
+    if "/" in name or "\\" in name or ".." in name:
+        raise ValueError(f"Invalid fixture filename: {name}")
+    target = (OUT_ROOT / name).resolve()
+    if not target.is_relative_to(OUT_ROOT) or (target.exists() and target.is_symlink()):
+        raise ValueError(f"Fixture path escapes output root: {target}")
+    with open(target, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=2, sort_keys=False)
         f.write("\n")
 
@@ -234,7 +257,7 @@ brng = random.Random(0x10C4B)
 rb = lambda n: bytes(brng.getrandbits(8) for _ in range(n))
 
 a2 = []
-for pw in (b"480917", b"000000000000", "correct horse battery staple ção".encode("utf-8")):
+for pw in TEST_ONLY_ARGON2_PASSWORDS:
     salt = rb(16)
     a2.append({"password_hex": pw.hex(), "salt_hex": salt.hex(), "m_kib": M_KIB, "t": T_COST, "p": 1, "out_hex": argon2id(pw, salt).hex()})
 dump("argon2id-v13.json", {"meta": meta("LW-ORACLE-ARGON2ID-1", "Argon2id v0x13 32-byte output, allowlisted profile 0x01 (m=19456 KiB, t=2, p=1)",
@@ -263,10 +286,10 @@ s12 = Mnemonic.to_seed(mn.to_mnemonic(ent12), ""); s24 = Mnemonic.to_seed(mn.to_
 pub12 = bytes(Keypair.from_seed_and_derivation_path(s12, "m/44'/501'/0'/0'").pubkey())
 pub24 = bytes(Keypair.from_seed_and_derivation_path(s24, "m/44'/501'/3'").pubkey())
 kp2 = Keypair.from_seed(rb(32))
-lwrp_case("LWRP-ENC-12W-P1-0", 1, 1, 0, ent12, pub12, "lunar orbit candle mosaic velvet harbor tiger sketch")
+lwrp_case("LWRP-ENC-12W-P1-0", 1, 1, 0, ent12, pub12, TEST_ONLY_LWRP_PASSWORDS[0])
 # NFD input (e + combining acute) must normalise to NFC before UTF-8.
-lwrp_case("LWRP-ENC-24W-P2-3", 1, 2, 3, ent24, pub24, unicodedata.normalize("NFD", "senha forte com acentuação é 2026"))
-lwrp_case("LWRP-ENC-KEYPAIR", 2, 0, 0, bytes(kp2), bytes(kp2.pubkey()), "keypair export password 0001")
+lwrp_case("LWRP-ENC-24W-P2-3", 1, 2, 3, ent24, pub24, unicodedata.normalize("NFD", TEST_ONLY_LWRP_PASSWORDS[1]))
+lwrp_case("LWRP-ENC-KEYPAIR", 2, 0, 0, bytes(kp2), bytes(kp2.pubkey()), TEST_ONLY_LWRP_PASSWORDS[2])
 dump("lwrp-v1-encrypted.json", {"meta": meta("LW-LWRP-V1-ENC", "Complete encrypted LWRP v1 files (Argon2id + AES-256-GCM, AAD = 46-byte header)",
                                            "Spec §10 + ADR 0004; libsodium Argon2id + pycryptodome AES-GCM + solders pubkeys"), "cases": enc_cases})
 
@@ -290,7 +313,7 @@ for cid, kind, profile, account, material, pub, auth in (
         ("LWLE-KEYPAIR", 2, 0, 0, bytes(kp2), bytes(kp2.pubkey()), 2)):
     c = {"vault_id": rb(16), "material_id": rb(16), "kind": kind, "profile": profile, "account": account, "pub": pub,
          "pin_salt": rb(16), "alias_id": rb(16), "auth": auth, "material": material, "dek": rb(32), "seed_nonce": rb(12),
-         "dekpin_nonce": rb(12), "hw_iv": rb(12), "kek": rb(32), "pin": "480917"}
+         "dekpin_nonce": rb(12), "hw_iv": rb(12), "kek": rb(32), "pin": TEST_ONLY_LWLE_PIN}
     c["pin_key"] = argon2id(c["pin"].encode("ascii"), c["pin_salt"])
     env = lwle(c)
     assert len(env) == len(material) + 236

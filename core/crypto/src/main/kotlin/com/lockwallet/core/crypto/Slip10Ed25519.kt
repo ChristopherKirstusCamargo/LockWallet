@@ -96,6 +96,9 @@ class Slip10Node internal constructor(val key: SecretBytes, val chainCode: Secre
  * Intermediate buffers are wiped best-effort (ADR 0012).
  */
 object Slip10Ed25519 {
+    // SAST note (§3.2): "ed25519 seed" is NOT a secret or hardcoded credential — it is the mandatory,
+    // public HMAC-SHA512 domain-separation key specified verbatim in SatoshiLabs SLIP-0010 for curve ed25519.
+    // Altering this constant would break compatibility with all standard Solana BIP-39 wallets.
     private val CURVE_KEY = "ed25519 seed".toByteArray(Charsets.US_ASCII)
     private const val HARDENED = 0x80000000L
 

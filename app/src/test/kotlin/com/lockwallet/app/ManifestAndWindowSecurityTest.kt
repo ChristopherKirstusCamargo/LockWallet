@@ -39,7 +39,7 @@ class ManifestAndWindowSecurityTest {
         @Suppress("DEPRECATION")
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         assertEquals(info.versionName, BuildConfig.VERSION_NAME)
-        assertEquals(25L, info.longVersionCode)
+        assertEquals(26L, info.longVersionCode)
     }
 
     @Test fun signingAndPolicyChangesAlwaysRequirePin() {
@@ -62,6 +62,13 @@ class ManifestAndWindowSecurityTest {
             pkg.providers?.filter { it.exported }?.forEach { add(it.name) }
         }
         assertEquals(listOf(MainActivity::class.java.name), exported)
+
+        // R1 / R7: UpdateStatusReceiver must be declared in AndroidManifest.xml with android:exported="false".
+        val updateReceiver = pkg.receivers?.firstOrNull {
+            it.name == com.lockwallet.app.update.UpdateStatusReceiver::class.java.name
+        }
+        org.junit.Assert.assertNotNull("UpdateStatusReceiver missing from merged manifest", updateReceiver)
+        assertFalse("UpdateStatusReceiver must never be exported", updateReceiver!!.exported)
     }
 
     @Test fun windowIsSecureAndFiltersObscuredTouches() {

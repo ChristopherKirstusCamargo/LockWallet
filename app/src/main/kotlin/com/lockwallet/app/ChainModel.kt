@@ -446,8 +446,22 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val handle = net { opened.privacySessionHandle() }
             val messageBytes = prepared.messageBytes
             val approvedHash = prepared.messageHash
+            val expectedCp = if (prepared.operation == "transfer_sol") {
+                shieldedDest ?: throw UserError("A identidade confidencial completa (97 bytes) não pôde ser conferida.")
+            } else {
+                prepared.publicCounterparty ?: w.address.toBase58()
+            }
             try {
-                c.io { session.signPrivacyPrepared(handle, messageBytes, approvedHash, prepared.operation) }
+                c.io {
+                    session.signPrivacyPrepared(
+                        handle,
+                        messageBytes,
+                        approvedHash,
+                        prepared.operation,
+                        prepared.amountLamports,
+                        expectedCp,
+                    )
+                }
             } finally {
                 messageBytes.fill(0)
                 approvedHash.fill(0)
@@ -579,7 +593,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     private val ownAddresses: Set<String> get() = c.wallets.map { it.address.toBase58() }.toSet()
 
-    private fun policyActive() = policy.allowlistOnly || policy.dailyLimitLamports > 0L || policy.pending() != null
+    private fun policyActive() =
+        policy.allowlistOnly || policy.dailyLimitLamports > 0L || policy.pending() != null || policy.unanchoredSpendLamports() > 0L
 
     private suspend fun enforcePolicy(intent: TxIntent) {
         if (intent.kind != TxKind.SEND_SOL && intent.kind != TxKind.SEND_TOKEN) return
@@ -631,9 +646,15 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     private suspend fun recordPolicySpend(lamports: Long) {
         if (lamports <= 0L) return
         // Always recorded (even with no limit set) so a limit enabled later already sees today's sends.
-        // Never allow a transient RPC glitch + rolled-back device clock to stamp the spend in the past.
-        val now = fetchNetworkTimeOrNull() ?: maxOf(lastNetworkTimeMs, System.currentTimeMillis())
-        policy.recordSpend(lamports, now)
+        // Never consult System.currentTimeMillis() (R5): if verified dual-RPC time is unreachable after broadcast,
+        // persist in the unanchored ledger and anchor on the next verified network clock.
+        val netNow = fetchNetworkTimeOrNull()
+        if (netNow != null) {
+            policy.reconcileUnanchored(netNow)
+            policy.recordSpend(lamports, netNow)
+        } else {
+            policy.recordUnanchoredSpend(lamports)
+        }
         policyVersion++
     }
 
@@ -674,9 +695,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         policyVersion++
     }
 
-    /** Applies matured pending changes using network time; quiet on failure (retried on the next refresh). */
+    /** Applies matured pending changes and reconciles unanchored spends/contacts using verified network time. */
     suspend fun settlePolicy() {
-        if (policy.pending() == null) return
+        if (policy.pending() == null && policy.unanchoredSpendLamports() == 0L &&
+            policy.contacts().none { it.addedAtMs == com.lockwallet.app.policy.SendPolicy.UNANCHORED_CONTACT_TIME }
+        ) return
         runCatching { net { net.networkTimeMs() } }.getOrNull()?.let { policy.settle(it); policyVersion++ }
     }
 
@@ -693,7 +716,13 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         } else {
             com.lockwallet.app.policy.SendPolicy.ContactKind.PUBLIC
         }
-        val now = if (policy.allowlistOnly) policyNow() else (fetchNetworkTimeOrNull() ?: maxOf(lastNetworkTimeMs, System.currentTimeMillis()))
+        // Never use System.currentTimeMillis() (R5): when allowlist mode is off and offline, mark as unanchored
+        // so enabling allowlist mode cannot be bypassed by a rolled-back device clock.
+        val now = if (policy.allowlistOnly) {
+            policyNow()
+        } else {
+            fetchNetworkTimeOrNull() ?: com.lockwallet.app.policy.SendPolicy.UNANCHORED_CONTACT_TIME
+        }
         try {
             policy.addContact(canonical, name, now, kind)
         } catch (e: IllegalArgumentException) {

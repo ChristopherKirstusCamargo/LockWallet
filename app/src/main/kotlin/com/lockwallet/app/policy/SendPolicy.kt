@@ -152,8 +152,9 @@ class SendPolicy(private val store: Store) {
         return at
     }
 
-    /** Applies a matured pending change. Call with the network time before every policy decision. */
+    /** Applies matured pending changes and anchors any unanchored spends/contacts using verified network time (R5). */
     fun settle(nowMs: Long) {
+        reconcileUnanchored(nowMs)
         val p = pending() ?: return
         if (nowMs < p.effectiveAtMs) return
         when (p.kind) {
@@ -163,7 +164,54 @@ class SendPolicy(private val store: Store) {
         store.put(K_PENDING, null)
     }
 
+    /**
+     * Reconciles confirmed spends and offline-added contacts that could not obtain verified dual-RPC network time
+     * when recorded (R5). Anchoring to the first verified [nowMs] ensures a confirmed spend is never forgotten
+     * due to a forward-skewed device clock, and an offline contact never bypasses the 24 h cooldown via a rolled-back clock.
+     */
+    fun reconcileUnanchored(nowMs: Long) {
+        if (store.get(K_UNANCHORED) != null) {
+            val pendingLamports = unanchoredSpendLamports()
+            store.put(K_UNANCHORED, null)
+            if (pendingLamports > 0L) {
+                recordSpend(pendingLamports, nowMs)
+            }
+        }
+        val currentContacts = contacts()
+        if (currentContacts.any { it.addedAtMs == UNANCHORED_CONTACT_TIME }) {
+            save(currentContacts.map { c ->
+                if (c.addedAtMs == UNANCHORED_CONTACT_TIME) c.copy(addedAtMs = nowMs) else c
+            })
+        }
+    }
+
     // ---------------------------------------------------------------- spending window
+
+    /**
+     * Unanchored confirmed spend lamports awaiting a verified network clock (R5).
+     * Any damaged/tampered value fails closed to [CORRUPT_SPEND].
+     */
+    fun unanchoredSpendLamports(): Long {
+        val raw = store.get(K_UNANCHORED) ?: return 0L
+        val parsed = raw.toLongOrNull()
+        if (parsed == null || parsed < 0L) {
+            store.put(K_UNANCHORED, CORRUPT_SPEND.toString())
+            return CORRUPT_SPEND
+        }
+        return parsed
+    }
+
+    /**
+     * Persists a confirmed outgoing spend when verified network time is temporarily unreachable, without ever
+     * consulting `System.currentTimeMillis()` (R5). Counts immediately toward [spentInWindow] and is anchored
+     * to the first verified network timestamp in [settle].
+     */
+    fun recordUnanchoredSpend(lamports: Long) {
+        if (lamports <= 0L) return
+        val cur = unanchoredSpendLamports()
+        val sum = if (cur > Long.MAX_VALUE - lamports) Long.MAX_VALUE else cur + lamports
+        store.put(K_UNANCHORED, sum.toString())
+    }
 
     /** Recorded spends; a damaged log is replaced by one "window full" entry at [nowMs] (fails closed for 24 h). */
     private fun spends(nowMs: Long): List<Pair<Long, Long>> {
@@ -182,10 +230,13 @@ class SendPolicy(private val store: Store) {
         store.put(K_SPENT, a.toString())
     }
 
-    /** Saturating sum: no amount combination can wrap around and reopen the window. */
-    fun spentInWindow(nowMs: Long): Long =
-        spends(nowMs).filter { it.first > nowMs - WINDOW_MS && it.first <= nowMs + CLOCK_SKEW_MS }
+    /** Saturating sum (including unanchored spends): no amount combination can wrap around and reopen the window. */
+    fun spentInWindow(nowMs: Long): Long {
+        val anchored = spends(nowMs).filter { it.first > nowMs - WINDOW_MS && it.first <= nowMs + CLOCK_SKEW_MS }
             .fold(0L) { acc, e -> val v = e.second.coerceAtLeast(0L); if (acc > Long.MAX_VALUE - v) Long.MAX_VALUE else acc + v }
+        val unanchored = unanchoredSpendLamports()
+        return if (anchored > Long.MAX_VALUE - unanchored) Long.MAX_VALUE else anchored + unanchored
+    }
 
     /** Remaining allowance; null when no limit is set. */
     fun remaining(nowMs: Long): Long? = dailyLimitLamports.takeIf { it > 0L }?.let { (it - spentInWindow(nowMs)).coerceAtLeast(0L) }
@@ -217,7 +268,7 @@ class SendPolicy(private val store: Store) {
                 ?: return Verdict.Blocked(
                     "Modo somente contatos ativo: adicione este endereço aos contatos. Ele poderá receber 24 h depois de adicionado."
                 )
-            if (nowMs < c.addedAtMs + COOLDOWN_MS) return Verdict.Blocked(
+            if (c.addedAtMs > nowMs || nowMs - c.addedAtMs < COOLDOWN_MS) return Verdict.Blocked(
                 "Contato adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado."
             )
         }
@@ -241,7 +292,7 @@ class SendPolicy(private val store: Store) {
                 ?: return Verdict.Blocked(
                     "Modo somente contatos ativo: adicione o endereço confidencial completo (97 bytes) aos contatos. Ele poderá receber 24 h depois de adicionado."
                 )
-            if (nowMs < c.addedAtMs + COOLDOWN_MS) return Verdict.Blocked(
+            if (c.addedAtMs > nowMs || nowMs - c.addedAtMs < COOLDOWN_MS) return Verdict.Blocked(
                 "Contato confidencial adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado."
             )
         }
@@ -269,11 +320,14 @@ class SendPolicy(private val store: Store) {
         const val CORRUPT_SPEND = Long.MAX_VALUE / 4
         /** Blocked limit reason starts with this, followed by the remaining lamports (formatted by the UI). */
         const val LIMIT_PREFIX = "limit:"
+        /** Sentinel timestamp for a contact saved while offline (allowlist off); anchored on next verified network clock. */
+        const val UNANCHORED_CONTACT_TIME = Long.MAX_VALUE - COOLDOWN_MS - 1L
         private const val K_BOOK = "sp.book"
         private const val K_ALLOW = "sp.allow"
         private const val K_LIMIT = "sp.limit"
         private const val K_CONFIRM_NEW = "sp.confirmNew"
         private const val K_PENDING = "sp.pending"
         private const val K_SPENT = "sp.spent"
+        private const val K_UNANCHORED = "sp.unanchored"
     }
 }

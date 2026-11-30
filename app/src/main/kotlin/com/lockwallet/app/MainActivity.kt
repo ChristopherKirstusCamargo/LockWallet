@@ -85,7 +85,6 @@ open class MainActivity : FragmentActivity() {
         caps.clusterLabel = { controller.chain.config.cluster.label }
         controller.overlaysHidden = overlaysHidden
         controller.start()
-        handleUpdateStatusIntent(intent)
 
         setContent {
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -212,8 +211,7 @@ open class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handleUpdateStatusIntent(intent)
+        // Exported launcher activity accepts no external data, extras, or installer callbacks (R1).
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -229,55 +227,7 @@ open class MainActivity : FragmentActivity() {
             com.lockwallet.app.ui.I18n.syncFromContext(this, controller.prefs.languageTag)
             controller.onResume()
         }
-    }
-
-    private fun handleUpdateStatusIntent(intent: android.content.Intent?) {
-        if (intent?.action != com.lockwallet.app.update.AppUpdater.ACTION_UPDATE_STATUS) return
-        val status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)
-        when (status) {
-            android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(android.content.Intent.EXTRA_INTENT)
-                }
-                if (confirm != null) {
-                    runCatching { startActivity(confirm.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
-            }
-            android.content.pm.PackageInstaller.STATUS_SUCCESS -> {
-                com.lockwallet.app.update.AppUpdater.latestInstallStatus = com.lockwallet.app.ui.tr(
-                    en = "Update installed successfully.",
-                    zh = "更新已成功安装。",
-                    hi = "अपडेट सफलतापूर्वक इंस्टॉल हो गया।",
-                    es = "Actualización instalada correctamente.",
-                    ar = "تم تثبيت التحديث بنجاح.",
-                    fr = "Mise à jour installée avec succès.",
-                    bn = "আপডেট সফলভাবে ইনস্টল হয়েছে।",
-                    pt = "Atualização instalada com sucesso.",
-                    id = "Pembaruan berhasil dipasang.",
-                    ur = "اپ ڈیٹ کامیابی سے انسٹال ہو گئی۔",
-                )
-            }
-            else -> if (status >= android.content.pm.PackageInstaller.STATUS_FAILURE) {
-                val detail = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE)?.take(120)
-                val base = com.lockwallet.app.ui.tr(
-                    en = "Installation cancelled or refused by Android",
-                    zh = "安装已取消或被 Android 拒绝",
-                    hi = "इंस्टॉलेशन रद्द किया गया या Android द्वारा अस्वीकार किया गया",
-                    es = "Instalación cancelada o rechazada por Android",
-                    ar = "تم إلغاء التثبيت أو رفضه بواسطة Android",
-                    fr = "Installation annulée ou refusée par Android",
-                    bn = "ইনস্টলেশন বাতিল বা Android দ্বারা প্রত্যাখ্যাত হয়েছে",
-                    pt = "Instalação cancelada ou recusada pelo Android",
-                    id = "Pemasangan dibatalkan atau ditolak oleh Android",
-                    ur = "انسٹالیشن منسوخ کر دی گئی یا Android نے مسترد کر دی",
-                )
-                com.lockwallet.app.update.AppUpdater.latestInstallStatus =
-                    if (!detail.isNullOrBlank()) "$base ($detail)" else base
-            }
-        }
+        com.lockwallet.app.update.AppUpdater.resumeIfPermissionGranted(this)
     }
 
     /** BiometricPrompt bound to the Keystore cipher (CryptoObject): success unlocks exactly this operation. */

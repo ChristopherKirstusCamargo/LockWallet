@@ -283,4 +283,55 @@ class LocalSecureProviderTest {
         assertTrue(blocker.delete())
         assertTrue(unlock(p, w.id) is UnlockResult.Success) // nothing was wiped, and no attempts were burnt for free
     }
+
+    /** R6: words() validates BIP-39 account kind, header metadata, and entropy length cleanly without leaking material. */
+    @Test fun r6WordsRejectsKeypairWalletBiometricOnlySessionAndCorruptedHeaderCleanly() {
+        val p = provider()
+        // 1) Keypair-imported wallet (`isMnemonic == false`, `profile == NONE`) fails with BAD_ACCOUNT and leaks no secret.
+        val enc = Fixtures.json("lwrp-v1-encrypted.json")
+            .getAsJsonArray("cases")
+            .map { it.asJsonObject }
+            .first { it["kind"].asInt == 2 }
+        val secretHex = enc["material_hex"].asString
+        val json = secretHex.hex().joinToString(",", "[", "]") { (it.toInt() and 0xff).toString() }
+        val kpWallet = PendingMaterial.fromKeypairJson(json.toCharArray()).use { m ->
+            p.seal(p.beginNewVault(AuthMode.PIN_ONLY), m, m.discover()[0], "Chave Importada", newPin = pin.toCharArray())
+        }
+        (unlock(p, kpWallet.id) as UnlockResult.Success).session.use { s ->
+            val ex = runCatching { s.words() }.exceptionOrNull() as CustodyException
+            assertEquals(CustodyException.Reason.BAD_ACCOUNT, ex.reason)
+            assertFalse(ex.message.orEmpty().contains(secretHex, ignoreCase = true))
+        }
+
+        // 2) Valid 12-word and 24-word BIP-39 wallets succeed with PIN, fail with AUTH_REQUIRED without PIN,
+        //    and fail with CORRUPTED (never raw IllegalArgumentException) if header kind/length is tampered.
+        val v1 = (unlock(p, kpWallet.id) as UnlockResult.Success).session.use { it.pinVerification() }
+        val bip12 = PendingMaterial.generate(12).use { m ->
+            p.seal(p.beginSealExisting(), m, m.discover(1)[0], "BIP39-12", verification = v1)
+        }
+        val v2 = (unlock(p, bip12.id) as UnlockResult.Success).session.use { it.pinVerification() }
+        val bip24 = PendingMaterial.generate(24).use { m ->
+            p.seal(p.beginSealExisting(), m, m.discover(1)[0], "BIP39-24", verification = v2)
+        }
+
+        (unlock(p, bip12.id) as UnlockResult.Success).session.use { s ->
+            assertEquals(12, s.words().size)
+            // Tamper in-memory envelope header kind byte (offset 38 -> KIND_KEYPAIR = 2) -> CORRUPTED.
+            val badKindHeader = s.header.copyOf().also { it[38] = 2 }
+            s.replaceHeader(badKindHeader)
+            assertEquals(CustodyException.Reason.CORRUPTED, reason { s.words() })
+            // Short/truncated header -> CORRUPTED.
+            s.replaceHeader(ByteArray(10))
+            assertEquals(CustodyException.Reason.CORRUPTED, reason { s.words() })
+        }
+
+        (unlock(p, bip24.id) as UnlockResult.Success).session.use { s ->
+            assertEquals(24, s.words().size)
+            // Biometric view-only session (`pinKey == null`) refuses `words()` with AUTH_REQUIRED.
+            val bioOnly = UnlockedWallet(s.info, s.materialCopy(), null, ByteArray(16), s.header)
+            bioOnly.use { bs ->
+                assertEquals(CustodyException.Reason.AUTH_REQUIRED, reason { bs.words() })
+            }
+        }
+    }
 }

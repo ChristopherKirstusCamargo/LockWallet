@@ -22,7 +22,14 @@ use spr_client::{
     SprClient, SprIndexer, Submission, UtxoScan,
 };
 use spr_client::prover::tee::{SignedTeePolicy, TeeNetwork};
-use spr_interface::{pda, PROGRAM_ID_PUBKEY};
+use spr_interface::{
+    instruction::{
+        fetch_tag, settlement_accounts, tag, validate_input_tree_contexts,
+        validate_interface_transfers, DepositAssetKind, DepositIxData,
+        InterfaceTransfer, TransactIxData, TransactOutput, TransactProof,
+    },
+    pda, PROGRAM_ID_PUBKEY,
+};
 use spr_instruction::instruction::{
     AssetDeposit, Deposit, DepositAsset, TransactInterfaceTransferAccounts,
 };
@@ -34,13 +41,13 @@ use spr_keypair::{
 };
 use spr_transaction::{
     asset::{AssetRegistry, SOL_MINT},
-    instructions::transact::ConfidentialTransaction,
+    instructions::transact::{ConfidentialTransaction, SppProofInputs},
     keys::LocalShieldedKeys,
     select_spend,
 };
 use zeroize::{Zeroize, Zeroizing};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operation {
     DepositSol,
     TransferSol,
@@ -57,6 +64,44 @@ impl Operation {
     }
 }
 
+/// Cryptographic & structural witness captured from locally constructed [`SppProofInputs`]
+/// before proving, binding the compiled `Transact` V1 instruction back to the exact user-approved
+/// inputs, outputs, recipient commitments, viewing key, and salt (R3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExpectedTransactWitness {
+    output_tree: [u8; 32],
+    private_tx_hash: [u8; 32],
+    tx_viewing_pk: [u8; 33],
+    salt: [u8; 16],
+    outputs: Vec<TransactOutput>,
+    resolved_owner_tags: Vec<[u8; 32]>,
+    nullifiers: Vec<[u8; 32]>,
+}
+
+impl ExpectedTransactWitness {
+    fn zeroize_contents(&mut self) {
+        self.output_tree.zeroize();
+        self.private_tx_hash.zeroize();
+        self.tx_viewing_pk.zeroize();
+        self.salt.zeroize();
+        for tag_bytes in &mut self.resolved_owner_tags {
+            tag_bytes.zeroize();
+        }
+        self.resolved_owner_tags.clear();
+        for nul in &mut self.nullifiers {
+            nul.zeroize();
+        }
+        self.nullifiers.clear();
+        for out in &mut self.outputs {
+            out.utxo_hash.zeroize();
+            if let Some(buf) = &mut out.data {
+                buf.zeroize();
+            }
+        }
+        self.outputs.clear();
+    }
+}
+
 struct Prepared {
     operation: Operation,
     amount: u64,
@@ -65,6 +110,7 @@ struct Prepared {
     shielded_counterparty: Option<String>,
     /// The destination exactly as the user typed it (shielded address for private transfers).
     typed_counterparty: Option<String>,
+    witness: Option<ExpectedTransactWitness>,
     message: Vec<u8>,
     last_valid_block_height: u64,
 }
@@ -77,6 +123,10 @@ impl Drop for Prepared {
         self.counterparty.zeroize();
         self.shielded_counterparty.zeroize();
         self.typed_counterparty.zeroize();
+        if let Some(w) = &mut self.witness {
+            w.zeroize_contents();
+        }
+        self.witness = None;
         self.amount = 0;
     }
 }
@@ -177,31 +227,148 @@ fn scan_sol(wallet: &WalletContext, rpc_url: &str) -> Result<(u64, usize), Strin
     Ok((balance, count))
 }
 
-fn is_v1_writable(v1: &solana_message::v1::Message, index: usize) -> bool {
-    let total = v1.account_keys.len();
-    if index >= total {
-        return false;
-    }
-    let num_sig = v1.header.num_required_signatures as usize;
-    let ro_sig = v1.header.num_readonly_signed_accounts as usize;
-    let ro_unsig = v1.header.num_readonly_unsigned_accounts as usize;
-    if index < num_sig {
-        index < num_sig.saturating_sub(ro_sig)
-    } else {
-        index < total.saturating_sub(ro_unsig)
-    }
+fn is_v1_signer(v1: &solana_message::v1::Message, index: usize) -> bool {
+    index < v1.header.num_required_signatures as usize
 }
 
+fn check_ix_account(
+    v1: &solana_message::v1::Message,
+    ix_accounts: &[u8],
+    pos: usize,
+    expected_pubkey: [u8; 32],
+    expect_writable: bool,
+    expect_signer: bool,
+    label: &str,
+) -> Result<(), String> {
+    let msg_idx = *ix_accounts
+        .get(pos)
+        .ok_or_else(|| format!("Conta obrigatória ausente na posição {pos} ({label})"))?
+        as usize;
+    let key = v1
+        .account_keys
+        .get(msg_idx)
+        .ok_or_else(|| format!("Índice de conta fora do intervalo ({label})"))?;
+    if key.to_bytes() != expected_pubkey {
+        return Err(format!("Conta divergente na posição semântica {pos} ({label})"));
+    }
+    if v1.is_writable(msg_idx) != expect_writable {
+        return Err(format!("Permissão de escrita inválida para a conta {label}"));
+    }
+    if is_v1_signer(v1, msg_idx) != expect_signer {
+        return Err(format!("Papel de signatário inválido para a conta {label}"));
+    }
+    Ok(())
+}
+
+/// Builds and validates [`ExpectedTransactWitness`] directly from the locally constructed
+/// [`SppProofInputs`] before proving, verifying that every non-dummy output matches the exact
+/// user-approved SOL amount and recipient/change [`ShieldedAddress`] (R3).
+fn build_expected_transact_witness(
+    proof_inputs: &SppProofInputs,
+    wallet_shielded: &ShieldedAddress,
+    operation: Operation,
+    amount: u64,
+    shielded_recipient: Option<&ShieldedAddress>,
+) -> Result<ExpectedTransactWitness, String> {
+    if proof_inputs.external_data.data_hash.is_some()
+        || proof_inputs.external_data.ring_data_hash.is_some()
+        || !proof_inputs.external_data.messages.is_empty()
+    {
+        return Err("Dados externos ou de policy ring não autorizados no Default Ring".to_owned());
+    }
+    let mut recipient_total: u64 = 0;
+    for out in &proof_inputs.output_utxos {
+        if out.is_dummy() {
+            continue;
+        }
+        if out.asset != SOL_MINT {
+            return Err("Ativo confidencial inesperado nos outputs da transação".to_owned());
+        }
+        if out.ring_program_id.is_some() || out.ring_data_hash.is_some() || out.data_hash.is_some() {
+            return Err("Output vinculado a ring ou metadado externo não autorizado".to_owned());
+        }
+        let owner_addr = out
+            .owner_address
+            .as_ref()
+            .ok_or_else(|| "Output real sem destinatário confidencial verificável".to_owned())?;
+        match operation {
+            Operation::TransferSol => {
+                let target = shielded_recipient
+                    .ok_or_else(|| "Destinatário confidencial ausente".to_owned())?;
+                if target == wallet_shielded {
+                    if owner_addr != wallet_shielded {
+                        return Err("Auto-transferência contém output para terceiro não autorizado".to_owned());
+                    }
+                    if out.amount == amount {
+                        recipient_total = amount;
+                    }
+                } else if owner_addr == target {
+                    recipient_total = recipient_total
+                        .checked_add(out.amount)
+                        .ok_or_else(|| "Overflow ao somar outputs do destinatário".to_owned())?;
+                } else if owner_addr != wallet_shielded {
+                    return Err("Transferência confidencial contém output para destinatário não aprovado".to_owned());
+                }
+            }
+            Operation::WithdrawSol => {
+                if owner_addr != wallet_shielded {
+                    return Err("Retirada pública contém output confidencial para terceiro não aprovado".to_owned());
+                }
+            }
+            Operation::DepositSol => {
+                return Err("Testemunha de transact inválida para depósito".to_owned());
+            }
+        }
+    }
+    if operation == Operation::TransferSol && recipient_total != amount {
+        return Err("Valor confidencial destinado ao endereço blindado diverge do valor aprovado".to_owned());
+    }
+
+    let private_tx_hash = proof_inputs
+        .padding_independent_private_tx_hash()
+        .map_err(|_| "Não foi possível calcular o compromisso criptográfico da transação confidencial".to_owned())?;
+    let nullifiers: Vec<[u8; 32]> = proof_inputs
+        .input_utxos
+        .iter()
+        .filter(|u| !u.is_compact())
+        .map(|u| u.nullifier())
+        .collect();
+    if nullifiers.is_empty() {
+        return Err("Transação confidencial sem inputs válidos".to_owned());
+    }
+
+    Ok(ExpectedTransactWitness {
+        output_tree: pda::tree(proof_inputs.output_tree_id).to_bytes(),
+        private_tx_hash,
+        tx_viewing_pk: proof_inputs.external_data.tx_viewing_pk,
+        salt: proof_inputs.external_data.salt,
+        outputs: proof_inputs.external_data.outputs.clone(),
+        resolved_owner_tags: proof_inputs.external_data.resolved_owner_tags.clone(),
+        nullifiers,
+    })
+}
+
+/// Official SDK semantic validation of a Solana V1 Privacy Ring message (R3).
+/// Decodes the exact serialized instruction via [`DepositIxData::deserialize`] or
+/// [`TransactIxData::deserialize`] and verifies operation, amount, recipient, commitments,
+/// and exact account positions/roles before preparation or signing.
 fn validate_v1_semantics(
     v1: &solana_message::v1::Message,
+    wallet_shielded: &ShieldedAddress,
     wallet_pubkey: [u8; 32],
     operation: Operation,
     amount: u64,
     counterparty: &str,
     shielded_counterparty: Option<&str>,
+    expected_witness: Option<&ExpectedTransactWitness>,
 ) -> Result<(), String> {
+    if amount == 0 {
+        return Err("Valor da operação confidencial deve ser maior que zero".to_owned());
+    }
     if v1.header.num_required_signatures != 1
+        || v1.header.num_readonly_signed_accounts != 0
         || v1.account_keys.first().map(|key| key.to_bytes()) != Some(wallet_pubkey)
+        || !v1.is_writable(0)
     {
         return Err("A mensagem não pertence ao único signatário/pagador autorizado da carteira".to_owned());
     }
@@ -212,50 +379,277 @@ fn validate_v1_semantics(
         return Err("A mensagem confidencial deve conter exatamente uma instrução do Shielded Pool".to_owned());
     }
     let ix = &v1.instructions[0];
-    let prog = v1.account_keys.get(ix.program_id_index as usize)
+    let prog_idx = ix.program_id_index as usize;
+    let prog = v1
+        .account_keys
+        .get(prog_idx)
         .ok_or_else(|| "Índice de programa inválido na mensagem V1".to_owned())?;
-    if prog.to_bytes() != PROGRAM_ID_PUBKEY.to_bytes() {
-        return Err("Instrução confidencial aponta para programa não autorizado".to_owned());
+    if prog.to_bytes() != PROGRAM_ID_PUBKEY.to_bytes() || v1.is_writable(prog_idx) || is_v1_signer(v1, prog_idx) {
+        return Err("Instrução confidencial aponta para programa não autorizado ou gravável".to_owned());
     }
+
     match operation {
         Operation::DepositSol => {
-            let expected_tree = pda::tree(0).to_bytes();
-            let tree_writable = ix.accounts.iter().any(|&idx| {
-                let i = idx as usize;
-                v1.account_keys.get(i).map(|k| k.to_bytes()) == Some(expected_tree) && is_v1_writable(v1, i)
-            });
-            if !tree_writable {
-                return Err("Árvore padrão ausente ou somente-leitura na mensagem de depósito".to_owned());
+            if expected_witness.is_some() || shielded_counterparty.is_some() {
+                return Err("Metadados inesperados para depósito público".to_owned());
             }
-            let amount_bytes = amount.to_le_bytes();
-            if !ix.data.windows(amount_bytes.len()).any(|w| w == amount_bytes) {
-                return Err("Valor de depósito divergente nos dados da instrução V1".to_owned());
+            let expected_wallet_b58 = bs58::encode(wallet_pubkey).into_string();
+            if counterparty != expected_wallet_b58 {
+                return Err("Contraparte do depósito deve ser a própria carteira".to_owned());
             }
+            let (&ix_tag, payload) = ix
+                .data
+                .split_first()
+                .ok_or_else(|| "Dados vazios na instrução de depósito".to_owned())?;
+            if ix_tag != tag::DEPOSIT {
+                return Err("Discriminador inválido na instrução de depósito".to_owned());
+            }
+            let decoded = DepositIxData::deserialize(payload)
+                .map_err(|_| "Falha ao decodificar DepositIxData canônico".to_owned())?;
+            if decoded.assets != vec![DepositAssetKind::Sol] {
+                return Err("Depósito deve conter exclusivamente o grupo nativo SOL".to_owned());
+            }
+            if decoded.deposits.len() != 1 {
+                return Err("Depósito deve conter exatamente uma entrada".to_owned());
+            }
+            let entry = &decoded.deposits[0];
+            let expected_owner = wallet_shielded
+                .owner_hash()
+                .map_err(|_| "Falha ao derivar owner_hash da carteira".to_owned())?;
+            let expected_view_tag = wallet_shielded
+                .confidential_view_tag()
+                .map_err(|_| "Falha ao derivar view_tag da carteira".to_owned())?;
+            if entry.asset_index != 0
+                || entry.amount != amount
+                || entry.owner != expected_owner
+                || entry.view_tag != expected_view_tag
+                || entry.memo.is_some()
+            {
+                return Err("Campos semânticos de DepositEntry divergem do depósito aprovado".to_owned());
+            }
+            if ix.accounts.len() != 5 {
+                return Err("Quantidade de contas inválida na instrução de depósito SOL".to_owned());
+            }
+            check_ix_account(v1, &ix.accounts, 0, pda::tree(0).to_bytes(), true, false, "deposit.tree")?;
+            check_ix_account(v1, &ix.accounts, 1, wallet_pubkey, true, true, "deposit.depositor")?;
+            check_ix_account(v1, &ix.accounts, 2, PROGRAM_ID_PUBKEY.to_bytes(), false, false, "deposit.program")?;
+            check_ix_account(v1, &ix.accounts, 3, Pubkey::default().to_bytes(), false, false, "deposit.system_program")?;
+            check_ix_account(v1, &ix.accounts, 4, pda::sol_interface().to_bytes(), true, false, "deposit.sol_interface")?;
         }
-        Operation::WithdrawSol => {
-            let expected_dest = Address::from_str(counterparty)
-                .map_err(|_| "Endereço público de retirada inválido".to_owned())?;
-            let dest_writable = ix.accounts.iter().any(|&idx| {
-                let i = idx as usize;
-                v1.account_keys.get(i) == Some(&expected_dest) && is_v1_writable(v1, i)
-            });
-            if !dest_writable {
-                return Err("Conta pública de destino ausente ou somente-leitura na retirada".to_owned());
+        Operation::WithdrawSol | Operation::TransferSol => {
+            let witness = expected_witness
+                .ok_or_else(|| "Testemunha criptográfica ausente para operação confidencial".to_owned())?;
+            let (&ix_tag, payload) = ix
+                .data
+                .split_first()
+                .ok_or_else(|| "Dados vazios na instrução transact".to_owned())?;
+            if ix_tag != tag::TRANSACT {
+                return Err("Discriminador inválido na instrução transact".to_owned());
             }
-        }
-        Operation::TransferSol => {
-            let shielded_str = shielded_counterparty
-                .ok_or_else(|| "Identidade confidencial completa ausente na transferência".to_owned())?;
-            let parsed = ShieldedAddress::from_str(shielded_str)
-                .map_err(|_| "Identidade confidencial inválida na revisão".to_owned())?;
-            if parsed.to_string() != shielded_str {
-                return Err("Identidade confidencial fora do formato canônico".to_owned());
+            let decoded = TransactIxData::deserialize(payload)
+                .map_err(|_| "Falha ao decodificar TransactIxData canônico".to_owned())?;
+            validate_interface_transfers(&decoded.interface_transfers)
+                .map_err(|_| "Interface transfers inválidos em TransactIxData".to_owned())?;
+            validate_input_tree_contexts(&decoded.inputs, &decoded.tree_contexts)
+                .map_err(|_| "Contextos de árvore de entrada inválidos em TransactIxData".to_owned())?;
+            if decoded.proof == (TransactProof {
+                a: [0u8; 32],
+                b: [0u8; 128],
+                c: [0u8; 32],
+            }) {
+                return Err("Prova Groth16 ausente ou zerada na instrução transact".to_owned());
+            }
+            if decoded.data_hash.is_some()
+                || decoded.ring_data_hash.is_some()
+                || !decoded.messages.is_empty()
+            {
+                return Err("Metadados externos ou de policy ring não autorizados em TransactIxData".to_owned());
+            }
+
+            // Verify cryptographic witness binding between pre-proof SppProofInputs and compiled instruction.
+            if decoded.private_tx_hash != witness.private_tx_hash
+                || decoded.tx_viewing_pk != witness.tx_viewing_pk
+                || decoded.salt != witness.salt
+            {
+                return Err("Compromisso criptográfico da instrução transact diverge dos inputs aprovados".to_owned());
+            }
+            if decoded.inputs.len() != witness.nullifiers.len()
+                || !decoded
+                    .inputs
+                    .iter()
+                    .zip(&witness.nullifiers)
+                    .all(|(inp, exp_nul)| &inp.nullifier_hash == exp_nul)
+            {
+                return Err("Nullifiers da instrução transact divergem dos UTXOs selecionados".to_owned());
+            }
+            if decoded.outputs.len() != witness.outputs.len()
+                || decoded.outputs.len() != witness.resolved_owner_tags.len()
+            {
+                return Err("Quantidade de outputs em TransactIxData diverge da transação preparada".to_owned());
+            }
+            let mut resolved_tags = Vec::with_capacity(decoded.outputs.len());
+            for (idx, out) in decoded.outputs.iter().enumerate() {
+                let expected_out = &witness.outputs[idx];
+                if out.utxo_hash != expected_out.utxo_hash || out.data != expected_out.data {
+                    return Err("Compromisso de output ou nota cifrada adulterada na instrução transact".to_owned());
+                }
+                let tag_bytes = fetch_tag(&out.owner_tag, |acct_idx| {
+                    v1.account_keys.get(acct_idx as usize).map(|k| k.to_bytes())
+                })
+                .map_err(|_| "OwnerTag inválido em TransactOutput".to_owned())?;
+                if tag_bytes != witness.resolved_owner_tags[idx] {
+                    return Err("OwnerTag resolvido diverge do destinatário preparado".to_owned());
+                }
+                resolved_tags.push(tag_bytes);
+            }
+
+            // Verify fixed prefix accounts, input trees, and derived nullifier PDAs in exact order.
+            let num_trees = decoded.tree_contexts.len();
+            let num_inputs = decoded.inputs.len();
+            let min_prefix = 4usize
+                .checked_add(num_trees)
+                .and_then(|v| v.checked_add(num_inputs))
+                .ok_or_else(|| "Overflow na contagem de contas da instrução".to_owned())?;
+            if ix.accounts.len() < min_prefix {
+                return Err("Lista de contas truncada na instrução transact".to_owned());
+            }
+            check_ix_account(v1, &ix.accounts, 0, wallet_pubkey, true, true, "transact.payer")?;
+            check_ix_account(v1, &ix.accounts, 1, witness.output_tree, true, false, "transact.output_tree")?;
+            check_ix_account(v1, &ix.accounts, 2, PROGRAM_ID_PUBKEY.to_bytes(), false, false, "transact.program")?;
+            check_ix_account(v1, &ix.accounts, 3, Pubkey::default().to_bytes(), false, false, "transact.system_program")?;
+
+            let mut input_tree_pubkeys = Vec::with_capacity(num_trees);
+            for t in 0..num_trees {
+                let pos = 4 + t;
+                let msg_idx = ix.accounts[pos] as usize;
+                let key = v1
+                    .account_keys
+                    .get(msg_idx)
+                    .ok_or_else(|| "Índice de árvore de entrada inválido".to_owned())?;
+                if !v1.is_writable(msg_idx) || is_v1_signer(v1, msg_idx) {
+                    return Err("Papel inválido na conta de árvore de entrada".to_owned());
+                }
+                input_tree_pubkeys.push(Pubkey::new_from_array(key.to_bytes()));
+            }
+            for (k, inp) in decoded.inputs.iter().enumerate() {
+                let pos = 4 + num_trees + k;
+                let tree_pk = input_tree_pubkeys
+                    .get(inp.tree_index as usize)
+                    .ok_or_else(|| "tree_index fora do intervalo das árvores declaradas".to_owned())?;
+                let expected_nul_pda = pda::nullifier_pda(tree_pk, &inp.nullifier_hash).0.to_bytes();
+                check_ix_account(v1, &ix.accounts, pos, expected_nul_pda, true, false, "transact.nullifier_pda")?;
+            }
+
+            let cache_accounts = decoded.circuit.cache_access().map_or(0usize, |access| {
+                usize::from(access.read_bitmap != 0) + 2 * usize::from(access.writes_cache())
+            });
+            let settlement_slice = settlement_accounts(
+                &decoded.interface_transfers,
+                decoded.circuit,
+                &ix.accounts,
+            )
+            .ok_or_else(|| "Contas de liquidação incompatíveis com TransactIxData".to_owned())?;
+
+            // Between nullifier PDAs and settlement_slice only owner_signer accounts (limited to wallet_pubkey) may appear.
+            let settlement_start = ix
+                .accounts
+                .len()
+                .checked_sub(cache_accounts)
+                .and_then(|end| end.checked_sub(settlement_slice.len()))
+                .ok_or_else(|| "Layout de contas inconsistente em transact".to_owned())?;
+            if settlement_start < min_prefix {
+                return Err("Sobreposição inválida entre contas de protocolo e liquidação".to_owned());
+            }
+            for pos in min_prefix..settlement_start {
+                check_ix_account(v1, &ix.accounts, pos, wallet_pubkey, false, true, "transact.owner_signer")?;
+            }
+
+            match operation {
+                Operation::WithdrawSol => {
+                    if shielded_counterparty.is_some() {
+                        return Err("Retirada pública não deve carregar destinatário blindado".to_owned());
+                    }
+                    let expected_dest = Address::from_str(counterparty)
+                        .map_err(|_| "Endereço público de retirada inválido".to_owned())?;
+                    if expected_dest.to_string() != counterparty {
+                        return Err("Endereço público de retirada fora do formato canônico".to_owned());
+                    }
+                    if decoded.interface_transfers != vec![InterfaceTransfer::SolWithdrawal { amount }] {
+                        return Err("Liquidação pública diverge do valor ou tipo SolWithdrawal aprovado".to_owned());
+                    }
+                    if settlement_slice.len() != 2 {
+                        return Err("Grupo de contas de liquidação SOL inválido".to_owned());
+                    }
+                    check_ix_account(
+                        v1,
+                        settlement_slice,
+                        0,
+                        pda::sol_interface().to_bytes(),
+                        true,
+                        false,
+                        "withdraw.sol_interface",
+                    )?;
+                    // Note: when withdrawing back to the wallet's own public address (`expected_dest == payer`),
+                    // account index 0 in the V1 message is the fee payer (signer + writable). For any third-party
+                    // destination, the account must be writable and non-signer.
+                    let expect_dest_signer = expected_dest.to_bytes() == wallet_pubkey;
+                    check_ix_account(
+                        v1,
+                        settlement_slice,
+                        1,
+                        expected_dest.to_bytes(),
+                        true,
+                        expect_dest_signer,
+                        "withdraw.recipient",
+                    )?;
+                }
+                Operation::TransferSol => {
+                    let shielded_str = shielded_counterparty
+                        .ok_or_else(|| "Identidade confidencial completa ausente na transferência".to_owned())?;
+                    let parsed = ShieldedAddress::from_str(shielded_str)
+                        .map_err(|_| "Identidade confidencial inválida na revisão".to_owned())?;
+                    if parsed.to_string() != shielded_str {
+                        return Err("Identidade confidencial fora do formato canônico".to_owned());
+                    }
+                    let derived_pub = parsed
+                        .solana_address()
+                        .map_err(|_| "Chave pública derivada inválida no endereço confidencial".to_owned())?;
+                    if derived_pub.to_string() != counterparty {
+                        return Err("Contraparte pública derivada diverge da identidade confidencial".to_owned());
+                    }
+                    if !decoded.interface_transfers.is_empty() || !settlement_slice.is_empty() {
+                        return Err("Transferência confidencial não pode conter liquidações públicas".to_owned());
+                    }
+                    let expected_recipient_tag = parsed
+                        .confidential_view_tag()
+                        .map_err(|_| "Falha ao derivar view_tag do destinatário confidencial".to_owned())?;
+                    if !resolved_tags.contains(&expected_recipient_tag) {
+                        return Err("Outputs da transferência não contêm a tag criptográfica do destinatário aprovado".to_owned());
+                    }
+                }
+                Operation::DepositSol => unreachable!(),
             }
         }
     }
     Ok(())
 }
 
+fn deserialize_exact_v1(bytes: &[u8]) -> Result<solana_message::v1::Message, String> {
+    let (&prefix, body) = bytes
+        .split_first()
+        .ok_or_else(|| "Mensagem V1 vazia".to_owned())?;
+    if prefix != solana_message::v1::V1_PREFIX {
+        return Err("Prefixo de versão diferente de Solana V1".to_owned());
+    }
+    let v1 = solana_message::v1::deserialize(body)
+        .map_err(|_| "Bytes da mensagem V1 malformados".to_owned())?;
+    if v1.serialize().as_slice() != bytes {
+        return Err("Serialização V1 não canônica ou com bytes excedentes".to_owned());
+    }
+    Ok(v1)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn save_prepared(
     wallet: &mut WalletContext,
     operation: Operation,
@@ -263,6 +657,7 @@ fn save_prepared(
     counterparty: String,
     shielded_counterparty: Option<String>,
     typed_counterparty: Option<String>,
+    witness: Option<ExpectedTransactWitness>,
     message: solana_message::VersionedMessage,
     last_valid_block_height: u64,
 ) -> Result<Vec<u8>, String> {
@@ -272,11 +667,13 @@ fn save_prepared(
     };
     validate_v1_semantics(
         v1,
+        &wallet.shielded_address,
         wallet.public_key,
         operation,
         amount,
         &counterparty,
         shielded_counterparty.as_deref(),
+        witness.as_ref(),
     )?;
     let bytes = message.serialize();
     if bytes.is_empty() || bytes.len() + 64 > 4_096 {
@@ -288,6 +685,7 @@ fn save_prepared(
         counterparty,
         shielded_counterparty,
         typed_counterparty,
+        witness,
         message: bytes.clone(),
         last_valid_block_height,
     });
@@ -342,11 +740,15 @@ fn prepare_deposit_sol(
         ComputeBudgetConfig::for_instruction_count(1),
     ).map_err(|_| "Não foi possível compilar a mensagem de depósito".to_owned())?;
     save_prepared(
-        wallet, Operation::DepositSol, amount,
+        wallet,
+        Operation::DepositSol,
+        amount,
         bs58::encode(wallet.public_key).into_string(),
         None,
         None,
-        message, last_valid_block_height,
+        None,
+        message,
+        last_valid_block_height,
     )
 }
 
@@ -383,6 +785,7 @@ fn prepare_private_sol(
     let review_counterparty: String;
     let review_shielded: Option<String>;
     let review_typed: Option<String>;
+    let parsed_shielded_recipient: Option<ShieldedAddress>;
     match operation {
         Operation::TransferSol => {
             let shielded = ShieldedAddress::from_str(trimmed)
@@ -398,8 +801,8 @@ fn prepare_private_sol(
             settlement_transfers = Vec::new();
             review_counterparty = public_address.to_string();
             review_shielded = Some(canonical);
-            // Exact canonical shielded string entered by the user.
             review_typed = Some(trimmed.to_owned());
+            parsed_shielded_recipient = Some(shielded);
         }
         Operation::WithdrawSol => {
             let destination = Address::from_str(trimmed)
@@ -414,12 +817,20 @@ fn prepare_private_sol(
             review_counterparty = canonical_dest;
             review_shielded = None;
             review_typed = Some(trimmed.to_owned());
+            parsed_shielded_recipient = None;
         }
         Operation::DepositSol => return Err("Operação inválida".to_owned()),
     }
 
     let proof_inputs = transaction.encrypt(&wallet.keys)
         .map_err(|_| "Não foi possível preparar os dados confidenciais".to_owned())?;
+    let witness = build_expected_transact_witness(
+        &proof_inputs,
+        &wallet.shielded_address,
+        operation,
+        amount,
+        parsed_shielded_recipient.as_ref(),
+    )?;
     let signed = SignedPrivateTransaction {
         transaction: proof_inputs,
         settlement_transfers,
@@ -429,8 +840,15 @@ fn prepare_private_sol(
         .map_err(|_| "O provador TEE ou o indexador Helius não concluiu a prova; nada foi assinado".to_owned())?;
 
     save_prepared(
-        wallet, operation, amount, review_counterparty, review_shielded, review_typed,
-        unsigned.message, unsigned.last_valid_block_height,
+        wallet,
+        operation,
+        amount,
+        review_counterparty,
+        review_shielded,
+        review_typed,
+        Some(witness),
+        unsigned.message,
+        unsigned.last_valid_block_height,
     )
 }
 
@@ -466,21 +884,47 @@ fn verify_and_consume(
     message: &[u8],
     approved_hash: &[u8],
     operation: &str,
+    expected_amount: u64,
+    expected_counterparty: &str,
 ) -> bool {
     let Some(prepared) = wallet.prepared.as_ref() else { return false };
     let digest = Sha256::digest(message);
-    let expected = match prepared.operation {
-        Operation::DepositSol => "deposit_sol",
-        Operation::TransferSol => "transfer_sol",
-        Operation::WithdrawSol => "withdraw_sol",
-    };
-    let valid = expected == operation
-        && prepared.message.as_slice() == message
-        && digest.as_slice() == approved_hash;
-    if valid {
-        wallet.prepared = None;
+    if prepared.operation.as_str() != operation
+        || prepared.amount != expected_amount
+        || prepared.message.as_slice() != message
+        || digest.as_slice() != approved_hash
+    {
+        return false;
     }
-    valid
+    let expected_cp = match prepared.operation {
+        Operation::TransferSol => match prepared.shielded_counterparty.as_deref() {
+            Some(s) => s,
+            None => return false,
+        },
+        Operation::DepositSol | Operation::WithdrawSol => prepared.counterparty.as_str(),
+    };
+    if expected_cp != expected_counterparty {
+        return false;
+    }
+    let Ok(v1) = deserialize_exact_v1(message) else {
+        return false;
+    };
+    if validate_v1_semantics(
+        &v1,
+        &wallet.shielded_address,
+        wallet.public_key,
+        prepared.operation,
+        prepared.amount,
+        &prepared.counterparty,
+        prepared.shielded_counterparty.as_deref(),
+        prepared.witness.as_ref(),
+    )
+    .is_err()
+    {
+        return false;
+    }
+    wallet.prepared = None;
+    true
 }
 
 fn new_wallet(public_key: [u8; 32], seed: Vec<u8>) -> Result<WalletContext, String> {
@@ -685,13 +1129,24 @@ pub extern "system" fn Java_com_lockwallet_custody_local_privacy_PrivacyRingNati
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_lockwallet_custody_local_privacy_PrivacyRingNative_nativeVerifyAndConsume(
-    mut env: JNIEnv, _class: JClass, handle: jlong, message: JByteArray, hash: JByteArray, operation: JString,
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    message: JByteArray,
+    hash: JByteArray,
+    operation: JString,
+    expected_amount: jlong,
+    expected_counterparty: JString,
 ) -> jboolean {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let message = bytes(&mut env, message)?;
         let hash = bytes(&mut env, hash)?;
         let operation = string(&mut env, operation)?;
-        with_wallet(handle as i64, |wallet| Ok(verify_and_consume(wallet, &message, &hash, &operation)))
+        let amount = u64::try_from(expected_amount).map_err(|_| "Valor aprovado inválido".to_owned())?;
+        let counterparty = string(&mut env, expected_counterparty)?;
+        with_wallet(handle as i64, |wallet| {
+            Ok(verify_and_consume(wallet, &message, &hash, &operation, amount, &counterparty))
+        })
     })).unwrap_or_else(|_| Err("Falha ao validar a revisão da operação".to_owned()));
     match result {
         Ok(true) => 1,
@@ -729,13 +1184,113 @@ pub extern "system" fn Java_com_lockwallet_custody_local_privacy_PrivacyRingNati
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey as TestSigningKey};
+    use spr_instruction::instruction::{Transact, TransactSolTransferAccounts};
+    use spr_interface::instruction::{CircuitId, InputUtxo, OwnerTag, TreeContext};
 
-    fn fixture_wallet() -> (WalletContext, [u8; 32]) {
-        let signing = TestSigningKey::from_bytes(&[7u8; 32]);
+    fn fixture_wallet_with_seed(seed_byte: u8) -> (WalletContext, [u8; 32]) {
+        let signing = TestSigningKey::from_bytes(&[seed_byte; 32]);
         let public_key = signing.verifying_key().to_bytes();
         let derivation_message = ed25519_derivation_message(&public_key);
         let signature = signing.sign(&derivation_message).to_bytes().to_vec();
         (new_wallet(public_key, signature).expect("valid TSPP derivation"), public_key)
+    }
+
+    fn fixture_wallet() -> (WalletContext, [u8; 32]) {
+        fixture_wallet_with_seed(7u8)
+    }
+
+    fn build_valid_deposit_v1(wallet: &WalletContext, amount: u64, memo: Option<Vec<u8>>) -> solana_message::VersionedMessage {
+        let ix = Deposit {
+            tree: pda::tree(0),
+            depositor: Pubkey::new_from_array(wallet.public_key),
+            deposits: vec![AssetDeposit {
+                asset: DepositAsset::Sol,
+                view_tag: wallet.shielded_address.confidential_view_tag().unwrap(),
+                owner: wallet.shielded_address.owner_hash().unwrap(),
+                amount,
+                memo,
+            }],
+        }
+        .instruction()
+        .unwrap();
+        let payer = Address::new_from_array(wallet.public_key);
+        compile_message(
+            &payer,
+            &[ix],
+            solana_hash::Hash::new_from_array([5u8; 32]),
+            ComputeBudgetConfig::for_instruction_count(1),
+        )
+        .unwrap()
+    }
+
+    fn build_transact_fixture(
+        wallet: &WalletContext,
+        interface_transfers: Vec<InterfaceTransfer>,
+        interface_accounts: Vec<TransactInterfaceTransferAccounts>,
+        recipient_tag: [u8; 32],
+    ) -> (solana_message::VersionedMessage, ExpectedTransactWitness) {
+        let nul = [0x33u8; 32];
+        let utxo_hash = [0x44u8; 32];
+        let private_tx_hash = [0x55u8; 32];
+        let tx_viewing_pk = [0x66u8; 33];
+        let salt = [0x77u8; 16];
+        let outputs = vec![TransactOutput {
+            utxo_hash,
+            owner_tag: OwnerTag::Inline(recipient_tag),
+            data: Some(vec![1, 2, 3, 4]),
+        }];
+        let ix_data = TransactIxData {
+            expiry_unix_ts: u64::MAX,
+            tx_viewing_pk,
+            salt,
+            interface_transfers,
+            data_hash: None,
+            ring_data_hash: None,
+            outputs: outputs.clone(),
+            messages: Vec::new(),
+            private_tx_hash,
+            circuit: CircuitId::Transfer1x1,
+            proof: TransactProof {
+                a: [1u8; 32],
+                b: [2u8; 128],
+                c: [3u8; 32],
+            },
+            inputs: vec![InputUtxo {
+                nullifier_hash: nul,
+                tree_index: 0,
+            }],
+            tree_contexts: vec![TreeContext {
+                utxo_tree_root_index: 0,
+                nullifier_tree_root_index: 0,
+            }],
+        };
+        let ix = Transact {
+            payer: Pubkey::new_from_array(wallet.public_key),
+            input_trees: vec![pda::tree(0)],
+            output_tree: pda::tree(0),
+            owner_signers: Vec::new(),
+            interface_transfer_accounts: interface_accounts,
+            data: ix_data,
+        }
+        .instruction();
+        let payer = Address::new_from_array(wallet.public_key);
+        let msg = compile_message(
+            &payer,
+            &[ix],
+            solana_hash::Hash::new_from_array([8u8; 32]),
+            ComputeBudgetConfig::for_instruction_count(1),
+        )
+        .unwrap();
+        let witness = ExpectedTransactWitness {
+            output_tree: pda::tree(0).to_bytes(),
+            private_tx_hash,
+            tx_viewing_pk,
+            salt,
+            outputs,
+            resolved_owner_tags: vec![recipient_tag],
+            nullifiers: vec![nul],
+        };
+        (msg, witness)
     }
 
     #[test]
@@ -760,131 +1315,236 @@ mod tests {
     }
 
     #[test]
-    fn approval_is_bound_to_exact_bytes_and_operation_and_is_single_use() {
-        let (mut wallet, _) = fixture_wallet();
-        let message = vec![0x81, 1, 2, 3, 4];
-        let digest = Sha256::digest(&message);
-        wallet.prepared = Some(Prepared {
-            operation: Operation::TransferSol,
-            amount: 250_000_000,
-            counterparty: "shielded-destination".to_owned(),
-            shielded_counterparty: Some("shielded-destination".to_owned()),
-            typed_counterparty: Some("shielded-destination".to_owned()),
-            message: message.clone(),
-            last_valid_block_height: 99,
-        });
+    fn r3_deposit_rejects_amount_smuggled_in_memo_and_account_role_tampering() {
+        let (mut wallet, pk) = fixture_wallet();
+        let counterparty = bs58::encode(pk).into_string();
+        let approved_amount = 250_000_000u64;
 
-        assert!(!verify_and_consume(&mut wallet, &message, &digest, "withdraw_sol"));
+        // 1. Valid canonical deposit passes save_prepared and single-use verify_and_consume.
+        let valid_msg = build_valid_deposit_v1(&wallet, approved_amount, None);
+        let bytes = save_prepared(
+            &mut wallet,
+            Operation::DepositSol,
+            approved_amount,
+            counterparty.clone(),
+            None,
+            None,
+            None,
+            valid_msg,
+            120,
+        )
+        .expect("valid deposit");
+        let digest = Sha256::digest(&bytes);
+        // Mismatched Kotlin metadata (wrong amount or wrong counterparty or wrong op) rejected without consuming!
+        assert!(!verify_and_consume(&mut wallet, &bytes, &digest, "deposit_sol", approved_amount + 1, &counterparty));
+        assert!(!verify_and_consume(&mut wallet, &bytes, &digest, "deposit_sol", approved_amount, "11111111111111111111111111111111"));
+        assert!(!verify_and_consume(&mut wallet, &bytes, &digest, "withdraw_sol", approved_amount, &counterparty));
         assert!(wallet.prepared.is_some());
-        let changed = [0x81, 9, 2, 3, 4];
-        let changed_digest = Sha256::digest(changed);
-        assert!(!verify_and_consume(&mut wallet, &changed, &changed_digest, "transfer_sol"));
-        assert!(wallet.prepared.is_some());
-        assert!(verify_and_consume(&mut wallet, &message, &digest, "transfer_sol"));
+        // Exact match succeeds once and rejects replay.
+        assert!(verify_and_consume(&mut wallet, &bytes, &digest, "deposit_sol", approved_amount, &counterparty));
         assert!(wallet.prepared.is_none());
-        assert!(!verify_and_consume(&mut wallet, &message, &digest, "transfer_sol"));
+        assert!(!verify_and_consume(&mut wallet, &bytes, &digest, "deposit_sol", approved_amount, &counterparty));
+
+        // 2. Adversarial deposit: real amount is 900_000_000, while approved_amount LE bytes are smuggled in memo!
+        let smuggled = build_valid_deposit_v1(
+            &wallet,
+            900_000_000,
+            Some(approved_amount.to_le_bytes().to_vec()),
+        );
+        let solana_message::VersionedMessage::V1(smuggled_v1) = &smuggled else { panic!("expected v1") };
+        assert!(validate_v1_semantics(
+            smuggled_v1,
+            &wallet.shielded_address,
+            pk,
+            Operation::DepositSol,
+            approved_amount,
+            &counterparty,
+            None,
+            None,
+        )
+        .is_err());
+
+        // 3. Swapping account positions (tree vs sol_interface, both writable) must fail closed!
+        let mut swapped_v1 = match build_valid_deposit_v1(&wallet, approved_amount, None) {
+            solana_message::VersionedMessage::V1(m) => m,
+            _ => panic!("expected v1"),
+        };
+        swapped_v1.instructions[0].accounts.swap(0, 4);
+        assert!(validate_v1_semantics(
+            &swapped_v1,
+            &wallet.shielded_address,
+            pk,
+            Operation::DepositSol,
+            approved_amount,
+            &counterparty,
+            None,
+            None,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn r3_withdraw_and_transfer_enforce_exact_settlement_commitments_and_recipient_binding() {
+        let (mut wallet, pk) = fixture_wallet();
+        let (recipient_wallet, _) = fixture_wallet_with_seed(21u8);
+        let dest_pub = Pubkey::new_from_array([42u8; 32]);
+        let wrong_dest = Pubkey::new_from_array([43u8; 32]);
+        let amount = 150_000_000u64;
+
+        // 1. Valid WithdrawSol passes, while wrong amount, wrong destination, swapped accounts, or SolDeposit leg fail.
+        let own_tag = wallet.shielded_address.confidential_view_tag().unwrap();
+        let (withdraw_msg, withdraw_witness) = build_transact_fixture(
+            &wallet,
+            vec![InterfaceTransfer::SolWithdrawal { amount }],
+            vec![TransactInterfaceTransferAccounts::Sol(TransactSolTransferAccounts {
+                recipient: dest_pub,
+            })],
+            own_tag,
+        );
+        let dest_b58 = Address::new_from_array(dest_pub.to_bytes()).to_string();
+        let wrong_b58 = Address::new_from_array(wrong_dest.to_bytes()).to_string();
+        let solana_message::VersionedMessage::V1(withdraw_v1) = &withdraw_msg else { panic!("v1") };
+
+        assert!(validate_v1_semantics(
+            withdraw_v1,
+            &wallet.shielded_address,
+            pk,
+            Operation::WithdrawSol,
+            amount,
+            &dest_b58,
+            None,
+            Some(&withdraw_witness),
+        )
+        .is_ok());
+        // Wrong approved amount or wrong destination rejected!
+        assert!(validate_v1_semantics(
+            withdraw_v1,
+            &wallet.shielded_address,
+            pk,
+            Operation::WithdrawSol,
+            amount + 1,
+            &dest_b58,
+            None,
+            Some(&withdraw_witness),
+        )
+        .is_err());
+        assert!(validate_v1_semantics(
+            withdraw_v1,
+            &wallet.shielded_address,
+            pk,
+            Operation::WithdrawSol,
+            amount,
+            &wrong_b58,
+            None,
+            Some(&withdraw_witness),
+        )
+        .is_err());
+
+        // Swapping the two writable settlement accounts (sol_interface vs recipient) MUST be rejected!
+        let mut swapped_settlement = withdraw_v1.clone();
+        let acc_len = swapped_settlement.instructions[0].accounts.len();
+        swapped_settlement.instructions[0].accounts.swap(acc_len - 2, acc_len - 1);
+        assert!(validate_v1_semantics(
+            &swapped_settlement,
+            &wallet.shielded_address,
+            pk,
+            Operation::WithdrawSol,
+            amount,
+            &dest_b58,
+            None,
+            Some(&withdraw_witness),
+        )
+        .is_err());
+
+        // 2. Valid TransferSol bound to recipient_wallet.shielded_address passes; modifying shielded recipient or commitments fails!
+        let rec_shielded_str = recipient_wallet.shielded_address.to_string();
+        let rec_pub_str = recipient_wallet.shielded_address.solana_address().unwrap().to_string();
+        let rec_tag = recipient_wallet.shielded_address.confidential_view_tag().unwrap();
+        let (transfer_msg, transfer_witness) = build_transact_fixture(
+            &wallet,
+            Vec::new(),
+            Vec::new(),
+            rec_tag,
+        );
+        let transfer_bytes = save_prepared(
+            &mut wallet,
+            Operation::TransferSol,
+            amount,
+            rec_pub_str.clone(),
+            Some(rec_shielded_str.clone()),
+            Some(rec_shielded_str.clone()),
+            Some(transfer_witness.clone()),
+            transfer_msg.clone(),
+            200,
+        )
+        .expect("valid transfer_sol");
+
+        // Trying to verify_and_consume with a different shielded recipient fails closed!
+        let other_shielded_str = wallet.shielded_address.to_string();
+        let transfer_digest = Sha256::digest(&transfer_bytes);
+        assert!(!verify_and_consume(
+            &mut wallet,
+            &transfer_bytes,
+            &transfer_digest,
+            "transfer_sol",
+            amount,
+            &other_shielded_str,
+        ));
+        assert!(wallet.prepared.is_some());
+
+        // Tampering with private_tx_hash witness or output commitment fails closed!
+        let solana_message::VersionedMessage::V1(transfer_v1) = &transfer_msg else { panic!("v1") };
+        let mut tampered_witness = transfer_witness.clone();
+        tampered_witness.private_tx_hash[0] ^= 0xff;
+        assert!(validate_v1_semantics(
+            transfer_v1,
+            &wallet.shielded_address,
+            pk,
+            Operation::TransferSol,
+            amount,
+            &rec_pub_str,
+            Some(&rec_shielded_str),
+            Some(&tampered_witness),
+        )
+        .is_err());
+
+        // Consuming with exact approved parameters succeeds once.
+        assert!(verify_and_consume(
+            &mut wallet,
+            &transfer_bytes,
+            &transfer_digest,
+            "transfer_sol",
+            amount,
+            &rec_shielded_str,
+        ));
+        assert!(wallet.prepared.is_none());
     }
 
     #[test]
     fn cancel_prepared_discards_the_operation() {
-        let (mut wallet, _) = fixture_wallet();
-        wallet.prepared = Some(Prepared {
-            operation: Operation::DepositSol,
-            amount: 500_000_000,
-            counterparty: "wallet".to_owned(),
-            shielded_counterparty: None,
-            typed_counterparty: None,
-            message: vec![0x81, 1],
-            last_valid_block_height: 100,
-        });
+        let (mut wallet, pk) = fixture_wallet();
+        let counterparty = bs58::encode(pk).into_string();
+        let msg = build_valid_deposit_v1(&wallet, 500_000_000, None);
+        save_prepared(
+            &mut wallet,
+            Operation::DepositSol,
+            500_000_000,
+            counterparty,
+            None,
+            None,
+            None,
+            msg,
+            100,
+        )
+        .expect("save deposit");
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed) as i64;
         lock_wallets().expect("wallet map").insert(handle, Arc::new(WalletSession::new(wallet)));
         cancel_prepared(handle).expect("cancel");
         with_wallet(handle, |wallet| {
             assert!(wallet.prepared.is_none());
             Ok(())
-        }).expect("session remains active");
+        })
+        .expect("session remains active");
         lock_wallets().expect("wallet map").remove(&handle);
-    }
-
-    #[test]
-    fn v1_semantic_guard_rejects_unauthorized_program_and_missing_destination() {
-        let (wallet, pk) = fixture_wallet();
-        let payer = Address::new_from_array(pk);
-        let rogue_prog = Address::new_from_array([99u8; 32]);
-        let official_prog = Address::new_from_array(PROGRAM_ID_PUBKEY.to_bytes());
-        let dest = Address::new_from_array([42u8; 32]);
-        let other = Address::new_from_array([43u8; 32]);
-        let header = solana_message::MessageHeader {
-            num_required_signatures: 1,
-            num_readonly_signed_accounts: 0,
-            num_readonly_unsigned_accounts: 1,
-        };
-        let bh = solana_hash::Hash::default();
-        let rogue_msg = solana_message::v1::Message::new(
-            header,
-            solana_message::v1::TransactionConfig::empty(),
-            bh,
-            vec![payer, dest, rogue_prog],
-            vec![solana_message::compiled_instruction::CompiledInstruction::new_from_raw_parts(
-                2,
-                vec![0, 1],
-                vec![1, 2, 3],
-            )],
-        );
-        assert!(validate_v1_semantics(
-            &rogue_msg,
-            pk,
-            Operation::WithdrawSol,
-            100_000,
-            &dest.to_string(),
-            None,
-        ).is_err());
-
-        let valid_withdraw = solana_message::v1::Message::new(
-            header,
-            solana_message::v1::TransactionConfig::empty(),
-            bh,
-            vec![payer, dest, official_prog],
-            vec![solana_message::compiled_instruction::CompiledInstruction::new_from_raw_parts(
-                2,
-                vec![0, 1],
-                vec![1, 2, 3],
-            )],
-        );
-        assert!(validate_v1_semantics(
-            &valid_withdraw,
-            pk,
-            Operation::WithdrawSol,
-            100_000,
-            &dest.to_string(),
-            None,
-        ).is_ok());
-        // Wrong counterparty in review must fail closed!
-        assert!(validate_v1_semantics(
-            &valid_withdraw,
-            pk,
-            Operation::WithdrawSol,
-            100_000,
-            &other.to_string(),
-            None,
-        ).is_err());
-        // TransferSol without full canonical 97-byte shielded address must fail closed!
-        assert!(validate_v1_semantics(
-            &valid_withdraw,
-            pk,
-            Operation::TransferSol,
-            100_000,
-            &dest.to_string(),
-            None,
-        ).is_err());
-        assert!(validate_v1_semantics(
-            &valid_withdraw,
-            pk,
-            Operation::TransferSol,
-            100_000,
-            &dest.to_string(),
-            Some(&wallet.shielded_address.to_string()),
-        ).is_ok());
     }
 }

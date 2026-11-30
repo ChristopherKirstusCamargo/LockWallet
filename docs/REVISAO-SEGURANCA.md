@@ -1,6 +1,8 @@
-# Revisão de segurança da versão final
+# Revisão de segurança (histórico até 26–28/11/2026)
 
-Data: 26/11/2026 · Escopo: código do `main`, APK release assinado e publicação no GitHub.
+> **Nota de atualização (`v5.3.0`–`v5.5.0`, 30/11/2026):** este documento preserva o registro histórico das rodadas F-01 a F-25. Para a arquitetura vigente — incluindo chave offline persistente RSA-4096 (`1705dd89...`), Envio Relâmpago com biometria contextual restrita a destinos HMAC aprovados, e as correções adversariais `R1`–`R7` da `v5.5.0` (`UpdateStatusReceiver` privado, `PinnedIpSslSocketFactory` direto sem segundo DNS, deserializadores oficiais V1 `DepositIxData`/`TransactIxData`, `Finding.blocking` explícito e `SendPolicy` sem `System.currentTimeMillis()`) — consulte [`../SECURITY.md`](../SECURITY.md) e [`../CHANGELOG.md`](../CHANGELOG.md).
+
+Data: 26/11/2026 · Escopo original: código do `main` na época, APK release assinado e publicação no GitHub.
 
 Revisão interna em dois papéis: **ataque** (tentar quebrar cada área abaixo, com a carteira tratada como se guardasse
 valores altos) e **defesa** (corrigir, testar e documentar). Não é uma auditoria externa nem uma declaração de

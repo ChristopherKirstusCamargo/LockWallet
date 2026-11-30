@@ -53,6 +53,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Private, non-exported receiver exclusively for PackageInstaller session callbacks (R1 / R7).
+             External apps cannot send broadcasts to it; sessions additionally verify a per-session secret token. -->
+        <receiver
+            android:name=".update.UpdateStatusReceiver"
+            android:exported="false" />
 
         <!-- androidx.profileinstaller (pulled in transitively by Compose) adds an exported receiver
              guarded by DUMP. Removed to keep the exported surface to the launcher only (v2.2 §8.4).

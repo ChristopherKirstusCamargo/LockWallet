@@ -115,4 +115,171 @@ class AppUpdaterTest {
         val failed = runCatching { AppUpdater.parseReleaseJson(evilAssetUrlJson) }.isFailure
         assertTrue(failed)
     }
+
+    @Test fun r7StatusCallbackIntentUsesApplicationContextAndExplicitPrivateReceiver() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val wrapped = object : android.content.ContextWrapper(app) {}
+        val callback = AppUpdater.buildStatusCallbackIntent(wrapped, "session-secret-token")
+
+        assertEquals(AppUpdater.ACTION_UPDATE_STATUS, callback.action)
+        assertEquals(app.packageName, callback.`package`)
+        assertEquals(
+            android.content.ComponentName(app.packageName, com.lockwallet.app.update.UpdateStatusReceiver::class.java.name),
+            callback.component,
+        )
+        assertEquals("session-secret-token", callback.getStringExtra(AppUpdater.EXTRA_SESSION_TOKEN))
+    }
+
+    @Test fun r1ExportedMainActivityIgnoresForgedExternalUpdateStatusIntents() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val shadowApp = org.robolectric.Shadows.shadowOf(app)
+        shadowApp.grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
+        shadowApp.clearNextStartedActivities()
+        MainActivity.rpcOverride = { null }
+        AppUpdater.clearSessionsForTest()
+
+        val hijackPayload = android.content.Intent("com.attacker.HIJACK")
+            .setData(android.net.Uri.parse("content://com.lockwallet.app/vault"))
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val forged = android.content.Intent(app, MainActivity::class.java)
+            .setAction(AppUpdater.ACTION_UPDATE_STATUS)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION)
+            .putExtra(android.content.Intent.EXTRA_INTENT, hijackPayload)
+
+        val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java, forged)
+        try {
+            controller.create().start().resume()
+            assertNull("onCreate must never forward EXTRA_INTENT", shadowApp.nextStartedActivity)
+            controller.newIntent(forged)
+            assertNull("onNewIntent must never forward EXTRA_INTENT", shadowApp.nextStartedActivity)
+            assertEquals(AppUpdater.Phase.Idle, AppUpdater.phase)
+        } finally {
+            runCatching { controller.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun r1PrivateUpdateStatusReceiverEnforcesSessionTokenAndSanitizesConfirmationIntent() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val shadowApp = org.robolectric.Shadows.shadowOf(app)
+        val shadowPm = org.robolectric.Shadows.shadowOf(app.packageManager)
+        shadowApp.clearNextStartedActivities()
+        AppUpdater.clearSessionsForTest()
+
+        // Register a legitimate system PackageInstaller confirmation activity and an untrusted third-party activity.
+        val sysPkg = "com.android.packageinstaller"
+        val sysAct = "$sysPkg.ConfirmInstallActivity"
+        val sysAppInfo = android.content.pm.ApplicationInfo().apply {
+            packageName = sysPkg
+            flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+        }
+        val sysActInfo = android.content.pm.ActivityInfo().apply {
+            packageName = sysPkg
+            name = sysAct
+            applicationInfo = sysAppInfo
+            exported = true
+        }
+        shadowPm.installPackage(android.content.pm.PackageInfo().apply {
+            packageName = sysPkg
+            applicationInfo = sysAppInfo
+            activities = arrayOf(sysActInfo)
+        })
+        shadowPm.addIntentFilterForActivity(
+            android.content.ComponentName(sysPkg, sysAct),
+            android.content.IntentFilter("android.content.pm.action.CONFIRM_INSTALL"),
+        )
+
+        val evilPkg = "com.evil.spoofinstaller"
+        val evilAct = "$evilPkg.FakeConfirmActivity"
+        val evilAppInfo = android.content.pm.ApplicationInfo().apply {
+            packageName = evilPkg
+            flags = 0 // Non-system app!
+        }
+        val evilActInfo = android.content.pm.ActivityInfo().apply {
+            packageName = evilPkg
+            name = evilAct
+            applicationInfo = evilAppInfo
+            exported = true
+        }
+        shadowPm.installPackage(android.content.pm.PackageInfo().apply {
+            packageName = evilPkg
+            applicationInfo = evilAppInfo
+            activities = arrayOf(evilActInfo)
+        })
+        shadowPm.addIntentFilterForActivity(
+            android.content.ComponentName(evilPkg, evilAct),
+            android.content.IntentFilter("com.evil.CONFIRM"),
+        )
+
+        // 1) Unknown session ID or mismatched token is rejected before inspecting EXTRA_INTENT.
+        AppUpdater.registerSessionForTest(sessionId = 77, token = "valid-token-128", versionCode = 26L, tagName = "v5.5.0")
+        val wrongTokenBroadcast = AppUpdater.buildStatusCallbackIntent(app, "forged-token")
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, 77)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_SUCCESS)
+        assertTrue(AppUpdater.handleInstallerBroadcast(app, wrongTokenBroadcast) is AppUpdater.BroadcastOutcome.Rejected)
+
+        val unknownSessionBroadcast = AppUpdater.buildStatusCallbackIntent(app, "valid-token-128")
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, 999)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_SUCCESS)
+        assertTrue(AppUpdater.handleInstallerBroadcast(app, unknownSessionBroadcast) is AppUpdater.BroadcastOutcome.Rejected)
+
+        val wrongPkgBroadcast = AppUpdater.buildStatusCallbackIntent(app, "valid-token-128")
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, 77)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_PACKAGE_NAME, "com.other.pkg")
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_SUCCESS)
+        assertTrue(AppUpdater.handleInstallerBroadcast(app, wrongPkgBroadcast) is AppUpdater.BroadcastOutcome.Rejected)
+
+        // 2) Sanitizer blocks URI grant flags, ClipData, non-package/content schemes, and non-system activities.
+        val validSystemConfirm = android.content.Intent("android.content.pm.action.CONFIRM_INSTALL")
+            .setComponent(android.content.ComponentName(sysPkg, sysAct))
+        assertNull(
+            AppUpdater.sanitizeConfirmationIntent(
+                app,
+                android.content.Intent(validSystemConfirm).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
+        )
+        assertNull(
+            AppUpdater.sanitizeConfirmationIntent(
+                app,
+                android.content.Intent(validSystemConfirm).apply {
+                    clipData = android.content.ClipData.newPlainText("leak", "secret")
+                },
+            )
+        )
+        assertNull(
+            AppUpdater.sanitizeConfirmationIntent(
+                app,
+                android.content.Intent(validSystemConfirm).setData(android.net.Uri.parse("https://attacker.example/phish")),
+            )
+        )
+        assertNull(
+            AppUpdater.sanitizeConfirmationIntent(
+                app,
+                android.content.Intent("com.evil.CONFIRM").setComponent(android.content.ComponentName(evilPkg, evilAct)),
+            )
+        )
+
+        // 3) Valid system confirmation intent is accepted, component-pinned, and transitions to AwaitingConfirmation.
+        val pendingBroadcast = AppUpdater.buildStatusCallbackIntent(app, "valid-token-128")
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, 77)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_PACKAGE_NAME, app.packageName)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION)
+            .putExtra(android.content.Intent.EXTRA_INTENT, validSystemConfirm)
+        val outcome = AppUpdater.handleInstallerBroadcast(app, pendingBroadcast)
+        assertTrue(outcome is AppUpdater.BroadcastOutcome.LaunchedConfirmation)
+        val launched = shadowApp.nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(android.content.ComponentName(sysPkg, sysAct), launched.component)
+        assertTrue(AppUpdater.phase is AppUpdater.Phase.AwaitingConfirmation)
+
+        // 4) Subsequent STATUS_SUCCESS with matching session token transitions cleanly to Installed and clears session.
+        val successBroadcast = AppUpdater.buildStatusCallbackIntent(app, "valid-token-128")
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, 77)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_PACKAGE_NAME, app.packageName)
+            .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_SUCCESS)
+        assertEquals(AppUpdater.BroadcastOutcome.Accepted, AppUpdater.handleInstallerBroadcast(app, successBroadcast))
+        assertEquals(AppUpdater.Phase.Installed("v5.5.0", 26L), AppUpdater.phase)
+        // Replaying the consumed session is rejected.
+        assertTrue(AppUpdater.handleInstallerBroadcast(app, successBroadcast) is AppUpdater.BroadcastOutcome.Rejected)
+        AppUpdater.clearSessionsForTest()
+    }
 }

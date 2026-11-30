@@ -1,0 +1,3 @@
+# Optional hardened XML parser used automatically by tools/sbom.py and tools/verification/generate_report.py
+# when installed; both scripts also reject DOCTYPE/ENTITY declarations and oversize inputs upfront on stdlib.
+defusedxml==0.7.1

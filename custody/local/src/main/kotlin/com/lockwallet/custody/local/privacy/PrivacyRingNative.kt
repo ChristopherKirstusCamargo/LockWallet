@@ -34,7 +34,14 @@ internal object PrivacyRingNative {
     @JvmStatic external fun nativePrepareWithdrawSol(handle: Long, rpcUrl: String, publicRecipient: String, amountLamports: Long): ByteArray
     @JvmStatic external fun nativePreparedReview(handle: Long): String
     @JvmStatic external fun nativeCancelPrepared(handle: Long)
-    @JvmStatic external fun nativeVerifyAndConsume(handle: Long, message: ByteArray, approvedHash: ByteArray, operation: String): Boolean
+    @JvmStatic external fun nativeVerifyAndConsume(
+        handle: Long,
+        message: ByteArray,
+        approvedHash: ByteArray,
+        operation: String,
+        expectedAmountLamports: Long,
+        expectedCounterparty: String,
+    ): Boolean
     @JvmStatic external fun nativeCloseWallet(handle: Long)
 
     fun derivationMessage(publicKey: ByteArray): ByteArray {
@@ -61,8 +68,21 @@ internal object PrivacyRingNative {
         nativePrepareWithdrawSol(checked(handle), rpcUrl, recipient, amountLamports)
     fun preparedReview(handle: Long): String = nativePreparedReview(checked(handle))
     fun cancelPrepared(handle: Long) = nativeCancelPrepared(checked(handle))
-    fun verifyAndConsume(handle: Long, message: ByteArray, hash: ByteArray, operation: String): Boolean =
-        nativeVerifyAndConsume(checked(handle), message, hash, operation)
+    fun verifyAndConsume(
+        handle: Long,
+        message: ByteArray,
+        hash: ByteArray,
+        operation: String,
+        expectedAmountLamports: Long,
+        expectedCounterparty: String,
+    ): Boolean = nativeVerifyAndConsume(
+        checked(handle),
+        message,
+        hash,
+        operation,
+        expectedAmountLamports,
+        expectedCounterparty,
+    )
     fun closeWallet(handle: Long) {
         if (loaded && handle > 0L) nativeCloseWallet(handle)
     }

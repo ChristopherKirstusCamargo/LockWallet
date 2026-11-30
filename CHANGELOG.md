@@ -1,7 +1,50 @@
 # Changelog
 
-Todas as mudanças relevantes de cada versão. Datas no formato AAAA-MM-DD. A versão publicada como **Lock Wallet**
-(28/11/2026) é a versão final do projeto e não tem número público.
+Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
+
+## [5.5.0] — 2026-11-30 — remediação adversarial R1–R7, atualizador em segundo plano e maturidade de CI (versionCode 26)
+
+### Segurança e criptografia aplicada
+- **R1 & R7 — Isolamento completo dos callbacks do `PackageInstaller` (`AppUpdater` / `UpdateStatusReceiver`):**
+  - Removido o tratamento de `ACTION_UPDATE_STATUS` e o repasse de `Intent.EXTRA_INTENT` da `MainActivity` exportada, eliminando qualquer superfície de *confused deputy* / redirecionamento arbitrário de `Intent`.
+  - Adicionado `UpdateStatusReceiver` dedicado com `android:exported="false"`, construído sempre sobre `context.applicationContext` e classe explícita (`UpdateStatusReceiver::class.java`, corrigindo fragilidade com `ContextWrapper`), autenticado por token aleatório de 128 bits (`SecureRandom`) vinculado ao `sessionId` ativo com TTL de 30 min.
+  - Adicionado `sanitizeConfirmationIntent`: rejeita qualquer `EXTRA_INTENT` com flags `FLAG_GRANT_*_URI_PERMISSION`, `ClipData`, esquemas fora de `package`/`content` ou atividades que não pertençam a pacotes de sistema (`PackageManager.MATCH_SYSTEM_ONLY` + `FLAG_SYSTEM`/`FLAG_UPDATED_SYSTEM_APP`).
+- **R2 — Transporte HTTPS/RPC com pinning direto no socket TLS (`HttpsRpcTransport` / `PinnedIpSslSocketFactory`):**
+  - Eliminado o uso de `HttpsURLConnection` (que executava segunda resolução DNS implícita no Android antes de envolver o socket TLS).
+  - `validateResolvedHost` retém todos os IPs públicos validados em ordem para *failover* resiliente, bloqueando respostas mistas com IPs privados/reservados e exigindo interseção estrita de IPs em mudanças de DNS no meio da sessão.
+  - `PinnedIpSslSocketFactory` valida conjunto de IPs aprovados, estado aberto/conectado do socket, `endpointIdentificationAlgorithm = "HTTPS"`, `SNIHostName` e `HostnameVerifier` em todas as sobrecargas de `SSLSocketFactory`.
+- **R3 — Validação semântica canônica de instruções Solana V1 na ponte Rust (`native/privacy-ring`):**
+  - Substituídas buscas heurísticas `.windows(8)` pelos deserializadores oficiais do SDK (`DepositIxData::deserialize`, `TransactIxData::deserialize`, `validate_interface_transfers`, `validate_input_tree_contexts`, `settlement_accounts` e `fetch_tag`).
+  - Captura de testemunha criptográfica pré-prova (`ExpectedTransactWitness` a partir de `SppProofInputs`) vinculando `private_tx_hash`, `tx_viewing_pk`, `salt`, `nullifiers`, `outputs` e `resolved_owner_tags` ao destinatário e valor exatos aprovados, revalidados em `verify_and_consume` imediatamente antes da assinatura única.
+- **R4 — Classificação explícita no analisador (`TransactionAnalyzer`):** `Finding.blocking` passa a ser propriedade booleana explícita de cada constante do enum (23 bloqueadores e 6 alertas), imune à reordenação ou inserção futura de entradas.
+- **R5 — Políticas de envio 100% independentes do relógio do dispositivo (`SendPolicy` / `ChainModel`):**
+  - Removido todo fallback para `System.currentTimeMillis()`. Gastos confirmados quando o relógio duplo da rede está indisponível são persistidos em `sp.unanchored` (reduzindo o limite disponível na hora e sobrevivendo a reinícios) e ancorados no primeiro `settle(networkNowMs)` validado; contatos adicionados offline recebem sentinela `UNANCHORED_CONTACT_TIME` reconciliada antes de liberar qualquer cooldown de 24 h.
+- **R6 — Endurecimento de `UnlockedWallet.words()` (`LocalSecureProvider`):** valida explicitamente `info.isMnemonic`, `AccountProfile`, byte de tipo no cabeçalho autenticado (`header[38] == KIND_BIP39`) e tamanho canônico da entropia antes de converter em palavras BIP-39, retornando `BAD_ACCOUNT` ou `CORRUPTED` sem expor material sensível.
+
+### Experiência de atualização estilo Play Store (`Ajustes → Sobre`)
+- Atualização com 1 toque executada em escopo de aplicação em segundo plano (`bgScope`), mantendo o download ativo mesmo ao fechar a folha modal.
+- Barra de progresso animada em Liquid Glass, contador de MB em tempo real, sessão `USER_ACTION_NOT_REQUIRED` (Android 12+) e retomada automática em `onResume` após conceder permissão de instalação da fonte oficial.
+
+### SAST, scripts de verificação, testes e documentação
+- Adicionados `.gitleaks.toml` (escopo restrito a vetores determinísticos públicos), `tools/requirements-security.txt` (`defusedxml==0.7.1`) e regra explícita de preservação JNI em `custody/local/consumer-rules.pro`.
+- Endurecidos `tools/verify_apk_manifest.py` (validação de binário/APK e verificação obrigatória de `UpdateStatusReceiver` não exportado), `tools/sbom.py`, `tools/verification/generate_report.py` (bloqueio de `DOCTYPE`/`ENTITY`, limites de tamanho e contenção de caminhos sem symlinks) e `tools/oracle/generate_fixtures.py` (`TEST_ONLY_*`).
+- Documentado `CURVE_KEY = "ed25519 seed"` (constante pública SLIP-0010) em `Slip10Ed25519.kt` e substituído `SecureRandom` com semente fixa de teste por PRNG determinístico dedicado (`DeterministicTestRandom`).
+- Novos testes adversariais cobrindo R1–R7 em Kotlin/Robolectric e Rust (`AppUpdaterTest`, `ManifestAndWindowSecurityTest`, `NetworkTest`, `FindingClassificationTest`, `SendPolicyTest`, `SendPolicyPropertyTest`, `LocalSecureProviderTest` e `native/privacy-ring/src/lib.rs`).
+- Documentação alinhada com métricas reais, separação clara entre revisões assistidas por IA e auditoria externa independente, proveniência de build + geração automática de SBOM CycloneDX no CI e plano de continuidade operacional.
+
+## [5.4.0] — 2026-11-29 — internacionalização em 10 idiomas, campanha de 100.000 amostras e endurecimento (versionCode 25)
+
+- Suporte completo a 10 idiomas (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`) com detecção automática via `LocaleList`, seletor imediato e layout RTL nativo preservando LTR em dados criptográficos.
+- Campanha determinística de 100.000 amostras (fuzzing + propriedades) em 6 domínios com geração automática de `final-report.json` e `verification-curve.svg`.
+- Validação cruzada de saldo/contas em dois RPCs independentes (`balanceVerified` / `accountVerified`), vinculação canônica de 97 bytes para `ShieldedAddress` (`SendPolicy.checkShielded`) e contraste WCAG ≥ 7:1 ajustado em superfícies Liquid Glass (`0xB00A0A0C`).
+- Assinada offline com a chave persistente RSA-4096 PKCS12 (`1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`).
+
+## [5.3.0] — 2026-11-29 — Envio Relâmpago, isolamento de taxas, atualizador interno e chave offline persistente (versionCode 24)
+
+- **Envio Relâmpago (Carga Rápida):** prioridades `2x`–`5x` com tabela comparativa ao vivo, cadastro de endereços confiáveis protegido por PIN + biometria forte + intervalo obrigatório de 1 h em `lightning-policy.json` autenticado por HMAC-SHA256 (`LWLP1`) em relógio duplo, e confirmação biométrica contextual por envio (ou PIN com teto de `0,5 SOL` sem biometria).
+- **Isolamento de taxas:** orçamento tradicional mantido em `≤ 0,001 SOL` (`budgetFor`) e orçamento isolado do Envio Relâmpago em `≤ 0,005 SOL` (`lightningBudgetFor`).
+- **Atualizador verificado (`AppUpdater`) e chave RSA-4096 offline persistente:** transição do modelo anterior de chave efêmera para a chave offline persistente RSA-4096 PKCS12 (certificado SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`), habilitando atualizações *in-place* verificadas criptograficamente.
+- **Fluidez visual Liquid Glass:** *pull-to-refresh* e física elástica de mola na tela inicial, reorganização orgânica do perfil/ajustes e transparência refinada.
 
 ## Lock Wallet — 2026-11-28 — endurecimento de segurança e evolução de design (versionCode 23)
 

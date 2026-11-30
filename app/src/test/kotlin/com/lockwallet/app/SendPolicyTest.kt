@@ -116,4 +116,43 @@ class SendPolicyTest {
         assertTrue(p.check(a, 1, t0 + 1, emptySet()) is Verdict.Blocked)
         assertEquals(Verdict.Allowed, p.check(a, 1, t0 + SendPolicy.WINDOW_MS + 1, emptySet()))
     }
+
+    @Test fun r5UnanchoredConfirmedSpendPersistsWithoutDeviceClockAndReconcilesOnNetworkTime() {
+        val store = Mem()
+        val p1 = SendPolicy(store)
+        p1.requestLimit(5_000_000_000L, t0)
+
+        // Post-confirmation network clock failure: spend is recorded without consulting System.currentTimeMillis()
+        // (so a device clock skewed +2h into the future or back to 1970 cannot make the spend disappear).
+        p1.recordUnanchoredSpend(3_500_000_000L)
+        assertEquals(3_500_000_000L, p1.unanchoredSpendLamports())
+        assertEquals(1_500_000_000L, p1.remaining(t0))
+
+        // Survives app restart on the same persistent store before network clock returns.
+        val p2 = SendPolicy(store)
+        assertEquals(1_500_000_000L, p2.remaining(t0))
+        assertTrue(p2.check(b, 2_000_000_000L, t0 + 5_000L, emptySet()) is Verdict.Blocked)
+
+        // check() settles & anchors the unanchored spend to the verified network timestamp (t0 + 5_000L).
+        assertEquals(0L, p2.unanchoredSpendLamports())
+        assertEquals(3_500_000_000L, p2.spentInWindow(t0 + 5_000L))
+        assertEquals(Verdict.Allowed, p2.check(b, 1_500_000_000L, t0 + 5_000L, emptySet()))
+        // Window reopens 24h after the anchored network timestamp.
+        assertEquals(Verdict.Allowed, p2.check(b, 5_000_000_000L, t0 + 5_000L + SendPolicy.WINDOW_MS + 1L, emptySet()))
+    }
+
+    @Test fun r5OfflineContactSentinelNeverBypassesAllowlistCooldownRegardlessOfDeviceClock() {
+        val store = Mem()
+        val p = SendPolicy(store)
+        // Contact added while allowlist was off and dual-RPC network time was unreachable.
+        p.addContact(a, "OfflineFriend", SendPolicy.UNANCHORED_CONTACT_TIME)
+        p.enableAllowlist()
+
+        // Even before reconciliation, c.addedAtMs > nowMs blocks immediately; check() reconciles to verified t0
+        // and still enforces the full 24 h cooldown starting from t0!
+        assertTrue(p.check(a, 1_000L, t0, emptySet()) is Verdict.Blocked)
+        assertEquals(t0, p.contact(a)!!.addedAtMs)
+        assertTrue(p.check(a, 1_000L, t0 + day - 1L, emptySet()) is Verdict.Blocked)
+        assertEquals(Verdict.Allowed, p.check(a, 1_000L, t0 + day, emptySet()))
+    }
 }

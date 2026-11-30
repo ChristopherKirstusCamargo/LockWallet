@@ -112,7 +112,8 @@ class SendPolicyTamperTest(private val key: String, private val garbage: String)
         private val GARBAGE = listOf("", " ", "0", "-1", "-9223372036854775808", "9223372036854775808", "1e9", "NaN", "null", "[", "{}", "[[1]]",
             "[[\"a\",\"b\"]]", "\u0000damaged", "[[1,2],[3]]", "true")
         @JvmStatic @Parameters(name = "{0} = ''{1}''") fun data(): List<Array<Any>> =
-            listOf("sp.allow", "sp.limit", "sp.spent", "sp.book", "sp.pending", "sp.confirmNew").flatMap { k -> GARBAGE.map { arrayOf<Any>(k, it) } }
+            listOf("sp.allow", "sp.limit", "sp.spent", "sp.unanchored", "sp.book", "sp.pending", "sp.confirmNew")
+                .flatMap { k -> GARBAGE.map { arrayOf<Any>(k, it) } }
     }
 
     @Test fun failsClosed() {
@@ -133,6 +134,13 @@ class SendPolicyTamperTest(private val key: String, private val garbage: String)
                 val parsedOk = runCatching { org.json.JSONArray(garbage).let { a -> (0 until a.length()).forEach { i -> a.getJSONArray(i).let { it.getLong(0); it.getLong(1) } } } }.isSuccess
                 if (!parsedOk) assertTrue(p.check(c, 1, now, emptySet()) is Verdict.Blocked)
                 // a well-formed log is honoured as written; nothing above the limit is ever allowed
+                assertTrue(p.check(c, SOL + 1, now, emptySet()) is Verdict.Blocked)
+            }
+            "sp.unanchored" -> {
+                val nonNegLong = garbage.toLongOrNull()?.takeIf { it >= 0L }
+                if (nonNegLong == null) {
+                    assertTrue(p.check(c, 1, now, emptySet()) is Verdict.Blocked)
+                }
                 assertTrue(p.check(c, SOL + 1, now, emptySet()) is Verdict.Blocked)
             }
             "sp.book" -> assertTrue(p.check(c, 1, now, emptySet()).let { it is Verdict.Blocked || p.contact(c) != null })

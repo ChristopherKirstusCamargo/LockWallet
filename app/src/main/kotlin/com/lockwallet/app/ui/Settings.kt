@@ -1,5 +1,15 @@
 package com.lockwallet.app.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,22 +18,25 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -255,12 +268,18 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                     ToggleRow(tr("Haptics", "触感振动", "कंपन", "Vibración", "الاهتزاز", "Vibrations", "ভাইব্রেশন", "Vibração", "Getaran", "وائبریشن"), c.haptics, Ic.VIBRATE, help = Help.HAPTICS, tag = "haptics-toggle") { c.setHapticsPref(it) }
                 }
             }
-            SettingsSection.ABOUT -> Group {
-                ListRow(tr("Help", "帮助指南", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد"), Ic.HELP, tag = "help-index") { sheets.show { HelpIndex() } }
-                Divider()
-                ListRow(tr("Check for updates", "检查更新", "अपडेट जांचें", "Verificar actualizaciones", "التحقق من التحديثات", "Vérifier les mises à jour", "আপডেট খুঁজুন", "Verificar atualizações", "Periksa pembaruan", "اپ ڈیٹس چیک کریں"), Ic.REFRESH, tag = "check-updates") { sheets.show { UpdateSheet() } }
-                Divider()
-                ListRow(tr("About Lock Wallet", "关于 Lock Wallet", "Lock Wallet के बारे में", "Sobre Lock Wallet", "حول Lock Wallet", "À propos de Lock Wallet", "Lock Wallet সম্পর্কে", "Sobre a Lock Wallet", "Tentang Lock Wallet", "Lock Wallet کے بارے میں"), Ic.INFO, tag = "about") { sheets.show { HelpBody(Help.ABOUT) } }
+            SettingsSection.ABOUT -> {
+                val upPhase = AppUpdater.phase
+                if (upPhase !is AppUpdater.Phase.Idle) {
+                    BackgroundUpdateBanner(upPhase) { sheets.show { UpdateSheet(c) } }
+                }
+                Group {
+                    ListRow(tr("Help", "帮助指南", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد"), Ic.HELP, tag = "help-index") { sheets.show { HelpIndex() } }
+                    Divider()
+                    ListRow(tr("Check for updates", "检查更新", "अपडेट जांचें", "Verificar actualizaciones", "التحقق من التحديثات", "Vérifier les mises à jour", "আপডেট খুঁজুন", "Verificar atualizações", "Periksa pembaruan", "اپ ڈیٹس چیک کریں"), Ic.REFRESH, tag = "check-updates") { sheets.show { UpdateSheet(c) } }
+                    Divider()
+                    ListRow(tr("About Lock Wallet", "关于 Lock Wallet", "Lock Wallet के बारे में", "Sobre Lock Wallet", "حول Lock Wallet", "À propos de Lock Wallet", "Lock Wallet সম্পর্কে", "Sobre a Lock Wallet", "Tentang Lock Wallet", "Lock Wallet کے بارے میں"), Ic.INFO, tag = "about") { sheets.show { HelpBody(Help.ABOUT) } }
+                }
             }
             SettingsSection.LIGHTNING -> {}
         }
@@ -671,115 +690,363 @@ fun Export(c: AppController, p: Platform) {
     }
 }
 
-/** Self-update verification sheet against the official GitHub repository (HTTPS + SHA-256 + signing cert pin, §17.2). */
-@Composable
-private fun ColumnScope.UpdateSheet() {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val installed = remember { AppUpdater.installedArchiveInfo(ctx) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var release by remember { mutableStateOf<AppUpdater.ReleaseInfo?>(null) }
-    val installerStatus = AppUpdater.latestInstallStatus
+private fun formatMegabytes(bytes: Long): String {
+    if (bytes <= 0L) return "0,0 MB"
+    val tenths = (bytes * 10L) / (1024L * 1024L)
+    val whole = tenths / 10L
+    val frac = tenths % 10L
+    val sep = if (I18n.lang.usesCommaDecimal) "," else "."
+    return "$whole$sep$frac MB"
+}
 
-    Text(tr("Verified updates", "签名验证更新", "सत्यापित अपडेट", "Actualizaciones verificadas", "تحديثات موثقة", "Mises à jour vérifiées", "যাচাইকৃত আপডেট", "Atualizações verificadas", "Pembaruan terverifikasi", "تصدیق شدہ اپ ڈیٹس"), color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-    Body(tr(
-        "Checks the official GitHub Release over HTTPS, verifies the APK SHA-256, and requires the exact same signing certificate before handing off to Android.",
-        "通过 HTTPS 查询官方 GitHub Release，校验 APK SHA-256 并要求与当前安装完全相同的数字签名证书。",
-        "आधिकारिक GitHub रिलीज़ की जाँच करता है, SHA-256 और समान हस्ताक्षर प्रमाणपत्र सत्यापित करता है।",
-        "Consulta el Release oficial en GitHub, verifica SHA-256 y exige el mismo certificado de firma.",
-        "يتحقق من الإصدار الرسمي على GitHub وبصمة SHA-256 ونفس شهادة التوقيع قبل التثبيت.",
-        "Vérifie la Release GitHub officielle, le SHA-256 et le certificat de signature identique.",
-        "অফিশিয়াল GitHub রিলিজ, SHA-256 এবং একই সাইনিং সার্টিফিকেট যাচাই করে ইনস্টল করে।",
-        "Consulta a Release oficial no GitHub, confere o SHA-256 e exige o mesmo certificado digital desta instalação antes de instalar.",
-        "Memeriksa Release resmi GitHub, SHA-256, dan sertifikat tanda tangan yang sama sebelum memasang.",
-        "آفیشل GitHub ریلیز، SHA-256 اور یکساں دستخطی سرٹیفکیٹ کی تصدیق کے بعد انسٹال کرتا ہے۔",
-    ))
-    installed?.let { info ->
-        Card(padding = 14.dp) {
-            DetailLine(tr("Installed build code", "当前构建代码", "इंस्टॉल कोड", "Código instalado", "رمز البناء المثبت", "Code installé", "ইনস্টল কোড", "Código instalado", "Kode terpasang", "انسٹال کوڈ"), info.longVersionCode.toString())
-            Label(tr("Signing certificate (SHA-256)", "签名证书 (SHA-256)", "हस्ताक्षर प्रमाणपत्र (SHA-256)", "Certificado de firma (SHA-256)", "شهادة التوقيع (SHA-256)", "Certificat de signature (SHA-256)", "সাইনিং সার্টিফিকেট (SHA-256)", "Certificado de assinatura (SHA-256)", "Sertifikat tanda tangan (SHA-256)", "سائننگ سرٹیفکیٹ (SHA-256)"))
-            Mono(info.signingCertSha256Hex.chunked(16).joinToString(" "), C.dim, 11)
+@Composable
+private fun UpdateProgressBar(fraction: Float, active: Boolean) {
+    val animated by animateFloatAsState(fraction.coerceIn(0f, 1f), Motion.smooth(), label = "upd-bar")
+    val barShape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier.fillMaxWidth().height(8.dp).clip(barShape).background(C.faint),
+    ) {
+        Box(
+            Modifier.fillMaxWidth(animated.coerceAtLeast(if (active) 0.05f else 0f))
+                .height(8.dp)
+                .clip(barShape)
+                .background(C.text),
+        )
+    }
+}
+
+@Composable
+private fun BackgroundUpdateBanner(phase: AppUpdater.Phase, onOpen: () -> Unit) {
+    val frac = phase.progressFraction
+    val subtitle = when (phase) {
+        is AppUpdater.Phase.Checking -> tr("Checking official GitHub Release…", "正在检查官方更新…", "आधिकारिक अपडेट की जाँच हो रही है…", "Consultando Release oficial…", "جارٍ التحقق من التحديث الرسمي…", "Vérification de la mise à jour…", "অফিশিয়াল আপডেট দেখা হচ্ছে…", "Verificando atualização oficial em segundo plano…", "Memeriksa pembaruan resmi…", "آفیشل اپ ڈیٹ چیک ہو رہی ہے…")
+        is AppUpdater.Phase.Downloading -> {
+            val pct = if (phase.totalBytes > 0L) ((phase.bytesRead * 100L) / phase.totalBytes).coerceIn(0L, 100L) else 0L
+            if (phase.totalBytes > 0L) {
+                "${formatMegabytes(phase.bytesRead)} / ${formatMegabytes(phase.totalBytes)} ($pct%)"
+            } else {
+                formatMegabytes(phase.bytesRead)
+            }
+        }
+        is AppUpdater.Phase.Verifying -> tr("Verifying SHA-256 & RSA-4096 certificate…", "正在验证 SHA-256 与签名证书…", "SHA-256 और प्रमाणपत्र सत्यापित हो रहा है…", "Verificando SHA-256 y certificado…", "جارٍ التحقق من SHA-256 والشهادة…", "Vérification SHA-256 et certificat…", "SHA-256 ও সার্টিফিকেট যাচাই হচ্ছে…", "Conferindo SHA-256 e certificado RSA-4096…", "Memverifikasi SHA-256 & sertifikat…", "SHA-256 اور سرٹیفکیٹ کی تصدیق جاری…")
+        is AppUpdater.Phase.Installing -> tr("Applying update in background…", "正在后台应用更新…", "पृष्ठभूमि में अपडेट लागू हो रहा है…", "Aplicando actualización en segundo plano…", "جارٍ تطبيق التحديث في الخلفية…", "Application de la mise à jour…", "পটভূমিতে আপডেট ইনস্টল হচ্ছে…", "Aplicando atualização em segundo plano…", "Memasang pembaruan di latar belakang…", "پس منظر میں اپ ڈیٹ انسٹال ہو رہی ہے…")
+        is AppUpdater.Phase.AwaitingConfirmation -> tr("Tap to confirm installation", "点此确认完成安装", "इंस्टॉल की पुष्टि करने के लिए टैप करें", "Toca para confirmar la instalación", "اضغط لتأكيد التثبيت", "Appuyez pour confirmer l’installation", "ইনস্টল নিশ্চিত করতে ট্যাপ করুন", "Toque para confirmar a instalação final", "Ketuk untuk konfirmasi pemasangan", "انسٹالیشن کی تصدیق کے لیے ٹیپ کریں")
+        is AppUpdater.Phase.PermissionRequired -> tr("Tap to allow updates from Lock Wallet", "点此允许安装更新", "अपडेट की अनुमति देने के लिए टैप करें", "Toca para autorizar actualizaciones", "اضغط للسماح بالتحديثات", "Appuyez pour autoriser les mises à jour", "আপডেটের অনুমতি দিতে ট্যাপ করুন", "Toque para autorizar atualizações desta fonte", "Ketuk untuk izinkan pembaruan", "اپ ڈیٹ کی اجازت دینے کے لیے ٹیپ کریں")
+        is AppUpdater.Phase.Available -> tr("Update ready (${phase.release.tagName})", "发现可用更新 (${phase.release.tagName})", "अपडेट उपलब्ध (${phase.release.tagName})", "Actualización disponible (${phase.release.tagName})", "تحديث متاح (${phase.release.tagName})", "Mise à jour disponible (${phase.release.tagName})", "আপডেট উপলব্ধ (${phase.release.tagName})", "Atualização disponível (${phase.release.tagName})", "Pembaruan tersedia (${phase.release.tagName})", "اپ ڈیٹ دستیاب (${phase.release.tagName})")
+        is AppUpdater.Phase.UpToDate -> tr("App is up to date", "已是最新版本", "ऐप अप-टू-डेट है", "Aplicación actualizada", "التطبيق محدّث", "Application à jour", "অ্যাপ আপ-টু-ডেট আছে", "Aplicativo atualizado", "Aplikasi sudah terbaru", "ایپ اپ ٹو ڈیٹ ہے")
+        is AppUpdater.Phase.Installed -> tr("Update installed", "更新已完成", "अपडेट इंस्टॉल हो गया", "Actualización instalada", "اكتمل التحديث", "Mise à jour installée", "আপডেট সম্পন্ন", "Atualização concluída", "Pembaruan selesai", "اپ ڈیٹ مکمل")
+        is AppUpdater.Phase.Failed -> phase.message
+        AppUpdater.Phase.Idle -> ""
+    }
+    Card(padding = 14.dp, onClick = onOpen) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(
+                if (phase is AppUpdater.Phase.Installed || phase is AppUpdater.Phase.UpToDate) Ic.CHECK
+                else if (phase is AppUpdater.Phase.Failed) Ic.WARN
+                else Ic.REFRESH,
+                C.text,
+                20.dp,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    tr("App update", "应用更新", "ऐप अपडेट", "Actualización de la app", "تحديث التطبيق", "Mise à jour", "অ্যাপ আপডেট", "Atualização do aplicativo", "Pembaruan aplikasi", "ایپ اپ ڈیٹ"),
+                    color = C.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(subtitle, color = C.dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (frac != null) {
+            SpacerH(8.dp)
+            UpdateProgressBar(frac, phase.isRunningInBackground)
         }
     }
-    release?.let { rel ->
-        Card(padding = 14.dp) {
-            DetailLine(tr("GitHub Release", "GitHub 发布标签", "GitHub रिलीज़", "Publicación GitHub", "إصدار GitHub", "Publication GitHub", "GitHub রিলিজ", "Publicação GitHub", "Rilis GitHub", "GitHub ریلیز"), rel.tagName)
+}
+
+/**
+ * Play Store-style background self-update sheet (HTTPS + SHA-256 + RSA-4096 cert pin + private receiver, R1/R7).
+ * Closing this sheet never cancels an active background download or session commit.
+ */
+@Composable
+private fun ColumnScope.UpdateSheet(c: AppController) {
+    val ctx = LocalContext.current
+    val sheets = LocalSheets.current
+    val installed = remember { AppUpdater.installedArchiveInfo(ctx) }
+    val phase = AppUpdater.phase
+
+    // Automatically check on open when idle so the user doesn't have to click twice.
+    LaunchedEffect(Unit) {
+        if (AppUpdater.phase is AppUpdater.Phase.Idle) {
+            AppUpdater.checkInBackground(ctx)
+        }
+    }
+
+    val inf = rememberInfiniteTransition(label = "upd-spin")
+    val spinDeg by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1350, easing = LinearEasing), RepeatMode.Restart),
+        label = "deg",
+    )
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(46.dp).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) {
+            val spinning = phase.isRunningInBackground && Motion.enabled
+            Icon(
+                when (phase) {
+                    is AppUpdater.Phase.Installed, is AppUpdater.Phase.UpToDate -> Ic.CHECK
+                    is AppUpdater.Phase.Failed -> Ic.WARN
+                    is AppUpdater.Phase.Verifying, is AppUpdater.Phase.Installing -> Ic.SHIELD
+                    else -> Ic.REFRESH
+                },
+                C.text,
+                22.dp,
+                if (spinning) Modifier.graphicsLayer { rotationZ = spinDeg } else Modifier,
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                tr("Verified updates", "签名验证更新", "सत्यापित अपडेट", "Actualizaciones verificadas", "تحديثات موثقة", "Mises à jour vérifiées", "যাচাইকৃত আপডেট", "Atualizações automáticas", "Pembaruan terverifikasi", "تصدیق شدہ اپ ڈیٹس"),
+                color = C.text,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                tr(
+                    "Downloads in the background, verifies SHA-256 + RSA-4096 certificate, and updates in place.",
+                    "后台下载，校验 SHA-256 与 RSA-4096 签名证书后原位更新。",
+                    "पृष्ठभूमि में डाउनलोड करता है, SHA-256 व प्रमाणपत्र जाँचकर अपडेट करता है।",
+                    "Descarga en segundo plano, verifica SHA-256 y certificado RSA-4096 y actualiza en el lugar.",
+                    "ينزّل في الخلفية ويتحقق من SHA-256 وشهادة RSA-4096 ويحدّث مباشرة.",
+                    "Télécharge en arrière-plan, vérifie SHA-256 et certificat RSA-4096 puis met à jour.",
+                    "পটভূমিতে ডাউনলোড করে, SHA-256 ও RSA-4096 সার্টিফিকেট যাচাই করে আপডেট করে।",
+                    "Baixa em segundo plano, confere o SHA-256 e o certificado RSA-4096 e atualiza sem perder seus dados.",
+                    "Mengunduh di latar belakang, memverifikasi SHA-256 & sertifikat RSA-4096 lalu memperbarui.",
+                    "پس منظر میں ڈاؤن لوڈ کر کے SHA-256 اور سرٹیفکیٹ کی تصدیق کے بعد اپ ڈیٹ کرتا ہے۔",
+                ),
+                color = C.dim,
+                fontSize = 13.sp,
+            )
+        }
+    }
+
+    val activeRelease = when (phase) {
+        is AppUpdater.Phase.Available -> phase.release
+        is AppUpdater.Phase.Downloading -> phase.release
+        is AppUpdater.Phase.Verifying -> phase.release
+        is AppUpdater.Phase.Installing -> phase.release
+        is AppUpdater.Phase.AwaitingConfirmation -> phase.release
+        is AppUpdater.Phase.PermissionRequired -> phase.release
+        is AppUpdater.Phase.Failed -> phase.release
+        else -> null
+    }
+
+    Card(padding = 14.dp) {
+        installed?.let { info ->
+            DetailLine(
+                tr("Installed build code", "当前构建代码", "इंस्टॉल कोड", "Código instalado", "رمز البناء المثبت", "Code installé", "ইনস্টল কোড", "Código instalado", "Kode terpasang", "انسٹال کوڈ"),
+                info.longVersionCode.toString(),
+            )
+        }
+        activeRelease?.takeIf { it.tagName.isNotEmpty() }?.let { rel ->
+            DetailLine(
+                tr("Official GitHub Release", "GitHub 官方发布", "आधिकारिक रिलीज़", "Release oficial", "الإصدار الرسمي", "Release officielle", "অফিশিয়াল রিলিজ", "Release oficial no GitHub", "Rilis resmi GitHub", "آفیشل ریلیز"),
+                rel.tagName,
+            )
             rel.expectedSha256Hex?.let { sha ->
-                Label(tr("Official APK SHA-256", "官方 APK SHA-256", "आधिकारिक APK SHA-256", "APK SHA-256 oficial", "SHA-256 الرسمي", "SHA-256 officiel de l’APK", "অফিশিয়াল APK SHA-256", "APK SHA-256 oficial", "SHA-256 APK resmi", "آفیشل APK SHA-256"))
+                Label(tr("Official APK SHA-256", "官方 APK SHA-256", "आधिकारिक APK SHA-256", "APK SHA-256 oficial", "SHA-256 الرسمي", "SHA-256 officiel", "অফিশিয়াল APK SHA-256", "APK SHA-256 oficial", "SHA-256 APK resmi", "آفیشل APK SHA-256"))
                 Mono(sha.chunked(16).joinToString(" "), C.dim, 11)
             }
         }
+        installed?.let { info ->
+            Label(tr("Pinned signing certificate (SHA-256)", "固定签名证书 (SHA-256)", "पिन किया गया प्रमाणपत्र (SHA-256)", "Certificado fijado (SHA-256)", "شهادة التوقيع المثبتة (SHA-256)", "Certificat épinglé (SHA-256)", "পিন করা সাইনিং সার্টিফিকেট", "Certificado fixado (SHA-256)", "Sertifikat tersemat (SHA-256)", "پن شدہ سرٹیفکیٹ (SHA-256)"))
+            Mono(info.signingCertSha256Hex.chunked(16).joinToString(" "), C.dim, 11)
+        }
     }
-    status?.let { Notice(it, Ic.INFO, strong = true) }
-    installerStatus?.let { Notice(it, Ic.CHECK, strong = true) }
-    if (busy) {
-        Busy(tr("Verifying integrity and signature…", "正在校验完整性与数字签名…", "अखंडता और हस्ताक्षर सत्यापित हो रहे हैं…", "Verificando integridad y firma…", "جارٍ التحقق من السلامة والتوقيع…", "Vérification de l’intégrité et de la signature…", "অখণ্ডতা ও স্বাক্ষর যাচাই হচ্ছে…", "Verificando integridade e assinatura…", "Memverifikasi integritas dan tanda tangan…", "سالمیت اور دستخط کی تصدیق جاری…"))
-    } else {
-        Primary(tr("Check GitHub", "查询 GitHub 更新", "GitHub जांचें", "Consultar GitHub", "التحقق من GitHub", "Consulter GitHub", "GitHub দেখুন", "Consultar GitHub", "Periksa GitHub", "GitHub چیک کریں"), icon = Ic.GLOBE, tag = "update-check-btn") {
-            busy = true; status = null; AppUpdater.latestInstallStatus = null
-            scope.launch {
-                val res = withContext(Dispatchers.IO) { runCatching { AppUpdater.fetchLatestRelease() } }
-                res.onSuccess { rel ->
-                    release = rel
-                    status = tr(
-                        "Release found (${rel.tagName}). Ready for cryptographic verification and installation.",
-                        "发现发布版本 (${rel.tagName})，可进行密码学校验与安装。",
-                        "रिलीज़ मिली (${rel.tagName})। सत्यापन और इंस्टॉलेशन के लिए तैयार।",
-                        "Release encontrada (${rel.tagName}). Lista para verificación e instalación.",
-                        "تم العثور على الإصدار (${rel.tagName}). جاهز للتحقق والتثبيت.",
-                        "Publication trouvée (${rel.tagName}). Prête pour vérification et installation.",
-                        "রিলিজ পাওয়া গেছে (${rel.tagName})। যাচাই ও ইনস্টলের জন্য প্রস্তুত।",
-                        "Release encontrada (${rel.tagName}). Pronta para conferência criptográfica e instalação.",
-                        "Rilis ditemukan (${rel.tagName}). Siap diverifikasi dan dipasang.",
-                        "ریلیز مل گئی (${rel.tagName})۔ تصدیق اور انسٹال کے لیے تیار۔",
-                    )
-                }.onFailure { err ->
-                    status = err.message ?: tr("Could not check updates right now.", "当前无法查询更新。", "अभी अपडेट की जाँच नहीं हो सकी।", "No se pudo consultar actualizaciones ahora.", "تعذر التحقق من التحديثات الآن.", "Impossible de vérifier les mises à jour.", "এখন আপডেট দেখা যায়নি।", "Não foi possível consultar atualizações agora.", "Gagal memeriksa pembaruan saat ini.", "اس وقت اپ ڈیٹس چیک نہیں ہو سکیں۔")
-                }
-                busy = false
+
+    when (phase) {
+        AppUpdater.Phase.Idle, AppUpdater.Phase.Checking -> {
+            Card(padding = 14.dp) {
+                Text(
+                    tr("Checking official repository…", "正在查询官方仓库…", "आधिकारिक रिपॉजिटरी की जाँच हो रही है…", "Consultando repositorio oficial…", "جارٍ فحص المستودع الرسمي…", "Vérification du dépôt officiel…", "অফিশিয়াল রিপোজিটরি দেখা হচ্ছে…", "Consultando repositório oficial…", "Memeriksa repositori resmi…", "آفیشل ریپوزٹری چیک ہو رہی ہے…"),
+                    color = C.text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                SpacerH(8.dp)
+                UpdateProgressBar(0.12f, active = true)
             }
         }
-        release?.let { rel ->
-            Secondary(tr("Download, verify, and install", "下载、校验并安装", "डाउनलोड, सत्यापित और इंस्टॉल करें", "Descargar, verificar e instalar", "تنزيل وتحقق وتثبيت", "Télécharger, vérifier et installer", "ডাউনলোড, যাচাই ও ইনস্টল করুন", "Baixar, verificar e instalar", "Unduh, verifikasi, dan pasang", "ڈاؤن لوڈ، تصدیق اور انسٹال کریں"), icon = Ic.SHIELD, tag = "update-install-btn") {
-                busy = true; status = null; AppUpdater.latestInstallStatus = null
-                scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        runCatching { AppUpdater.downloadVerifyAndInstall(ctx, rel) }
+        is AppUpdater.Phase.Downloading -> {
+            val pct = if (phase.totalBytes > 0L) ((phase.bytesRead * 100L) / phase.totalBytes).coerceIn(0L, 100L) else 0L
+            Card(padding = 14.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        tr("Downloading update…", "正在后台下载…", "अपडेट डाउनलोड हो रहा है…", "Descargando actualización…", "جارٍ تنزيل التحديث…", "Téléchargement en cours…", "আপডেট ডাউনলোড হচ্ছে…", "Baixando atualização…", "Mengunduh pembaruan…", "اپ ڈیٹ ڈاؤن لوڈ ہو رہی ہے…"),
+                        color = C.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (phase.totalBytes > 0L) {
+                        Mono("$pct%", C.text, 13)
                     }
-                    res.onSuccess { vr ->
-                        status = when (vr) {
-                            is AppUpdater.VerifyResult.Verified -> tr(
-                                "Verified APK (code ${vr.archiveInfo.longVersionCode}). Confirm installation in the Android prompt.",
-                                "APK 已验证通过（代码 ${vr.archiveInfo.longVersionCode}），请在系统弹窗中确认安装。",
-                                "APK सत्यापित (कोड ${vr.archiveInfo.longVersionCode})। Android इंस्टॉलर खुला है।",
-                                "APK verificado (código ${vr.archiveInfo.longVersionCode}). Instalador de Android abierto.",
-                                "تم التحقق من APK (الرمز ${vr.archiveInfo.longVersionCode}). فُتح مثبت Android.",
-                                "APK vérifié (code ${vr.archiveInfo.longVersionCode}). Installateur Android ouvert.",
-                                "APK যাচাইকৃত (কোড ${vr.archiveInfo.longVersionCode})। Android ইনস্টলার খোলা হয়েছে।",
-                                "APK verificado (código ${vr.archiveInfo.longVersionCode}). Instalador do Android aberto.",
-                                "APK terverifikasi (kode ${vr.archiveInfo.longVersionCode}). Penginstal Android dibuka.",
-                                "APK تصدیق شدہ (کوڈ ${vr.archiveInfo.longVersionCode})۔ Android انسٹالر کھل گیا ہے۔",
-                            )
-                            is AppUpdater.VerifyResult.Rejected -> tr(
-                                "Blocked for security: ${vr.reason}",
-                                "已安全拦截：${vr.reason}",
-                                "सुरक्षा हेतु रोका गया: ${vr.reason}",
-                                "Bloqueado por seguridad: ${vr.reason}",
-                                "تم الحظر للأمان: ${vr.reason}",
-                                "Bloqué par sécurité : ${vr.reason}",
-                                "নিরাপত্তার জন্য ব্লক: ${vr.reason}",
-                                "Bloqueado por segurança: ${vr.reason}",
-                                "Diblokir demi keamanan: ${vr.reason}",
-                                "حفاظت کے لیے بلاک: ${vr.reason}",
-                            )
-                        }
-                    }.onFailure { err ->
-                        status = err.message ?: tr("Failed to download or verify update.", "下载或验证更新失败。", "अपडेट डाउनलोड या सत्यापित करने में विफल।", "Error al descargar o verificar actualización.", "فشل تنزيل أو فحص التحديث.", "Échec du téléchargement ou de la vérification.", "ডাউনলোড বা যাচাই ব্যর্থ হয়েছে।", "Falha ao baixar ou verificar atualização.", "Gagal mengunduh atau memverifikasi pembaruan.", "اپ ڈیٹ ڈاؤن لوڈ یا تصدیق میں ناکامی۔")
-                    }
-                    busy = false
                 }
+                SpacerH(8.dp)
+                UpdateProgressBar(phase.progressFraction, active = true)
+                SpacerH(6.dp)
+                Text(
+                    if (phase.totalBytes > 0L) {
+                        "${formatMegabytes(phase.bytesRead)} / ${formatMegabytes(phase.totalBytes)} · " +
+                            tr("continues if you close this panel", "关闭此面板后仍会在后台继续", "पैनल बंद करने पर भी जारी रहेगा", "continúa en segundo plano si cierras este panel", "يستمر في الخلفية عند الإغلاق", "continue en arrière-plan si fermé", "প্যানেল বন্ধ করলেও চলবে", "continua em segundo plano se você fechar esta aba", "tetap berjalan di latar belakang", "بند کرنے پر بھی پس منظر میں جاری رہے گا")
+                    } else formatMegabytes(phase.bytesRead),
+                    color = C.dim,
+                    fontSize = 12.sp,
+                )
             }
+            Secondary(tr("Hide (continues in background)", "隐藏（后台继续）", "छिपाएँ (पृष्ठभूमि में जारी)", "Ocultar (sigue en segundo plano)", "إخفاء (يستمر في الخلفية)", "Masquer (continue en arrière-plan)", "লুকান (পটভূমিতে চলবে)", "Minimizar (continua de fundo)", "Sembunyikan (lanjut di latar)", "چھپائیں (پس منظر میں جاری)")) { sheets.dismiss() }
+        }
+        is AppUpdater.Phase.Verifying, is AppUpdater.Phase.Installing -> {
+            val label = if (phase is AppUpdater.Phase.Verifying) {
+                tr("Verifying SHA-256 integrity and RSA-4096 certificate…", "正在验证 SHA-256 完整性与 RSA-4096 证书…", "SHA-256 और RSA-4096 प्रमाणपत्र सत्यापित हो रहा है…", "Verificando integridad SHA-256 y certificado RSA-4096…", "جارٍ التحقق من SHA-256 وشهادة RSA-4096…", "Vérification SHA-256 et certificat RSA-4096…", "SHA-256 ও RSA-4096 সার্টিফিকেট যাচাই হচ্ছে…", "Verificando integridade SHA-256 e certificado RSA-4096…", "Memverifikasi SHA-256 dan sertifikat RSA-4096…", "SHA-256 اور RSA-4096 سرٹیفکیٹ کی تصدیق جاری…")
+            } else {
+                tr("Installing update via Android PackageInstaller…", "正在通过系统安装器应用更新…", "Android इंस्टॉलर के माध्यम से अपडेट लागू हो रहा है…", "Instalando actualización en Android…", "جارٍ تثبيت التحديث عبر نظام Android…", "Installation via Android PackageInstaller…", "Android ইনস্টলারের মাধ্যমে আপডেট হচ্ছে…", "Instalando atualização no sistema…", "Memasang pembaruan melalui sistem…", "سسٹم انسٹالر کے ذریعے اپ ڈیٹ جاری…")
+            }
+            Card(padding = 14.dp) {
+                Text(label, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                SpacerH(8.dp)
+                UpdateProgressBar(phase.progressFraction ?: 0.94f, active = true)
+            }
+        }
+        is AppUpdater.Phase.PermissionRequired -> {
+            Notice(
+                tr(
+                    "Allow Lock Wallet once in Android settings so verified updates can install seamlessly.",
+                    "请在系统设置中授权 Lock Wallet 安装应用（仅需一次），随后将自动继续更新。",
+                    "सत्यापित अपडेट स्वतः इंस्टॉल करने के लिए सेटिंग्स में एक बार अनुमति दें।",
+                    "Autoriza a Lock Wallet una sola vez en Ajustes de Android; la actualización continuará sola.",
+                    "اسمح لـ Lock Wallet مرة واحدة من إعدادات Android ليبدأ التحديث تلقائياً.",
+                    "Autorisez Lock Wallet une seule fois dans les paramètres Android ; la mise à jour reprendra automatiquement.",
+                    "Android সেটিংসে একবার অনুমতি দিন; ফিরে এলে আপডেট স্বয়ংক্রিয়ভাবে শুরু হবে।",
+                    "Autorize a Lock Wallet uma única vez nas configurações do Android; ao voltar, a atualização começa sozinha.",
+                    "Izinkan Lock Wallet sekali di pengaturan Android; pembaruan akan lanjut otomatis.",
+                    "Android سیٹنگز میں ایک بار اجازت دیں؛ واپسی پر اپ ڈیٹ خودکار شروع ہو جائے گی۔",
+                ),
+                Ic.SHIELD,
+                strong = true,
+            )
+            Primary(
+                tr("Allow updates from Lock Wallet", "前往授权安装更新", "अपडेट की अनुमति दें", "Autorizar actualizaciones", "السماح بالتحديثات", "Autoriser les mises à jour", "আপডেটের অনুমতি দিন", "Permitir atualização automática", "Izinkan pembaruan", "اپ ڈیٹ کی اجازت دیں"),
+                icon = Ic.SHIELD,
+                tag = "update-grant-perm-btn",
+            ) {
+                val permIntent = Intent(
+                    AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${ctx.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                c.externalPicker = true
+                runCatching { ctx.startActivity(permIntent) }.onFailure { c.externalPicker = false }
+            }
+        }
+        is AppUpdater.Phase.AwaitingConfirmation -> {
+            Notice(
+                tr(
+                    "APK verified! Confirm the one-time Android prompt to finish updating.",
+                    "APK 校验通过！请在系统弹窗中确认完成更新。",
+                    "APK सत्यापित! अपडेट पूरा करने के लिए सिस्टम प्रॉम्प्ट की पुष्टि करें।",
+                    "¡APK verificado! Confirma el aviso del sistema para concluir.",
+                    "تم التحقق من APK! أكّد نافذة النظام لإتمام التحديث.",
+                    "APK vérifié ! Confirmez l’invite système pour terminer.",
+                    "APK যাচাইকৃত! আপডেট শেষ করতে সিস্টেম প্রম্পট নিশ্চিত করুন।",
+                    "APK verificado! Confirme na janela do Android para concluir a atualização.",
+                    "APK terverifikasi! Konfirmasi jendela sistem untuk menyelesaikan.",
+                    "APK تصدیق شدہ! اپ ڈیٹ مکمل کرنے کے لیے سسٹم ونڈو کی تصدیق کریں۔",
+                ),
+                Ic.CHECK,
+                strong = true,
+            )
+            Primary(
+                tr("Complete installation", "完成安装", "इंस्टॉलेशन पूरा करें", "Concluir instalación", "إتمام التثبيت", "Terminer l’installation", "ইনস্টলেশন সম্পন্ন করুন", "Concluir instalação", "Selesaikan pemasangan", "انسٹالیشن مکمل کریں"),
+                icon = Ic.CHECK,
+                tag = "update-confirm-btn",
+            ) {
+                c.externalPicker = true
+                runCatching { ctx.startActivity(phase.confirmIntent) }.onFailure { c.externalPicker = false }
+            }
+        }
+        is AppUpdater.Phase.UpToDate -> {
+            Notice(
+                tr(
+                    "Lock Wallet is already up to date (${phase.releaseTag}).",
+                    "当前已是最新发布版本 (${phase.releaseTag})。",
+                    "Lock Wallet पहले से नवीनतम संस्करण (${phase.releaseTag}) पर है।",
+                    "Lock Wallet ya está en la última publicación (${phase.releaseTag}).",
+                    "محفظة Lock Wallet محدّثة بالفعل (${phase.releaseTag}).",
+                    "Lock Wallet est déjà à jour (${phase.releaseTag}).",
+                    "Lock Wallet ইতিমধ্যেই সর্বশেষ সংস্করণে (${phase.releaseTag}) আছে।",
+                    "A Lock Wallet já está na publicação oficial mais recente (${phase.releaseTag}).",
+                    "Lock Wallet sudah pada rilis terbaru (${phase.releaseTag}).",
+                    "Lock Wallet پہلے ہی تازہ ترین ریلیز (${phase.releaseTag}) پر ہے۔",
+                ),
+                Ic.CHECK,
+                strong = true,
+            )
+            Secondary(
+                tr("Check again", "重新检查", "फिर से जांचें", "Comprobar de nuevo", "التحقق مجدداً", "Vérifier à nouveau", "আবার দেখুন", "Verificar novamente", "Periksa lagi", "دوبارہ چیک کریں"),
+                icon = Ic.REFRESH,
+                tag = "update-check-btn",
+            ) { AppUpdater.checkInBackground(ctx) }
+        }
+        is AppUpdater.Phase.Available -> {
+            Notice(
+                tr(
+                    "Official release ${phase.release.tagName} available. Ready for verified background update.",
+                    "发现官方版本 ${phase.release.tagName}，可一键后台验证更新。",
+                    "आधिकारिक रिलीज़ ${phase.release.tagName} उपलब्ध है।",
+                    "Publicación oficial ${phase.release.tagName} disponible para actualizar en segundo plano.",
+                    "الإصدار الرسمي ${phase.release.tagName} متاح للتحديث الموثق في الخلفية.",
+                    "Publication officielle ${phase.release.tagName} prête pour la mise à jour.",
+                    "অফিশিয়াল রিলিজ ${phase.release.tagName} পটভূমিতে আপডেটের জন্য প্রস্তুত।",
+                    "Nova publicação oficial (${phase.release.tagName}) pronta para atualização verificada em segundo plano.",
+                    "Rilis resmi ${phase.release.tagName} siap diperbarui di latar belakang.",
+                    "آفیشل ریلیز ${phase.release.tagName} پس منظر میں اپ ڈیٹ کے لیے تیار ہے۔",
+                ),
+                Ic.INFO,
+                strong = true,
+            )
+            Primary(
+                tr("Update now", "立即更新", "अभी अपडेट करें", "Actualizar ahora", "تحديث الآن", "Mettre à jour maintenant", "এখনই আপডেট করুন", "Atualizar agora", "Perbarui sekarang", "ابھی اپ ڈیٹ کریں"),
+                icon = Ic.SHIELD,
+                tag = "update-install-btn",
+            ) { AppUpdater.startBackgroundUpdate(ctx, phase.release) }
+            Secondary(
+                tr("Refresh status", "刷新状态", "स्थिति रीफ़्रेश करें", "Actualizar estado", "تحديث الحالة", "Actualiser", "পুনরায় দেখুন", "Consultar GitHub novamente", "Segarkan status", "دوبارہ چیک کریں"),
+                icon = Ic.GLOBE,
+                tag = "update-check-btn",
+            ) { AppUpdater.checkInBackground(ctx) }
+        }
+        is AppUpdater.Phase.Installed -> {
+            Notice(
+                AppUpdater.latestInstallStatus ?: tr("Update installed successfully.", "更新已成功安装。", "अपडेट सफलतापूर्वक इंस्टॉल हो गया।", "Actualización instalada correctamente.", "تم تثبيت التحديث بنجاح.", "Mise à jour installée avec succès.", "আপডেট সফলভাবে ইনস্টল হয়েছে।", "Atualização concluída com sucesso.", "Pembaruan berhasil dipasang.", "اپ ڈیٹ کامیابی سے انسٹال ہو گئی۔"),
+                Ic.CHECK,
+                strong = true,
+            )
+            Primary(S.DONE) { sheets.dismiss() }
+        }
+        is AppUpdater.Phase.Failed -> {
+            Notice(phase.message, Ic.WARN, strong = true)
+            if (phase.release != null) {
+                Primary(
+                    tr("Try update again", "重试更新", "पुनः अपडेट करें", "Reintentar actualización", "إعادة محاولة التحديث", "Réessayer la mise à jour", "আবার চেষ্টা করুন", "Tentar atualizar novamente", "Coba perbarui lagi", "دوبارہ اپ ڈیٹ کریں"),
+                    icon = Ic.SHIELD,
+                    tag = "update-install-btn",
+                ) { AppUpdater.startBackgroundUpdate(ctx, phase.release) }
+            }
+            Secondary(
+                tr("Check GitHub", "查询 GitHub 更新", "GitHub जांचें", "Consultar GitHub", "التحقق من GitHub", "Consulter GitHub", "GitHub দেখুন", "Consultar GitHub", "Periksa GitHub", "GitHub چیک کریں"),
+                icon = Ic.GLOBE,
+                tag = "update-check-btn",
+            ) { AppUpdater.checkInBackground(ctx) }
         }
     }
 }
