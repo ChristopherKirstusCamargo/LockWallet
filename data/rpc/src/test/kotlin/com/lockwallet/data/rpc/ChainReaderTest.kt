@@ -81,7 +81,15 @@ class ChainReaderTest {
         assertEquals(ChainReader.stakeAddress(payer, 0), v.address); assertEquals("stake:0", v.seed)
         assertEquals(StakeLifecycle.INACTIVE, v.lifecycle) // deactivated at epoch 0, now epoch 1
         assertTrue(v.controlledBy(payer)); assertEquals(1234L, v.lastReward!!.amount)
-        assertEquals(1, ChainReader(n).nextStakeSeed(payer))
+        // V-07 STKC: this fixture payer derives ON-CURVE stake addresses for seeds 1 and 2 (verified against
+        // Ed25519Curve, the same decompression test the Solana runtime applies to createAccountWithSeed).
+        // Such an index can never hold an account, so the next free seed skips them: 0 is occupied, 1 and 2
+        // are on the curve, and seed 3 is the first viable one. (5.6.0 returned 1 and stake creation failed
+        // on-chain for this wallet forever.)
+        assertTrue(com.lockwallet.core.solana.Ed25519Curve.isOnCurve(ChainReader.stakeAddress(payer, 1).toByteArray()))
+        assertTrue(com.lockwallet.core.solana.Ed25519Curve.isOnCurve(ChainReader.stakeAddress(payer, 2).toByteArray()))
+        assertFalse(com.lockwallet.core.solana.Ed25519Curve.isOnCurve(ChainReader.stakeAddress(payer, 3).toByteArray()))
+        assertEquals(3, ChainReader(n).nextStakeSeed(payer))
     }
 
     @Test fun transactionDetailAndValidatorsParse() {
@@ -100,18 +108,18 @@ class ChainReaderTest {
     @Test fun voteAccountsCreditsAndBpsParsedStrictly() {
         val f = FakeRpc(); val c = RpcClient(FakeRpc.A, f)
         fun body(extra: String) = """{"current":[{"votePubkey":"${k("vote").toBase58()}","nodePubkey":"${k("bob").toBase58()}","activatedStake":42,"commission":5,"lastVote":99,"epochVoteAccount":true,"rootSlot":1$extra}],"delinquent":[]}"""
-        f.on(FakeRpc.A, "getVoteAccounts") { body(""","epochCredits":[[10,500,100],[11,900,500]],"inflationRewardsCommissionBps":500""") }
+        f.on(FakeRpc.A, "getVoteAccounts") { body("","epochCredits":[[10,500,100],[11,900,500]],"inflationRewardsCommissionBps":500") }
         val v = c.getVoteAccounts().single()
         assertEquals(listOf(400L, 400L), v.epochCredits.map { it.earned }); assertEquals(500, v.commissionBps)
         f.on(FakeRpc.A, "getVoteAccounts") { body("") }
         assertEquals(emptyList<EpochCredit>(), c.getVoteAccounts().single().epochCredits)
         assertEquals(null, c.getVoteAccounts().single().commissionBps)
-        for (bad in listOf(""","epochCredits":[[1,2]]""", ""","epochCredits":{"a":1}""", ""","inflationRewardsCommissionBps":10001""", ""","inflationRewardsCommissionBps":-1""")) {
+        for (bad in listOf("","epochCredits":[[1,2]]", "","epochCredits":{"a":1}", "","inflationRewardsCommissionBps":10001", "","inflationRewardsCommissionBps":-1")) {
             f.on(FakeRpc.A, "getVoteAccounts") { body(bad) }
             val e = runCatching { c.getVoteAccounts() }.exceptionOrNull()
             assertTrue(bad, e is RpcException && e.kind == RpcException.Kind.MALFORMED)
         }
-        f.on(FakeRpc.A, "getVoteAccounts") { body(""","epochCredits":[${(1..50).joinToString(",") { "[$it,${it * 10},${it * 10 - 5}]" }}]""") }
+        f.on(FakeRpc.A, "getVoteAccounts") { body("","epochCredits":[${(1..50).joinToString(",") { "[$it,${it * 10},${it * 10 - 5}]" }}]") }
         assertEquals(10, c.getVoteAccounts().single().epochCredits.size) // bounded
     }
 

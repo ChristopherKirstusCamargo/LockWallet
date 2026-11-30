@@ -162,10 +162,16 @@ class ChainReader(private val net: NetworkManager) {
         return views.mapIndexed { i, v -> v.copy(lastReward = rewards?.getOrNull(i), rewardsChecked = rewards != null) } to ep
     }
 
-    /** First seed index with no account yet (for a new stake account / split destination). */
+    /** First seed index with no account yet and an address OFF the Ed25519 curve (for a new stake account /
+     *  split destination). The Solana runtime rejects createAccountWithSeed whose derived address is a valid
+     *  curve point (V-07 STKC — measured for ~50% of owners in the 5.5.0/5.6.0 campaigns), so such an index
+     *  can never hold an account and is skipped instead of being returned forever. */
     fun nextStakeSeed(owner: SolanaPublicKey): Int {
-        val seeded = (0 until STAKE_SEEDS * 4).map { stakeAddress(owner, it) }
-        val used = seeded.chunked(100).flatMap { c -> net.withFallback { it.getMultipleAccounts(c) } }
-        return used.indexOfFirst { it == null }.takeIf { it >= 0 } ?: throw RpcException(RpcException.Kind.MALFORMED, "no free stake seed")
+        val candidates = (0 until STAKE_SEEDS * 4)
+            .map { i -> i to stakeAddress(owner, i) }
+            .filterNot { (_, addr) -> com.lockwallet.core.solana.Ed25519Curve.isOnCurve(addr.toByteArray()) }
+        val used = candidates.map { it.second }.chunked(100).flatMap { c -> net.withFallback { it.getMultipleAccounts(c) } }
+        return candidates.getOrNull(used.indexOfFirst { it == null })?.first
+            ?: throw RpcException(RpcException.Kind.MALFORMED, "no free stake seed")
     }
 }
