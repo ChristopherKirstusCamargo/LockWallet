@@ -182,6 +182,11 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
         }
     }
 
+/** V-02 CTSW: chips never show a bare contact name — the abbreviated address rides along so a swapped or
+ *  lookalike book entry cannot masquerade as the trusted label alone. */
+internal fun contactChipLabel(name: String, address: String): String =
+    name.take(13) + " · " + shortAddress(address)
+
 @Composable
 fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço de destino", onScan: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
@@ -196,7 +201,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Label("Destinatário", modifier = Modifier.weight(1f))
             if (match != null) {
-                Chip(match.name.take(16), icon = Ic.PERSON)
+                Chip(contactChipLabel(match.name, match.address), icon = Ic.PERSON)
             } else if (validAddr) {
                 Chip("Endereço válido", icon = Ic.CHECK)
             }
@@ -223,7 +228,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Contatos salvos", color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("contact-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    contacts.sortedBy { it.name.lowercase() }.take(20).forEach { ct -> Chip(ct.name, icon = Ic.PERSON) { onChange(ct.address) } }
+                    contacts.sortedBy { it.name.lowercase() }.take(20).forEach { ct -> Chip(contactChipLabel(ct.name, ct.address), icon = Ic.PERSON) { onChange(ct.address) } }
                 }
             }
         }
@@ -601,12 +606,18 @@ fun PrivacyScreen(c: AppController, p: Platform) {
     val balance = c.chain.privacyBalanceLamports
     val review = c.chain.privacyReview
     val prepared = c.chain.privacyPrepared
+    // V-17 WDLQ: the typed tail / acknowledgement gate the authorize button exactly like the normal send
+    // review — the confidential withdrawal can no longer skip the new-destination confirmation. Hoisted so
+    // the review body and the bottom bar share one gate.
+    var ack by remember(prepared) { mutableStateOf(review?.ackText == null || review?.confirmSuffix != null) }
+    var typedTail by remember(prepared) { mutableStateOf("") }
+    val tailOk = review?.confirmSuffix == null || typedTail == review?.confirmSuffix
 
     Screen("Saldo confidencial", onBack = { c.home() }, help = Help.PRIVACY_RING, imeAware = true, bottom = {
         ErrorText(c.error)
         if (prepared != null && review != null) {
             if (c.busy) Busy("Verificando a operação…") else {
-                Primary("Autorizar com PIN", icon = Ic.LOCK, tag = "privacy-authorize") {
+                Primary("Autorizar com PIN", enabled = ack && tailOk, icon = Ic.LOCK, tag = "privacy-authorize") {
                     c.chain.authorizePrivacy()
                 }
                 Secondary("Cancelar revisão", tag = "privacy-cancel-review") {
@@ -716,7 +727,21 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                     Ic.INFO,
                     Help.PRIVACY_RING,
                 )
+                // V-17 WDLQ: lookalike warning (and any other destination warning) on the withdrawal path.
+                review.warnings.forEach { Notice(it, Ic.WARN) }
+                val tail = review.confirmSuffix
+                if (tail != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Label("Endereço novo: digite os 4 últimos caracteres", modifier = Modifier.weight(1f))
+                        HelpIcon(Help.CONFIRM_NEW, 16.dp)
+                    }
+                    Field(typedTail, { typedTail = it.filterNot(Char::isWhitespace).take(4) }, "Últimos 4 caracteres", tag = "privacy-confirm-tail", mono = true,
+                        keyboard = KeyboardType.Ascii)
+                    if (typedTail.length == 4 && !tailOk) Text("Não confere. Leia o fim do endereço acima.", color = C.down, fontSize = 13.sp)
+                }
+                review.ackText?.takeIf { review.confirmSuffix == null }?.let { ackText -> AckRow(ackText, ack, "privacy-ack") { checked -> ack = checked } }
             }
+            if (!tailOk || !ack) Notice("Confirme o destino antes de autorizar.", Ic.LOCK, strong = true)
         } else {
             Group("Operação") {
                 Segmented(listOf("Depositar", "Transferir", "Retirar"), action) {

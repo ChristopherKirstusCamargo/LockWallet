@@ -5,7 +5,7 @@ Input: output of `./gradlew :app:dependencies --configuration releaseRuntimeClas
        + gradle/verification-metadata.xml (sha256 of the exact artifacts Gradle verified).
 Hardened against XXE/entity expansion and path traversal (§3.3, §3.4).
 Usage:
-  tools/sbom.py deps.txt --version 5.7.0 --apk-sha256 <hex> -o dist/LockWallet-5.7.0.cdx.json
+  tools/sbom.py deps.txt --version 5.8.0 --apk-sha256 <hex> -o dist/LockWallet-5.8.0.cdx.json
 """
 import argparse
 import json

@@ -227,18 +227,19 @@ private fun ContactSheet(c: AppController, p: Platform, existing: SendPolicy.Con
     Field(name, { name = it.take(SendPolicy.MAX_NAME) }, "Nome", tag = "contact-name")
     if (existing == null) {
         Field(address, { address = it.filterNot(Char::isWhitespace).take(180) }, "Endereço Solana (32B) ou Shielded (97B)", tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
-        Body("Confira o endereço inteiro com a fonte original antes de salvar.")
+        Body("Confira o endereço inteiro com a fonte original antes de salvar. Salvar pede o PIN: a agenda de contatos é uma proteção de envio.")
     } else {
         Card(padding = 14.dp) { Label("Endereço"); Mono(groupedAddress(existing.address), C.text, 13, Modifier.fillMaxWidth()) }
         Secondary("Copiar endereço", icon = Ic.COPY) { p.copyAddress(existing.address) }
     }
     ErrorText(c.error)
     if (c.busy) Busy() else if (existing == null) {
+        // V-02 CTSW: creating/editing contacts goes through the PIN (the book is a send protection).
         Primary("Salvar contato", enabled = name.isNotBlank() && address.isNotBlank(), tag = "contact-save") {
-            c.chain.addContact(address, name); sheets.dismiss()
+            c.chain.requestAddContact(address, name); sheets.dismiss()
         }
     } else {
-        Primary("Salvar nome", enabled = name.isNotBlank() && name != existing.name, tag = "contact-rename") { c.chain.renameContact(existing.address, name); sheets.dismiss() }
-        Secondary("Excluir contato", icon = Ic.TRASH, tag = "contact-delete") { c.chain.removeContact(existing.address); sheets.dismiss() }
+        Primary("Salvar nome", enabled = name.isNotBlank() && name != existing.name, tag = "contact-rename") { c.chain.requestRenameContact(existing.address, name); sheets.dismiss() }
+        Secondary("Excluir contato", icon = Ic.TRASH, tag = "contact-delete") { c.chain.requestRemoveContact(existing.address); sheets.dismiss() }
     }
 }

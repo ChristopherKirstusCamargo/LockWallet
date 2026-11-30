@@ -30,6 +30,18 @@ Comece sempre com valores pequenos.
   com janela implausível decidem a vida pelo próprio blockhash — retransmitem os mesmos bytes assinados enquanto o
   primário o aceita e só se aposentam em `EXPIRED` quando **dois endpoints independentes** com gênese verificada o
   declaram morto, com busca de histórico sem inclusão em ambos (dupla evidência E-41; `blockhashInvalidEverywhere`).
+- **Bloqueio indeclinável (`V-05` EXTU e `V-14` ARPS, red team 5.6.0):** nenhum fluxo de tela de sistema
+  (seletor de documentos, diálogo de permissão, instalador do SO) pode desligar o bloqueio da carteira: a flag
+  `externalPicker` é sempre derrubada em `onResume` e o travamento por inatividade deixa de honrá-la após minutos
+  contínuos em primeiro plano; um prompt biométrico órfão (callback nunca entregue por bug de ROM) trava o cofre
+  após 60 s fora de tela, e um êxito biométrico tardio não restaura a sessão.
+- **Agenda de contatos como proteção de envio (`V-02` CTSW, red team 5.6.0):** criar, renomear ou excluir contatos
+  exige o PIN (a sessão de visualização por biometria nunca autoriza); um contato criado ou renomeado nas últimas 24 h
+  do relógio duplo da rede é tratado como destino novo (reconhecimento + cauda de 4 caracteres na revisão, com falha
+  fechada quando não há horário verificado); os chips de contato mostram sempre nome + endereço abreviado.
+- **Retirada confidencial com as mesmas defesas de destino (`V-17` WDLQ, red team 5.6.0):** o `withdraw_sol` do
+  Default Ring aplica aviso de endereço parecido, reconhecimento de destino novo e cauda digitada exatamente como o
+  envio normal, e o botão de autorização só habilita após a conferência.
 - **Stake à prova de seed on-curve (`V-07` STKC, red team 5.6.0):** `nextStakeSeed` filtra candidatos por
   `Ed25519Curve.isOnCurve` (o mesmo teste de descompressão que o runtime da Solana aplica), garantindo que a criação de
   conta de stake e o destino de split sempre caiam em um índice derivável; a descoberta de contas continua varrendo as

@@ -151,7 +151,11 @@ class ChainFlowTest {
         c.chain.reviewSol(dest, "0,5", false); c.await()
         assertTrue(c.error!!.startsWith("Modo somente contatos"))
         assertEquals(0, rpc.sent.size)
-        c.chain.addContact(dest, "Corretora"); c.await()
+        // V-02 CTSW: adding a contact goes through the PIN (request → Authorize → apply).
+        c.chain.requestAddContact(dest, "Corretora"); c.await()
+        assertTrue(c.screen is Screen.Authorize)
+        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        assertEquals("Corretora", c.chain.policy.contact(dest)?.name)
         c.chain.reviewSol(dest, "0,5", false); c.await()
         assertTrue(c.error!!.contains("menos de 24 h"))
         rpc.blockTimeSec += 24 * 3600 + 1

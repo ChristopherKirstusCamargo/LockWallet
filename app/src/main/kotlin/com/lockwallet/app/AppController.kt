@@ -68,6 +68,15 @@ sealed interface AuthPurpose {
     data class SetLightningMultiplier(val multiplier: com.lockwallet.data.rpc.LightningMultiplier) : AuthPurpose
     /** Sign a prepared Envio Relâmpago transfer in PIN-only mode (devices without biometrics; 0.5 SOL cap). */
     data class LightningSign(val walletId: String) : AuthPurpose
+    /** V-02 CTSW (red team 5.6.0, nota 7,2): the contact book IS a send protection — creating, renaming or
+     *  removing a contact changes where money can go, so it always requires the PIN, exactly like loosening
+     *  any other protection (a biometric view session must never rewrite the address book). */
+    data class AddContact(val address: String, val name: String) : AuthPurpose
+    /** Renaming a contact re-arms its 24 h "fresh contact" window. PIN only — never biometrics. */
+    data class RenameContact(val address: String, val name: String) : AuthPurpose
+    /** Removing a contact only tightens the policy, but still requires the PIN so a brief unlocked moment
+     *  cannot silently delete the address a user was trained to trust. */
+    data class RemoveContact(val address: String) : AuthPurpose
 }
 
 /** Send-protection changes that weaken the policy and therefore need the PIN first. */
@@ -294,8 +303,22 @@ class AppController(
     var error by mutableStateOf<String?>(null)
     var wallets by mutableStateOf<List<WalletInfo>>(emptyList())
     var unlocked by mutableStateOf(false)
-    /** Set while the system document picker is in front, so onStop does not lock mid-export/import. */
-    var externalPicker = false
+    /**
+     * Set while the system document picker / permission dialog / OS installer screen is in front, so onStop does
+     * not lock mid-export/import. V-05 EXTU (red team 5.6.0, nota 7,8): the two update-flow buttons raised this
+     * flag and nothing cleared it on return, so one cancelled install left the wallet forever without background
+     * or inactivity locking. Now the raise time is tracked: [onResume] always drops the flag (any external screen
+     * is over once we are back) and [checkIdle] stops honouring it after [EXTERNAL_PICKER_STALE_MS] in the
+     * foreground — a stuck flag can never disable locking indefinitely.
+     */
+    @Volatile private var externalPickerFlag = false
+    @Volatile private var externalPickerSinceMs = 0L
+    var externalPicker: Boolean
+        get() = externalPickerFlag
+        set(value) {
+            externalPickerFlag = value
+            if (value) externalPickerSinceMs = android.os.SystemClock.elapsedRealtime()
+        }
     /** Whether Window.setHideOverlayWindows took effect (shown in the Security Center). */
     var overlaysHidden = true
     var draft: Draft? = null
@@ -608,6 +631,10 @@ class AppController(
      * leaving the app. Never interrupts an operation in flight (signing, sealing) or the system pickers.
      */
     fun checkIdle(now: Long = android.os.SystemClock.elapsedRealtime()) {
+        // V-05 EXTU safety net: a real picker/installer pauses the activity, so a flag still raised while we
+        // remain in the foreground for minutes is stale (ROM quirk or a flow that never launched). Stop
+        // honouring it: the inactivity lock must stay able to fire.
+        if (externalPicker && now - externalPickerSinceMs > EXTERNAL_PICKER_STALE_MS) externalPicker = false
         if (!foreground || locked || busy || externalPicker || !vaultPresent) return
         // Copying a recovery phrase by hand takes time: the timer waits on those screens (screen-off still locks).
         val s = screen
@@ -618,10 +645,30 @@ class AppController(
     fun onPause() { foreground = false; if (!authPromptActive) lockForBackground() }
     fun onStop() { foreground = false; if (!authPromptActive) lockForBackground() }
 
-    /** True while the app's own BiometricPrompt is on screen. On some ROMs the system prompt pauses the
-     *  activity; that is not a user departure, so the in-flight authorization is not invalidated. */
-    @Volatile var authPromptActive = false
-        internal set
+    /**
+     * True while the app's own BiometricPrompt is on screen. On some ROMs the system prompt pauses the
+     * activity; that is not a user departure, so the in-flight authorization is not invalidated.
+     *
+     * V-14 ARPS (red team 5.6.0, nota 5,8): if a ROM bug leaves the prompt callback undelivered and the user
+     * left the app with the prompt up, nothing ever locked the vault. A watchdog now locks it after
+     * [AUTH_PROMPT_BG_WATCHDOG_MS] off-screen: a late biometric success cannot restore the session because
+     * lockNow() bumps [lifecycleEpoch].
+     */
+    @Volatile private var authPromptFlag = false
+    private var authPromptWatchdog: kotlinx.coroutines.Job? = null
+    var authPromptActive: Boolean
+        internal set(value) {
+            if (authPromptFlag == value) return
+            authPromptFlag = value
+            authPromptWatchdog?.cancel(); authPromptWatchdog = null
+            if (value) {
+                authPromptWatchdog = scope.launch {
+                    kotlinx.coroutines.delay(authPromptBgWatchdogMs)
+                    if (authPromptFlag && !foreground) lockNow()
+                }
+            }
+        }
+        get() = authPromptFlag
 
     /** Called by the activity when its biometric prompt ends: if the app is no longer in the foreground
      *  (user left while the prompt was up), the vault locks now — never stays unlocked in the background. */
@@ -633,6 +680,11 @@ class AppController(
     fun onResume() {
         if (locked) refreshBiometric()
         foreground = true
+        // V-05 EXTU: back from any system screen (document picker, permission dialog, OS installer)? That screen
+        // is over; a flag left raised here disabled background and inactivity locking forever after a cancelled
+        // update. It is always safe to drop on resume: nothing legitimately keeps an external screen "in front"
+        // while our own activity is resumed, and the launcher callbacks clear it themselves anyway.
+        externalPicker = false
     }
 
     fun discardDraft() { draft?.discard(); draft = null }
@@ -799,11 +851,9 @@ class AppController(
                 }
                 val ticket = io { if (walletId != null) provider.beginUnlock(walletId) else provider.beginUnlockAny() }
                 if (!passBiometric(ticket, S.PROMPT_UNLOCK)) return@launchOp
-                val isLightningAdmin = purpose is AuthPurpose.OpenLightningSettings ||
-                    purpose is AuthPurpose.AddLightningAddress ||
-                    purpose is AuthPurpose.RenameLightningAddress ||
-                    purpose is AuthPurpose.RemoveLightningAddress ||
-                    purpose is AuthPurpose.SetLightningMultiplier
+                // Hygiene (red team 5.6.0, auditoria de regressão): keep a single source of truth so a future
+                // admin purpose can never be added to one list and forgotten in the other.
+                val isLightningAdmin = purpose.isLightningAdminPurpose()
                 if (isLightningAdmin && !ticket.needsBiometric && bioCapable && bioEnabled && canUseBiometric) {
                     val bioTicket = io { provider.beginBiometricUnlock(null) }
                     if (!biometric(bioTicket.cipher, S.PROMPT_LIGHTNING_ADMIN)) {
@@ -949,6 +999,25 @@ class AppController(
                 s.close()
                 try { chain.applyPolicyLoosening(purpose.change) } finally { tab = Tab.SETTINGS; go(Screen.Home) }
             }
+            is AuthPurpose.AddContact -> {
+                s.close()
+                var opError: String? = null
+                try { chain.applyAddContact(purpose.address, purpose.name) }
+                catch (e: ChainModel.UserError) { opError = e.message }
+                catch (_: Exception) { opError = S.UNEXPECTED }
+                go(Screen.Contacts)
+                if (opError != null) error = opError
+            }
+            is AuthPurpose.RenameContact -> {
+                s.close()
+                chain.applyRenameContact(purpose.address, purpose.name)
+                go(Screen.Contacts)
+            }
+            is AuthPurpose.RemoveContact -> {
+                s.close()
+                chain.applyRemoveContact(purpose.address)
+                go(Screen.Contacts)
+            }
             AuthPurpose.OpenLightningSettings -> {
                 s.close()
                 lightningSettingsAuthorized = true
@@ -1065,4 +1134,17 @@ class AppController(
         refresh()
     }
     fun removeQuarantined(id: String) = launchOp { io { provider.removeQuarantined(id) }; refresh(); go(Screen.Home) }
+
+    companion object {
+        /** V-05 EXTU: how long a raised externalPicker flag is honoured while the app stays in the foreground
+         *  (a real picker/installer pauses the activity; one that never does is a ROM quirk and the flag is stale). */
+        internal const val EXTERNAL_PICKER_STALE_MS = 3 * 60_000L
+
+        /** V-14 ARPS: how long an orphaned biometric prompt may keep the vault unlocked with the app off-screen. */
+        internal const val AUTH_PROMPT_BG_WATCHDOG_MS = 60_000L
+
+        /** Tests shrink the watchdog instead of waiting a real minute. */
+        @androidx.annotation.VisibleForTesting
+        @Volatile internal var authPromptBgWatchdogMs = AUTH_PROMPT_BG_WATCHDOG_MS
+    }
 }

@@ -493,6 +493,9 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         is com.lockwallet.app.AuthPurpose.PrivacyOpen -> "Autorize o saldo confidencial"
         is com.lockwallet.app.AuthPurpose.PrivacySign -> "Confirme a operação confidencial"
         is com.lockwallet.app.AuthPurpose.LoosenPolicy -> "Confirme o PIN para alterar a proteção"
+        is com.lockwallet.app.AuthPurpose.AddContact -> "Confirme o PIN para salvar o contato"
+        is com.lockwallet.app.AuthPurpose.RenameContact -> "Confirme o PIN para renomear o contato"
+        is com.lockwallet.app.AuthPurpose.RemoveContact -> "Confirme o PIN para excluir o contato"
         com.lockwallet.app.AuthPurpose.OpenLightningSettings -> "Confirme para abrir o Envio Relâmpago"
         is com.lockwallet.app.AuthPurpose.AddLightningAddress -> "Confirme para cadastrar endereço confiável"
         is com.lockwallet.app.AuthPurpose.RenameLightningAddress -> "Confirme para renomear endereço confiável"
@@ -525,6 +528,9 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         is com.lockwallet.app.AuthPurpose.RenameLightningAddress,
         is com.lockwallet.app.AuthPurpose.RemoveLightningAddress,
         is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> ({ c.error = null; c.tab = com.lockwallet.app.Tab.SETTINGS; c.home() })
+        is com.lockwallet.app.AuthPurpose.AddContact,
+        is com.lockwallet.app.AuthPurpose.RenameContact,
+        is com.lockwallet.app.AuthPurpose.RemoveContact -> ({ c.error = null; c.go(com.lockwallet.app.Screen.Contacts) })
         else -> ({ c.home() })
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

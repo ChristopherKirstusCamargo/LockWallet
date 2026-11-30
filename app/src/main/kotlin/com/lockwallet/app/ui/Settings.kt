@@ -426,6 +426,25 @@ fun NetworkScreen(c: AppController) {
             Divider()
             ListRow(tr("Fallback", "备用校验节点", "बैकअप", "Reserva", "الاحتياطي", "Secours", "ব্যাকআপ", "Reserva", "Cadangan", "بیک اپ"), Ic.LINK, hostLabel(cfg.secondaryUrl), chevron = false)
         }
+        // V-16 NTPR: the fallback is only useful as a second, independent opinion. When the custom primary
+        // lives on the same registrable domain it is silently ignored — say so, never leave the wallet
+        // believing it still has double verification.
+        if (c.chain.net.secondarySuppressedByPrimary) Notice(
+            tr(
+                "Fallback disabled: it is not independent of your custom primary (same domain). There is no double verification for expiry and unknown records.",
+                "备用校验节点已停用：它与自定义主节点不独立（同一域名）。过期与未知记录将没有双重验证。",
+                "बैकअप सर्वर अक्षम है: यह आपके कस्टम प्राथमिक सर्वर से स्वतंत्र नहीं है (एक ही डोमेन)। समाप्ति और अज्ञात रिकॉर्ड की दोहरी जांच नहीं होगी।",
+                "Reserva desactivada: no es independiente de tu principal personalizado (mismo dominio). Sin doble verificación de expiración ni registros desconocidos.",
+                "تم تعطيل الخادم الاحتياطي: غير مستقل عن الرئيسي المخصص (نفس النطاق). لا تحقق مزدوج لانتهاء الصلاحية أو السجلات غير المعروفة.",
+                "Secours désactivé : il n’est pas indépendant de votre serveur principal personnalisé (même domaine). Pas de double vérification de l’expiration ni des enregistrements inconnus.",
+                "ব্যাকআপ নিষ্ক্রিয়: এটি আপনার কাস্টম প্রাইমারি থেকে স্বাধীন নয় (একই ডোমেইন)। মেয়াদ ও অজানা রেকর্ডের দ্বৈত যাচাই নেই।",
+                "Reserva desativada: ela não é independente do principal personalizado (mesmo domínio). Sem ela, não há dupla verificação para expirar registros ou resolver transações desconhecidas.",
+                "Cadangan dinonaktifkan: tidak independen dari server utama kustom (domain sama). Tidak ada verifikasi ganda untuk kedaluwarsa dan catatan yang tidak diketahui.",
+                "بیک اپ غیر فعال ہے: یہ آپ کی كسٹم پرائمری سے آزاد نہیں (ایک ہی ڈومین)۔ میعاد ختم ہونے اور نامعلوم ریکارڈز کی دہری تصدیق نہیں ہوتی۔",
+            ),
+            Ic.WARN,
+            strong = true,
+        )
         Label(tr("Custom primary (optional)", "自定义主节点（可选）", "कस्टम सर्वर (वैकल्पिक)", "Servidor propio (opcional)", "خادم مخصص (اختياري)", "Serveur personnalisé (optionnel)", "কাস্টম সার্ভার (ঐচ্ছিক)", "Servidor próprio (opcional)", "Server kustom (opsional)", "کسٹم سرور (اختیاری)"))
         Field(primary, { primary = it.trim().take(512) }, tr("Primary — blank = default", "主节点 — 留空使用默认", "प्राथमिक — खाली = डिफ़ॉल्ट", "Principal — vacío = predeterminado", "الرئيسي — فارغ = افتراضي", "Principal — vide = défaut", "প্রধান — খালি = ডিফল্ট", "Principal — vazio = padrão", "Utama — kosong = bawaan", "بنیادی — خالی = ڈیفالٹ"), keyboard = KeyboardType.Uri, mono = true)
         Body(tr(

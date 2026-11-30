@@ -98,6 +98,15 @@ class NetworkManager(config: NetworkConfig, private val transport: RpcTransport,
         private set
     private val verified = HashMap<String, Long>()
 
+    /**
+     * V-16 NTPR (red team 5.6.0, nota 3,0): a fallback endpoint IS configured but is NOT independent of the
+     * (custom) primary — same host or registrable domain — so [secondaryOrNull] silently ignores it and the
+     * wallet loses double evidence for expiry and UNKNOWN records. The settings screen warns the user instead
+     * of leaving the degradation silent.
+     */
+    val secondarySuppressedByPrimary: Boolean
+        get() = config.secondaryUrl != null && !areIndependentEndpoints(config.primaryUrl, config.secondaryUrl)
+
     fun select(c: NetworkConfig) {
         config = c
         if (transport is HttpsRpcTransport) transport.clearPinnedHosts()

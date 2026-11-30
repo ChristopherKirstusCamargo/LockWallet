@@ -80,6 +80,11 @@ data class PrivacyReviewInfo(
     val lastValidBlockHeight: Long,
     val typedCounterparty: String? = null,
     val shieldedCounterparty: String? = null,
+    /** V-17 WDLQ (red team 5.6.0, nota 4,8): the withdrawal runs the SAME destination defences as a normal
+     *  send — lookalike warning, new-destination acknowledgement and the typed tail. */
+    val warnings: List<String> = emptyList(),
+    val ackText: String? = null,
+    val confirmSuffix: String? = null,
 )
 
 data class Activity(val signature: String, val title: String, val amount: String?, val status: String, val timeMs: Long?, val url: String?, val failed: Boolean, val local: TxRecord?)
@@ -314,15 +319,32 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         )
     }
 
+    /** V-17 WDLQ: destination defences for the confidential withdrawal — the SAME rules as a normal send
+     *  (lookalike warning, new-destination acknowledgement, typed tail). Extracted so the withdrawal path
+     *  itself is regression-tested without the native session. */
+    internal fun withdrawProtections(to: SolanaPublicKey, w: WalletInfo, nowMs: Long?): Triple<List<String>, String?, String?> {
+        val warnings = buildList { poisoning(to, w)?.let { add(it) } }
+        val isNew = isNewDestination(to.toBase58(), nowMs)
+        return Triple(warnings, if (isNew) S.ACK_NEW_RECIPIENT else null, confirmSuffixFor(to.toBase58(), isNew))
+    }
+
     fun preparePrivacyWithdraw(recipient: String, amountText: String) = c.launchOp {
         val amount = UserAmount.sol(amountText)
         val session = privacySession ?: throw UserError("A sessão confidencial foi encerrada.")
         // Withdrawing back to this wallet is the normal way to leave the confidential balance; it is allowed.
         val to = SolanaPublicKey.fromBase58OrNull(recipient.trim()) ?: throw UserError(S.BAD_ADDRESS)
         discardPendingPrivacy(session)
+        // V-17 WDLQ: the withdrawal destination gets the same protections as a normal send — address-poisoning
+        // warning, new-destination acknowledgement and the typed tail (Ajustes > Segurança > Confirmar endereço
+        // novo). Previously only the daily limit / "contacts only" verdict ran on this path.
+        val w = wallet() ?: throw UserError(S.NO_WALLET)
+        val (withdrawWarnings, withdrawAck, withdrawSuffix) = withdrawProtections(to, w, fetchNetworkTimeOrNull())
         preparePrivacyOperation(
             session.privacyPrepareWithdrawSol(sprUrl(), to.toBase58(), amount),
             amount, "withdraw_sol", expectedCounterparty = to.toBase58(), expectedTyped = to.toBase58(),
+            extraWarnings = withdrawWarnings,
+            extraAck = withdrawAck,
+            extraConfirmSuffix = withdrawSuffix,
         )
     }
 
@@ -337,6 +359,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         expectedCounterparty: String? = null,
         expectedShielded: String? = null,
         expectedTyped: String? = null,
+        extraWarnings: List<String> = emptyList(),
+        extraAck: String? = null,
+        extraConfirmSuffix: String? = null,
     ) {
         val session = privacySession ?: run { message.fill(0); throw UserError("A sessão confidencial foi encerrada.") }
         try {
@@ -381,7 +406,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             privacyShieldedDest = shieldedCounterparty
             // E-57 / V-06 LVBI: the review shows the E-57-bounded window actually used for relay/retirement,
             // never the raw native-reported value (which a hostile SPR/RPC answer could make absurd).
-            privacyReview = PrivacyReviewInfo(operation, amount, counterparty ?: "", visibility, prepared.lastValidBlockHeight, typedCounterparty, shieldedCounterparty)
+            privacyReview = PrivacyReviewInfo(operation, amount, counterparty ?: "", visibility, prepared.lastValidBlockHeight, typedCounterparty, shieldedCounterparty,
+                extraWarnings, extraAck, extraConfirmSuffix)
             privacyNotice = null
         } catch (e: Exception) {
             // The native side retains the exact reviewed message until it is
@@ -660,8 +686,21 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         policyVersion++
     }
 
-    private fun isNewDestination(address: String): Boolean =
-        address !in prefs.recipients && policy.contact(address) == null && address !in ownAddresses
+    /**
+     * V-02 CTSW (red team 5.6.0, nota 7,2): a contact only counts as "known" outside its freshness window.
+     * A contact created or renamed in the last 24 h (or whose time was never anchored to the verified network
+     * clock — [com.lockwallet.app.policy.SendPolicy.UNANCHORED_CONTACT_TIME] — or when no verified clock is
+     * available right now) is still a NEW destination: the review demands the acknowledgement and the typed
+     * tail, so recreating a trusted-looking contact with someone else's address cannot bypass the confirmation
+     * the user was trained to rely on.
+     */
+    private fun isNewDestination(address: String, nowMs: Long? = null): Boolean {
+        val contact = policy.contact(address)
+        if (contact == null) return address !in prefs.recipients && address !in ownAddresses
+        val now = nowMs ?: return true // no verified network clock: fail closed, keep the confirmation.
+        val freshSince = now - com.lockwallet.app.policy.SendPolicy.COOLDOWN_MS
+        return contact.addedAtMs > freshSince || (contact.editedAtMs != null && contact.editedAtMs > freshSince)
+    }
 
     private fun confirmSuffixFor(address: String, isNew: Boolean): String? =
         if (isNew && policy.confirmNewAddress) address.takeLast(4) else null
@@ -705,7 +744,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         runCatching { net { net.networkTimeMs() } }.getOrNull()?.let { policy.settle(it); policyVersion++ }
     }
 
-    fun addContact(address: String, name: String) = c.launchOp {
+    /** Registers a contact after PIN authorization (V-02 CTSW). The UI always goes through
+     *  [requestAddContact] → Authorize(PIN); there is deliberately no direct public entry point. */
+    internal suspend fun applyAddContact(address: String, name: String) {
         val trimmed = address.trim()
         val pub = SolanaPublicKey.fromBase58OrNull(trimmed)?.takeIf { it.toBase58() == trimmed }
         val shielded = if (pub == null) {
@@ -732,10 +773,45 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
         policyVersion++
     }
-    fun renameContact(address: String, name: String) {
-        try { policy.renameContact(address, name); policyVersion++ } catch (e: IllegalArgumentException) { c.error = e.message }
+
+    /** V-02 CTSW: creating a contact changes where money can go — validate now, then require the PIN. */
+    fun requestAddContact(address: String, name: String) = c.launchOp {
+        val trimmed = address.trim()
+        val pub = SolanaPublicKey.fromBase58OrNull(trimmed)?.takeIf { it.toBase58() == trimmed }
+        val shielded = if (pub == null) {
+            ParsedShieldedAddress.parseOrNull(trimmed)?.takeIf { it.canonicalBase58 == trimmed }
+        } else null
+        if (pub == null && shielded == null) throw UserError(S.BAD_ADDRESS)
+        if (name.isBlank()) throw UserError("Informe um nome para o contato.")
+        val canonical = pub?.toBase58() ?: shielded!!.canonicalBase58
+        c.go(Screen.Authorize(AuthPurpose.AddContact(canonical, name.trim().take(com.lockwallet.app.policy.SendPolicy.MAX_NAME))))
     }
-    fun removeContact(address: String) { policy.removeContact(address); policyVersion++ }
+
+    /** V-02 CTSW: renaming a contact re-arms its 24 h freshness — validate now, then require the PIN. */
+    fun requestRenameContact(address: String, name: String) = c.launchOp {
+        if (policy.contact(address) == null) throw UserError("Contato não encontrado.")
+        val clean = name.trim().take(com.lockwallet.app.policy.SendPolicy.MAX_NAME)
+        if (clean.isEmpty()) throw UserError("Informe um nome para o contato.")
+        c.go(Screen.Authorize(AuthPurpose.RenameContact(address, clean)))
+    }
+
+    fun requestRemoveContact(address: String) = c.launchOp {
+        if (policy.contact(address) == null) throw UserError("Contato não encontrado.")
+        c.go(Screen.Authorize(AuthPurpose.RemoveContact(address)))
+    }
+
+    /** Applies the rename after PIN. The verified network time re-arms the freshness window (fail closed
+     *  with the unanchored sentinel when the network clock is unreachable; settle() reconciles it later). */
+    internal suspend fun applyRenameContact(address: String, name: String) {
+        val now = fetchNetworkTimeOrNull() ?: com.lockwallet.app.policy.SendPolicy.UNANCHORED_CONTACT_TIME
+        try {
+            policy.renameContact(address, name, now)
+            policyVersion++
+        } catch (e: IllegalArgumentException) { c.error = e.message }
+    }
+
+    /** Applies the removal after PIN. Removing only tightens the policy. */
+    internal fun applyRemoveContact(address: String) { policy.removeContact(address); policyVersion++ }
 
     // ------------------------------------------------------------------ send SOL
 
@@ -745,11 +821,13 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val w = wallet() ?: throw UserError(S.NO_WALLET)
         val to = SolanaPublicKey.fromBase58OrNull(toText.trim()) ?: throw UserError(S.BAD_ADDRESS)
         if (to == w.address) throw UserError(S.SELF_SEND)
-        val (intent, info) = net { buildSol(w, to, amountText, max) }
+        // Verified network clock for the contact-freshness check (V-02 CTSW); null offline fails closed.
+        val destNowMs = fetchNetworkTimeOrNull()
+        val (intent, info) = net { buildSol(w, to, amountText, max, destNowMs) }
         prepare(intent, info) { doReviewSol(toText, amountText, max) }
     }
 
-    private fun buildSol(w: WalletInfo, to: SolanaPublicKey, amountText: String, max: Boolean): Pair<TxIntent, ReviewInfo> {
+    private fun buildSol(w: WalletInfo, to: SolanaPublicKey, amountText: String, max: Boolean, destNowMs: Long? = null): Pair<TxIntent, ReviewInfo> {
         val me = w.address
         val balRead = reader.balanceVerified(me)
         val bal = balRead.value
@@ -785,7 +863,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (dest != null && dest.owner != ProgramIds.SYSTEM) warnings += S.destOwnedBy(dest.owner.toBase58())
         if (!Ed25519Curve.isOnCurve(to.toByteArray())) warnings += S.DEST_OFF_CURVE
         if (dest == null) warnings += S.DEST_NEW
-        val isNew = isNewDestination(to.toBase58())
+        val isNew = isNewDestination(to.toBase58(), destNowMs)
         val intent = TxIntent(TxKind.SEND_SOL, me, "${Fmt.sol(amount)} SOL → ${to.toBase58().take(4)}…${to.toBase58().takeLast(4)}", to.toBase58(), amount, 9, null,
             listOf(SystemIx.transfer(me, to, amount)), autoBudget = true, budget = budget)
         val info = ReviewInfo("Enviar SOL", contactLine(to.toBase58()) + listOf(
@@ -898,7 +976,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val netNow = try {
             policyNow()
         } catch (e: UserError) {
-            if (fallbackNetworkMs > 0L) fallbackNetworkMs else throw e
+            // V-15 CDFB (red team 5.6.0, nota 3,8): the request-time fallback is floored by the highest verified
+            // network time seen in this session, so it can never anchor the 1 h cooldown in the past.
+            if (fallbackNetworkMs > 0L) maxOf(fallbackNetworkMs, lastNetworkTimeMs) else throw e
         }
         val clk = c.provider.attemptClock()
         try {
@@ -1211,11 +1291,13 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val w = wallet() ?: throw UserError(S.NO_WALLET)
         val to = SolanaPublicKey.fromBase58OrNull(toText.trim()) ?: throw UserError(S.BAD_ADDRESS)
         if (to == w.address) throw UserError(S.SELF_SEND)
-        val (intent, info) = net { buildToken(w, account, to, amountText) }
+        // Verified network clock for the contact-freshness check (V-02 CTSW); null offline fails closed.
+        val destNowMs = fetchNetworkTimeOrNull()
+        val (intent, info) = net { buildToken(w, account, to, amountText, destNowMs) }
         prepare(intent, info) { doReviewToken(account, toText, amountText) }
     }
 
-    private fun buildToken(w: WalletInfo, account: String, to: SolanaPublicKey, amountText: String): Pair<TxIntent, ReviewInfo> {
+    private fun buildToken(w: WalletInfo, account: String, to: SolanaPublicKey, amountText: String, destNowMs: Long? = null): Pair<TxIntent, ReviewInfo> {
         val me = w.address
         // Re-read the source and the mint now; the list on screen may be stale.
         val srcRead = reader.accountVerified(SolanaPublicKey.fromBase58(account))
@@ -1290,7 +1372,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - ataRent) Long.MAX_VALUE else fee + ataRent))
         }
         val name = tokenName(h)
-        val isNew = isNewDestination(to.toBase58())
+        val isNew = isNewDestination(to.toBase58(), destNowMs)
         val ctx = AnalysisContext(ctxAccounts, mapOf(h.state.mint to h.mintFacts()!!))
         val intent = TxIntent(TxKind.SEND_TOKEN, me, "${Fmt.units(amount, mint.decimals)} $name → ${TxText.short(to)}", to.toBase58(), amount, mint.decimals,
             h.state.mint.toBase58(), ixs, ctx)

@@ -31,6 +31,9 @@ class SendPolicy(private val store: Store) {
         val name: String,
         val addedAtMs: Long,
         val kind: ContactKind = ContactKind.PUBLIC,
+        /** When the contact was last renamed (null = never). V-02 CTSW: a rename within the cooldown window
+         *  keeps the "fresh contact" defences (typed tail on first send) for another 24 h. */
+        val editedAtMs: Long? = null,
     )
     data class Pending(val kind: Kind, val value: Long, val effectiveAtMs: Long)
     enum class Kind { ALLOWLIST_OFF, LIMIT_CHANGE }
@@ -47,7 +50,9 @@ class SendPolicy(private val store: Store) {
         (0 until a.length()).map { i ->
             a.getJSONObject(i).let { o ->
                 val kind = if (o.optString("k") == "S") ContactKind.SHIELDED else ContactKind.PUBLIC
-                Contact(o.getString("a"), o.getString("n"), o.getLong("t"), kind)
+                // "e" (last rename, V-02 CTSW) is optional: older books simply have no rename time.
+                val edited = o.optString("e").toLongOrNull()?.takeIf { it > 0L }
+                Contact(o.getString("a"), o.getString("n"), o.getLong("t"), kind, edited)
             }
         }
     }.getOrDefault(emptyList())
@@ -70,10 +75,12 @@ class SendPolicy(private val store: Store) {
         return c
     }
 
-    fun renameContact(address: String, name: String) {
+    fun renameContact(address: String, name: String, nowMs: Long = 0L) {
         val clean = name.trim().take(MAX_NAME)
         require(clean.isNotEmpty()) { "Informe um nome para o contato." }
-        save(contacts().map { if (it.address == address) it.copy(name = clean) else it })
+        // V-02 CTSW: a rename re-arms the 24 h "fresh contact" window ([nowMs] is the verified network time;
+        // callers without a clock keep the previous value, which can only be more conservative).
+        save(contacts().map { if (it.address == address) it.copy(name = clean, editedAtMs = if (nowMs > 0L) nowMs else it.editedAtMs) else it })
     }
 
     /** Removing a contact only tightens the policy, so it needs no cooldown. */
@@ -83,7 +90,9 @@ class SendPolicy(private val store: Store) {
         val a = JSONArray()
         list.forEach {
             val k = if (it.kind == ContactKind.SHIELDED) "S" else "P"
-            a.put(JSONObject().put("a", it.address).put("n", it.name).put("t", it.addedAtMs).put("k", k))
+            val o = JSONObject().put("a", it.address).put("n", it.name).put("t", it.addedAtMs).put("k", k)
+            it.editedAtMs?.let { e -> o.put("e", e) }
+            a.put(o)
         }
         store.put(K_BOOK, a.toString())
     }
@@ -178,9 +187,13 @@ class SendPolicy(private val store: Store) {
             }
         }
         val currentContacts = contacts()
-        if (currentContacts.any { it.addedAtMs == UNANCHORED_CONTACT_TIME }) {
+        if (currentContacts.any { it.addedAtMs == UNANCHORED_CONTACT_TIME || it.editedAtMs == UNANCHORED_CONTACT_TIME }) {
             save(currentContacts.map { c ->
-                if (c.addedAtMs == UNANCHORED_CONTACT_TIME) c.copy(addedAtMs = nowMs) else c
+                when {
+                    c.addedAtMs == UNANCHORED_CONTACT_TIME -> c.copy(addedAtMs = nowMs)
+                    c.editedAtMs == UNANCHORED_CONTACT_TIME -> c.copy(editedAtMs = nowMs)
+                    else -> c
+                }
             })
         }
     }

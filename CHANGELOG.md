@@ -2,6 +2,31 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.8.0] — 2026-12-01 — remediação adversarial completa da campanha red team 5.6.0: V-05, V-02, V-17 e endurecimento (versionCode 29)
+
+### Segurança — conclusão dos vetores aprovados contra a 5.6.0
+(Campanha adversarial de 100.000.000 de instâncias; relatório `Ataques_Aprovados_LockWallet_v5.6.0.pdf`, vetores V-01..V-17. A 5.7.0 corrigiu V-06/V-07; esta versão corrige os três aprovados restantes e as lacunas parciais.)
+
+- **V-05 EXTU (P1, nota 7,8) — a flag `externalPicker` não desativa mais o bloqueio para sempre (`AppController`):** os dois botões do fluxo de atualização (“Autorizar atualização” e “Concluir instalação”) erguiam `externalPicker` antes de abrir a tela do sistema e nenhum caminho de retorno a zerava; com a flag ativa, `lockForBackground()` (onPause/onStop) e `checkIdle()` retornavam imediatamente — uma instalação cancelada deixava a carteira para sempre sem bloqueio em segundo plano, com a tela desligada ou por inatividade, com a frase de recuperação ainda exposta ao retornar. Agora em três camadas: (a) `onResume` sempre derruba a flag (qualquer tela externa terminou quando voltamos; os lançadores com callback continuam limpando por conta própria); (b) `checkIdle` deixa de honrar a flag após 3 minutos contínuos em primeiro plano (uma tela real de sistema pausa a atividade; uma flag nesse estado é resíduo de ROM); (c) regressão coberta por teste do ciclo flag→onPause→onStop→retorno→nova saída→travado.
+- **V-02 CTSW (P2, nota 7,2) — contatos são proteção de envio: editar exige PIN e contato novo/editado volta a pedir a cauda:** com acesso breve ao aparelho desbloqueado (a sessão de visualização por biometria bastava), era possível remover o contato “Corretora” e recriá-lo com o mesmo nome e o endereço do atacante — o chip mostrava só o nome, a revisão substituía a conferência pelo rótulo “Contato: nome” e o envio seguia sem a checagem dos 4 últimos caracteres. Agora: (a) criar, renomear e excluir contatos passa pela tela de PIN (`AuthPurpose.AddContact`/`RenameContact`/`RemoveContact`; biometria nunca autoriza); (b) `isNewDestination` trata contato criado **ou renomeado** nas últimas 24 h (relógio duplo da rede; sem horário verificado, falha fechada) como destino novo — reconhecimento + cauda de 4 caracteres na revisão, tanto em SOL quanto em tokens; (c) renomear re-arma a janela de 24 h (`Contact.editedAtMs`, persistido e reconciliado como o `addedAtMs`); (d) os chips da tela de envio mostram nome + endereço abreviado (`Corretora · 7xKd…9fQz`), nunca o nome sozinho.
+- **V-17 WDLQ (P2, nota 4,8) — a retirada confidencial roda as mesmas defesas de destino de um envio normal:** `withdraw_sol` aplicava apenas `policy.check` (limite diário e “Somente contatos”); a Ajuda prometia a checagem dos 4 últimos caracteres como defesa contra troca de clipboard, mas ela não existia naquele fluxo. Agora a retirada calcula aviso de endereço parecido (`poisoning`), reconhecimento de destino novo e cauda digitada (`withdrawProtections`); a revisão exibe os avisos e a entrada de cauda, e o botão “Autorizar com PIN” só habilita após a conferência. Retirada para o próprio endereço continua sem atrito (a saída normal do pool).
+- **V-14 ARPS (lacuna parcial, nota 5,8) — watchdog para prompt biométrico órfão:** se o callback do `BiometricPrompt` nunca chegar (bug de ROM) com o app em segundo plano, nada travava o cofre; um watchdog agora trava a carteira após 60 s fora de tela (um êxito biométrico tardio não restaura a sessão: o `lifecycleEpoch` já avançou no `lockNow`).
+- **V-15 CDFB (lacuna parcial, nota 3,8) — piso para a âncora de rede do fallback:** o `networkMs` capturado no momento do pedido do Envio Relâmpago podia retrodatar a âncora do cooldown de 1 h em exatamente o tempo de espera na tela de autorização; o fallback agora tem piso `max(fallback, lastNetworkTimeMs)` (o maior horário de rede verificado na sessão), então a âncora nunca recua.
+- **V-16 NTPR (lacuna parcial, nota 3,0) — fim do silêncio quando o secundário é desativado:** um primário personalizado no mesmo domínio registrável do secundário desativava o secundário silenciosamente (sem dupla evidência para expiração e registros UNKNOWN); a tela do servidor da rede agora avisa explicitamente enquanto a condição persistir (`secondarySuppressedByPrimary`).
+- **Higiene (auditoria de regressão 5.6.0):** `submitPin` usa `isLightningAdminPurpose()` (fonte única) em vez da lista de propósitos duplicada inline.
+
+### Correções de compilação herdadas do push 5.7.0
+- `TxCoordinator`: checagem `tx != null` redundante removida (quebrava `:data:rpc` com `-Werror`).
+- `ChainReaderTest`: strings triplo-aspas danificadas pelo commit V-07 restauradas (arquivo sintaticamente inválido desde `a4e6210`).
+- `RpcVerificationCampaignTest`: endpoints falsos passam a servir `getBlockHeight` (exigência do E-57).
+
+### Regressões cobertas por testes
+- `LifecycleWatchdogRegressionTest` (6 testes) e `ContactSwapRegressionTest` (11 testes) reproduzem os bugs originais (o código antigo falha, o corrigido passa): ciclo EXTU completo, watchdogs ARPS e da flag, PIN em adicionar/renomear/excluir contato, cauda em contato novo/renomeado/recriado-com-o-mesmo-nome, rótulo dos chips e defesas da retirada confidencial (destino novo, próprio endereço, contato envelhecido, endereço parecido e ausência de relógio verificado).
+
+### Documentação e build
+- Errata consolidada ganha **E-58..E-63**; `SECURITY.md` resume as novas garantias de desenho; `versionCode 29` / `versionName 5.8.0`; SBOM/CI passam a apontar `LockWallet-5.8.0.cdx.json`.
+- Nenhuma mudança visual além do rótulo dos chips de contato, dos avisos na tela do servidor da rede e das defesas descritas acima; nenhuma dependência nova; nenhuma alteração em criptografia, geração/armazenamento/derivação de chaves ou integração Solana além do descrito.
+
 ## [5.7.0] — 2026-12-01 — remediação adversarial V-06/V-07 da campanha red team 5.6.0 (versionCode 28)
 
 ### Segurança — correção dos vetores aprovados contra a 5.6.0
