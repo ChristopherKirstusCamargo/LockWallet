@@ -24,6 +24,16 @@ Comece sempre com valores pequenos.
   opcionalmente, um endpoint Helius dedicado configurado pelo usuário para o saldo confidencial.
 - **Proteção contra DNS rebinding e SSRF em RPC personalizado (`R2`):** `HttpsRpcTransport` resolve todos os registros A/AAAA, rejeita o endpoint se qualquer IP resolvido cair em faixas privadas, loopback, link-local, CGNAT, ULA, multicast, documentação, IPv4-mapped ou NAT64, e abre a conexão HTTP/1.1 + TLS diretamente via `PinnedIpSslSocketFactory` sobre a lista ordenada de IPs públicos aprovados (com *failover* sem nova resolução DNS implícita), exigindo `HTTPS` endpoint identification, `SNIHostName` e `HostnameVerifier` em todas as sobrecargas de `SSLSocketFactory`. Leituras críticas de saldo e contas cruzam dois RPCs independentes (`balanceVerified` / `accountVerified`).
 - **Sem assinatura às cegas (`R4`).** Envio tradicional, Envio Relâmpago e stake passam pelo analisador com allowlist fechada e classificação booleana explícita (`Finding.blocking`); programas fora dela são recusados. Em todos os fluxos, o hash SHA-256 revisado é exatamente o hash assinado na camada de custódia e a simulação prévia é obrigatória.
+- **Diário à prova de janela de validade hostil (`V-06` LVBI, red team 5.6.0):** a janela reportada por
+  `getLatestBlockhash` é limitada à altura real do bloco + 500 blocos no ato da preparação (envio tradicional e operação
+  confidencial V1), impedindo que um endpoint hostil ou defeituoso cunhe um registro de diário imortal; registros legados
+  com janela implausível decidem a vida pelo próprio blockhash — retransmitem os mesmos bytes assinados enquanto o
+  primário o aceita e só se aposentam em `EXPIRED` quando **dois endpoints independentes** com gênese verificada o
+  declaram morto, com busca de histórico sem inclusão em ambos (dupla evidência E-41; `blockhashInvalidEverywhere`).
+- **Stake à prova de seed on-curve (`V-07` STKC, red team 5.6.0):** `nextStakeSeed` filtra candidatos por
+  `Ed25519Curve.isOnCurve` (o mesmo teste de descompressão que o runtime da Solana aplica), garantindo que a criação de
+  conta de stake e o destino de split sempre caiam em um índice derivável; a descoberta de contas continua varrendo as
+  16 seeds e o scan de withdrawer, então contas existentes nunca são escondidas.
 - **Segredos nunca saem do aparelho** nem aparecem em logs ou estado persistente de UI. Nenhum `Log`, `println` ou
   `printStackTrace` no código de produção (`verifyForbiddenApis`; R8 remove `android.util.Log` de dependências no release).
 - **Janela protegida:** `FLAG_SECURE`, `filterTouchesWhenObscured`, `HIDE_OVERLAY_WINDOWS`; toques sob sobreposição parcial
