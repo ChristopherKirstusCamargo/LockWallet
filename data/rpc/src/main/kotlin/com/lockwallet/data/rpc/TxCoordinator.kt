@@ -523,7 +523,8 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         if (!primaryDead) {
             // Implausible legacy window with a live blockhash: keep relaying the exact same signed bytes
             // (only the states the height-bounded path allows) until both endpoints call it dead.
-            if (lvbhImplausible && tx != null && base.state in setOf(SIGNED, SUBMITTED, UNKNOWN) &&
+            // (`tx` is provably non-null here: the blockhash extraction above returned early on null.)
+            if (lvbhImplausible && base.state in setOf(SIGNED, SUBMITTED, UNKNOWN) &&
                 t - base.lastBroadcastMs >= 2_000
             ) return broadcast(base, tx)
             return base
