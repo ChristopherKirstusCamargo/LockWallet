@@ -109,6 +109,10 @@ class RpcVerificationCampaignTest {
         f.on(FakeRpc.A, "getGenesisHash") { "\"${Cluster.DEVNET.genesisHash}\"" }
         f.on(FakeRpc.B, "getGenesisHash") { "\"${Cluster.DEVNET.genesisHash}\"" }
         f.on(FakeRpc.A, "getLatestBlockhash") { """{"context":{"slot":1},"value":{"blockhash":"4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY","lastValidBlockHeight":250}}""" }
+        // E-57 (V-06 LVBI): prepare() bounds the reported window by the real block height, so the fake
+        // endpoints must serve getBlockHeight (same shape LightningFeeIsolationTest uses).
+        f.on(FakeRpc.A, "getBlockHeight") { "100" }
+        f.on(FakeRpc.B, "getBlockHeight") { "100" }
         f.on(FakeRpc.A, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
         val co = TxCoordinator(
             NetworkManager(NetworkConfig(Cluster.DEVNET, FakeRpc.A, FakeRpc.B), f),
