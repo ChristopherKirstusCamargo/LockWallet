@@ -33,6 +33,8 @@ class LightningFeeIsolationTest {
         f.on(FakeRpc.A, "getGenesisHash") { "\"${Cluster.DEVNET.genesisHash}\"" }
         f.on(FakeRpc.B, "getGenesisHash") { JsonOut.str(Cluster.DEVNET.genesisHash) }
         f.on(FakeRpc.A, "getLatestBlockhash") { """{"context":{"slot":1},"value":{"blockhash":"$bh","lastValidBlockHeight":250}}""" }
+        // E-57 / V-06 LVBI: prepare() now bounds the reported window against the real block height.
+        f.on(FakeRpc.A, "getBlockHeight") { "100" }
         f.on(FakeRpc.A, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
         f.on(FakeRpc.A, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":450,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}""" }
         f.on(FakeRpc.A, "getRecentPrioritizationFees") { """[{"slot":1,"prioritizationFee":100000},{"slot":2,"prioritizationFee":200000},{"slot":3,"prioritizationFee":300000},{"slot":4,"prioritizationFee":400000}]""" }

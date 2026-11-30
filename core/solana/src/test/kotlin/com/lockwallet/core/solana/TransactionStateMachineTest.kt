@@ -51,6 +51,24 @@ class TransactionStateMachineTest {
         assertFalse(M.canTransition(SIGNED, EXPIRED)) // must pass through reconciliation (UNKNOWN)
     }
 
+    /**
+     * V-06 LVBI (E-57): a legacy record whose stored lastValidBlockHeight is implausible (hostile/defective
+     * RPC) retires through blockhashInvalidEverywhere — the height arithmetic carries no information there,
+     * but a blockhash BOTH independent endpoints call dead can never land. History search and the absence of
+     * divergence remain mandatory; the flag alone never suffices.
+     */
+    @Test fun expiryOfAnImplausibleStoredWindowNeedsTheBlockhashDeadEverywhere() {
+        val dead = proven.copy(lastValidBlockHeight = 9_000_000_000L, blockhashInvalidEverywhere = true)
+        assertEquals(EXPIRED, M.transition(UNKNOWN, EXPIRED, dead))
+        assertEquals(EXPIRED, M.transition(SUBMITTED, EXPIRED, dead))
+        // The flag without the full double-evidence standard is insufficient.
+        assertThrows(IllegalTransitionException::class.java) { M.transition(UNKNOWN, EXPIRED, dead.copy(historySearched = false)) }
+        assertThrows(IllegalTransitionException::class.java) { M.transition(UNKNOWN, EXPIRED, dead.copy(independentSourcesWithoutInclusion = 0)) }
+        assertThrows(IllegalTransitionException::class.java) { M.transition(UNKNOWN, EXPIRED, dead.copy(sourcesDiverged = true)) }
+        // Without the flag, the implausible window can never be passed by height: EXPIRED stays unreachable.
+        assertThrows(IllegalTransitionException::class.java) { M.transition(UNKNOWN, EXPIRED, dead.copy(blockhashInvalidEverywhere = false)) }
+    }
+
     @Test fun noReplacementWhileOutcomeUncertain() {
         listOf(SIGNED, SUBMITTED, UNKNOWN, PROCESSED, CONFIRMED, FINALIZED, AWAITING_AUTHORIZATION).forEach {
             assertFalse("$it", M.mayPrepareReplacement(it))

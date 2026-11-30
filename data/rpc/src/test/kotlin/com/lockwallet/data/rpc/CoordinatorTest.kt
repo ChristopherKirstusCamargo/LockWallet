@@ -166,6 +166,61 @@ class CoordinatorTest {
         assertTrue(co.prepare(intent()).signable)
     }
 
+    /**
+     * V-06 LVBI (red team 5.6.0, P1): a hostile/defective getLatestBlockhash answering with an absurd
+     * lastValidBlockHeight must not mint an immortal record (endless retransmission, EXPIRED unreachable,
+     * permanent PrepBlocker.BUSY). The window is clamped to the real height + LVBH_PLAUSIBILITY_WINDOW.
+     */
+    @Test fun hostileRpcAbsurdValidityWindowCannotMintAnImmortalRecord() {
+        f.on(FakeRpc.A, "getLatestBlockhash") { """{"context":{"slot":1},"value":{"blockhash":"$bh","lastValidBlockHeight":9000000000}}""" }
+        val p = co.prepare(intent())
+        assertTrue(p.blockers.toString(), p.signable)
+        assertEquals(height + TxCoordinator.LVBH_PLAUSIBILITY_WINDOW, p.lastValidBlockHeight)
+        f.on(FakeRpc.A, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
+        f.on(FakeRpc.B, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
+        val r = co.submit(p, sig)
+        assertEquals(TransactionState.UNKNOWN, r.state)
+        // Within the clamped window: the same signed bytes are relayed, never a rebuilt transaction.
+        clock += 5_000
+        val r2 = co.reconcile(r)
+        assertEquals(TransactionState.UNKNOWN, r2.state)
+        assertEquals(2, r2.broadcasts)
+        // Past the clamped window with the blockhash dead on both endpoints: EXPIRED; the wallet unblocks.
+        height = height + TxCoordinator.LVBH_PLAUSIBILITY_WINDOW + 1
+        val r3 = co.reconcile(r2)
+        assertEquals(TransactionState.EXPIRED, r3.state)
+        assertTrue(co.prepare(intent()).signable)
+    }
+
+    /**
+     * V-06 LVBI: legacy records already carrying an absurd stored window (minted before the E-57 bound)
+     * retire through blockhashInvalidEverywhere — BOTH independent endpoints must call the blockhash dead.
+     * A live blockhash keeps relaying the same bytes; one endpoint alone can never retire the record.
+     */
+    @Test fun legacyImplausibleWindowRetiresOnlyWhenTheBlockhashIsDeadEverywhere() {
+        f.on(FakeRpc.A, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
+        f.on(FakeRpc.B, "sendTransaction") { throw RpcException(RpcException.Kind.TRANSPORT, "timeout") }
+        val r = co.submit(co.prepare(intent()), sig)
+        assertEquals(TransactionState.UNKNOWN, r.state)
+        // Forge the legacy shape: a stored window no real height can ever pass.
+        val legacy = journal.all().single().copy(lastValidBlockHeight = 9_000_000_000L)
+        journal.put(legacy)
+        // Real height far below the stored window, blockhash still alive: relay the same bytes, no expiry.
+        clock += 5_000
+        val relayed = co.reconcile(legacy)
+        assertEquals(TransactionState.UNKNOWN, relayed.state)
+        assertEquals(2, relayed.broadcasts)
+        // Primary alone calling the blockhash dead is NOT enough (E-41: no single-source negative).
+        f.on(FakeRpc.A, "isBlockhashValid") { """{"context":{"slot":1},"value":false}""" }
+        clock += 5_000
+        assertEquals(TransactionState.UNKNOWN, co.reconcile(journal.all().single()).state)
+        // Both independent endpoints agree the blockhash is dead: EXPIRED via blockhashInvalidEverywhere.
+        f.on(FakeRpc.B, "isBlockhashValid") { """{"context":{"slot":1},"value":false}""" }
+        val expired = co.reconcile(journal.all().single())
+        assertEquals(TransactionState.EXPIRED, expired.state)
+        assertTrue(co.prepare(intent()).signable)
+    }
+
     @Test fun divergentSecondaryKeepsUnknown() {
         f.on(FakeRpc.B, "getGenesisHash") { "\"${Cluster.DEVNET.genesisHash}\"" }
         f.on(FakeRpc.B, "getSignatureStatuses") { """{"context":{"slot":1},"value":[{"slot":9,"confirmations":1,"err":null,"confirmationStatus":"processed"}]}""" }
@@ -325,5 +380,19 @@ class CoordinatorTest {
         val expired = co.reconcile(r)
         assertEquals(TransactionState.EXPIRED, expired.state)
         assertEquals(null, co.pendingFor(payer))
+    }
+
+    /**
+     * V-06 LVBI: the Default Ring session's reported window gets the same E-57 plausibility bound, so a
+     * hostile SPR/RPC answer cannot mint an immortal V1 record either. The review shows the bounded value.
+     */
+    @Test fun privacyV1AbsurdValidityWindowIsBoundedForStorage() {
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
+        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
+        f.on(FakeRpc.B, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
+        f.on(FakeRpc.B, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}""" }
+        val p = co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "x", bob.toBase58(), 1_000L, 9_000_000_000L)
+        assertEquals(height + TxCoordinator.LVBH_PLAUSIBILITY_WINDOW, p.lastValidBlockHeight)
+        co.cancelPrivacy(p)
     }
 }
