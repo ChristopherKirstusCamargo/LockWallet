@@ -40,9 +40,16 @@ data class ExpiryEvidence(
     val historySearched: Boolean,
     val independentSourcesWithoutInclusion: Int,
     val sourcesDiverged: Boolean,
+    /**
+     * Both independent genesis-verified endpoints reported the blockhash itself invalid. This is the
+     * only sound expiry route for legacy records whose stored [lastValidBlockHeight] is implausible
+     * (a hostile/defective RPC value far beyond any real height, V-06 LVBI): the height arithmetic
+     * carries no information there, but a blockhash both endpoints call dead can never land.
+     */
+    val blockhashInvalidEverywhere: Boolean = false,
 ) {
     val sufficient: Boolean
-        get() = currentBlockHeight > lastValidBlockHeight && historySearched &&
+        get() = (currentBlockHeight > lastValidBlockHeight || blockhashInvalidEverywhere) && historySearched &&
             independentSourcesWithoutInclusion >= 1 && !sourcesDiverged
 }
 
