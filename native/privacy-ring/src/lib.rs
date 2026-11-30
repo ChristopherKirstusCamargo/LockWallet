@@ -40,7 +40,7 @@ use spr_keypair::{
     Curve, NullifierKey,
 };
 use spr_transaction::{
-    asset::{AssetRegistry, SOL_MINT},
+    asset::{AssetRegistry, Mint, SOL_MINT},
     instructions::transact::{ConfidentialTransaction, SppProofInputs},
     keys::LocalShieldedKeys,
     select_spend,
@@ -231,6 +231,10 @@ fn is_v1_signer(v1: &solana_message::v1::Message, index: usize) -> bool {
     index < v1.header.num_required_signatures as usize
 }
 
+fn is_v1_writable(v1: &solana_message::v1::Message, index: usize) -> bool {
+    v1.is_maybe_writable(index, None)
+}
+
 fn check_ix_account(
     v1: &solana_message::v1::Message,
     ix_accounts: &[u8],
@@ -251,7 +255,7 @@ fn check_ix_account(
     if key.to_bytes() != expected_pubkey {
         return Err(format!("Conta divergente na posição semântica {pos} ({label})"));
     }
-    if v1.is_writable(msg_idx) != expect_writable {
+    if is_v1_writable(v1, msg_idx) != expect_writable {
         return Err(format!("Permissão de escrita inválida para a conta {label}"));
     }
     if is_v1_signer(v1, msg_idx) != expect_signer {
@@ -281,7 +285,7 @@ fn build_expected_transact_witness(
         if out.is_dummy() {
             continue;
         }
-        if out.asset != SOL_MINT {
+        if out.asset != Mint::SOL {
             return Err("Ativo confidencial inesperado nos outputs da transação".to_owned());
         }
         if out.ring_program_id.is_some() || out.ring_data_hash.is_some() || out.data_hash.is_some() {
@@ -368,7 +372,7 @@ fn validate_v1_semantics(
     if v1.header.num_required_signatures != 1
         || v1.header.num_readonly_signed_accounts != 0
         || v1.account_keys.first().map(|key| key.to_bytes()) != Some(wallet_pubkey)
-        || !v1.is_writable(0)
+        || !is_v1_writable(v1, 0)
     {
         return Err("A mensagem não pertence ao único signatário/pagador autorizado da carteira".to_owned());
     }
@@ -384,7 +388,7 @@ fn validate_v1_semantics(
         .account_keys
         .get(prog_idx)
         .ok_or_else(|| "Índice de programa inválido na mensagem V1".to_owned())?;
-    if prog.to_bytes() != PROGRAM_ID_PUBKEY.to_bytes() || v1.is_writable(prog_idx) || is_v1_signer(v1, prog_idx) {
+    if prog.to_bytes() != PROGRAM_ID_PUBKEY.to_bytes() || is_v1_writable(v1, prog_idx) || is_v1_signer(v1, prog_idx) {
         return Err("Instrução confidencial aponta para programa não autorizado ou gravável".to_owned());
     }
 
@@ -526,7 +530,7 @@ fn validate_v1_semantics(
                     .account_keys
                     .get(msg_idx)
                     .ok_or_else(|| "Índice de árvore de entrada inválido".to_owned())?;
-                if !v1.is_writable(msg_idx) || is_v1_signer(v1, msg_idx) {
+                if !is_v1_writable(v1, msg_idx) || is_v1_signer(v1, msg_idx) {
                     return Err("Papel inválido na conta de árvore de entrada".to_owned());
                 }
                 input_tree_pubkeys.push(Pubkey::new_from_array(key.to_bytes()));
@@ -561,7 +565,9 @@ fn validate_v1_semantics(
                 return Err("Sobreposição inválida entre contas de protocolo e liquidação".to_owned());
             }
             for pos in min_prefix..settlement_start {
-                check_ix_account(v1, &ix.accounts, pos, wallet_pubkey, false, true, "transact.owner_signer")?;
+                // `owner_signers` for Default Ring ConfidentialSigner spends is `wallet_pubkey`, which
+                // `compile_message` deduplicates with `payer` at message account index 0 (writable + signer).
+                check_ix_account(v1, &ix.accounts, pos, wallet_pubkey, true, true, "transact.owner_signer")?;
             }
 
             match operation {
@@ -1234,11 +1240,19 @@ mod tests {
         let private_tx_hash = [0x55u8; 32];
         let tx_viewing_pk = [0x66u8; 33];
         let salt = [0x77u8; 16];
-        let outputs = vec![TransactOutput {
-            utxo_hash,
-            owner_tag: OwnerTag::Inline(recipient_tag),
-            data: Some(vec![1, 2, 3, 4]),
-        }];
+        let dummy_tag = [0x99u8; 32];
+        let outputs = vec![
+            TransactOutput {
+                utxo_hash,
+                owner_tag: OwnerTag::Inline(recipient_tag),
+                data: Some(vec![1, 2, 3, 4]),
+            },
+            TransactOutput {
+                utxo_hash: [0x45u8; 32],
+                owner_tag: OwnerTag::Inline(dummy_tag),
+                data: Some(vec![5, 6, 7, 8]),
+            },
+        ];
         let ix_data = TransactIxData {
             expiry_unix_ts: u64::MAX,
             tx_viewing_pk,
@@ -1249,7 +1263,7 @@ mod tests {
             outputs: outputs.clone(),
             messages: Vec::new(),
             private_tx_hash,
-            circuit: CircuitId::Transfer1x1,
+            circuit: CircuitId::ConfidentialSigner(1, 2, spr_interface::N_PUBLIC_SLOTS as u8),
             proof: TransactProof {
                 a: [1u8; 32],
                 b: [2u8; 128],
@@ -1268,7 +1282,7 @@ mod tests {
             payer: Pubkey::new_from_array(wallet.public_key),
             input_trees: vec![pda::tree(0)],
             output_tree: pda::tree(0),
-            owner_signers: Vec::new(),
+            owner_signers: vec![Pubkey::new_from_array(wallet.public_key)],
             interface_transfer_accounts: interface_accounts,
             data: ix_data,
         }
@@ -1287,7 +1301,7 @@ mod tests {
             tx_viewing_pk,
             salt,
             outputs,
-            resolved_owner_tags: vec![recipient_tag],
+            resolved_owner_tags: vec![recipient_tag, dummy_tag],
             nullifiers: vec![nul],
         };
         (msg, witness)
