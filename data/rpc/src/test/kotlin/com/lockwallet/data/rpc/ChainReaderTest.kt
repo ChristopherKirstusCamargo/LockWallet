@@ -108,18 +108,18 @@ class ChainReaderTest {
     @Test fun voteAccountsCreditsAndBpsParsedStrictly() {
         val f = FakeRpc(); val c = RpcClient(FakeRpc.A, f)
         fun body(extra: String) = """{"current":[{"votePubkey":"${k("vote").toBase58()}","nodePubkey":"${k("bob").toBase58()}","activatedStake":42,"commission":5,"lastVote":99,"epochVoteAccount":true,"rootSlot":1$extra}],"delinquent":[]}"""
-        f.on(FakeRpc.A, "getVoteAccounts") { body("","epochCredits":[[10,500,100],[11,900,500]],"inflationRewardsCommissionBps":500") }
+        f.on(FakeRpc.A, "getVoteAccounts") { body(""","epochCredits":[[10,500,100],[11,900,500]],"inflationRewardsCommissionBps":500""") }
         val v = c.getVoteAccounts().single()
         assertEquals(listOf(400L, 400L), v.epochCredits.map { it.earned }); assertEquals(500, v.commissionBps)
         f.on(FakeRpc.A, "getVoteAccounts") { body("") }
         assertEquals(emptyList<EpochCredit>(), c.getVoteAccounts().single().epochCredits)
         assertEquals(null, c.getVoteAccounts().single().commissionBps)
-        for (bad in listOf("","epochCredits":[[1,2]]", "","epochCredits":{"a":1}", "","inflationRewardsCommissionBps":10001", "","inflationRewardsCommissionBps":-1")) {
+        for (bad in listOf(""","epochCredits":[[1,2]]""", ""","epochCredits":{"a":1}""", ""","inflationRewardsCommissionBps":10001""", ""","inflationRewardsCommissionBps":-1""")) {
             f.on(FakeRpc.A, "getVoteAccounts") { body(bad) }
             val e = runCatching { c.getVoteAccounts() }.exceptionOrNull()
             assertTrue(bad, e is RpcException && e.kind == RpcException.Kind.MALFORMED)
         }
-        f.on(FakeRpc.A, "getVoteAccounts") { body("","epochCredits":[${(1..50).joinToString(",") { "[$it,${it * 10},${it * 10 - 5}]" }}]") }
+        f.on(FakeRpc.A, "getVoteAccounts") { body(""","epochCredits":[${(1..50).joinToString(",") { "[$it,${it * 10},${it * 10 - 5}]" }}]""") }
         assertEquals(10, c.getVoteAccounts().single().epochCredits.size) // bounded
     }
 
