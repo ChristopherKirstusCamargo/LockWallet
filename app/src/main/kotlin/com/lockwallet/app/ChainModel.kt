@@ -379,7 +379,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             }
             privacyPrepared = prepared
             privacyShieldedDest = shieldedCounterparty
-            privacyReview = PrivacyReviewInfo(operation, amount, counterparty ?: "", visibility, lastValid, typedCounterparty, shieldedCounterparty)
+            // E-57 / V-06 LVBI: the review shows the E-57-bounded window actually used for relay/retirement,
+            // never the raw native-reported value (which a hostile SPR/RPC answer could make absurd).
+            privacyReview = PrivacyReviewInfo(operation, amount, counterparty ?: "", visibility, prepared.lastValidBlockHeight, typedCounterparty, shieldedCounterparty)
             privacyNotice = null
         } catch (e: Exception) {
             // The native side retains the exact reviewed message until it is
