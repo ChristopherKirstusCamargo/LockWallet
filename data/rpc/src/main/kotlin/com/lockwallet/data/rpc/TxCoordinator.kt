@@ -217,6 +217,10 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         const val DEFAULT_UNITS = 200_000L
         /** Fixed limit for a plain SOL transfer (system transfer + 2 compute-budget instructions ≈ 450 CU). */
         const val SOL_TRANSFER_UNITS = 1_500L
+        /** Maximum plausible getLatestBlockhash validity window in blocks (E-57 / V-06 LVBI, red team 5.6.0).
+         *  Real Mainnet windows are ~150 blocks; anything this far beyond the current height is a hostile or
+         *  defective answer and is clamped for storage — relay then follows the blockhash itself. */
+        const val LVBH_PLAUSIBILITY_WINDOW = 500L
 
         /** Minimum-floor budgets when live RPC prioritization quotes have not loaded yet. */
         fun floorLightningBudgets(unitLimit: Long = SOL_TRANSFER_UNITS): Map<LightningMultiplier, ComputeBudget> =
@@ -256,6 +260,12 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         var st = TransactionStateMachine.transition(DRAFT, PREPARED)
         val cluster = net.config.cluster
         val bh = net.withFallback { it.getLatestBlockhash() }
+        // E-57 / V-06 LVBI: bound the RPC-reported validity window against the real block height. A hostile
+        // or defective endpoint answering with an absurd lastValidBlockHeight would otherwise mint a journal
+        // record that retransmits forever with EXPIRED unreachable (permanent PrepBlocker.BUSY). Clamping
+        // only ever shortens the window — an honest answer (real windows are ~150 blocks) is never touched
+        // — and the double-evidence expiry path still applies. Fail closed when no height can be established.
+        val lvbh = minOf(bh.lastValidBlockHeight, net.withFallback { it.blockHeightForExpiry() } + LVBH_PLAUSIBILITY_WINDOW)
         val budget = if (!intent.autoBudget) null else intent.budget ?: measuredBudget(intent, bh.blockhash)
         val ixs = (budget?.instructions() ?: emptyList()) + intent.instructions
         val msg = LegacyMessage.compile(intent.wallet, bh.blockhash, ixs).serialize()
@@ -264,7 +274,7 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         if (pendingFor(intent.wallet) != null) blockers += PrepBlocker.BUSY
         if (msg.size + 1 + 64 > LegacyMessage.MAX_TX_SIZE) blockers += PrepBlocker.TOO_LARGE
         if (!analysis.signable) blockers += PrepBlocker.ANALYZER
-        if (blockers.isNotEmpty()) return PreparedTx(intent, cluster, analysis, null, null, bh.lastValidBlockHeight, blockers, TransactionStateMachine.transition(st, CANCELLED))
+        if (blockers.isNotEmpty()) return PreparedTx(intent, cluster, analysis, null, null, lvbh, blockers, TransactionStateMachine.transition(st, CANCELLED))
         val fee = shownFee(analysis.maxFeeLamports, try { net.withFallback { it.getFeeForMessage(msg) } } catch (_: RpcException) { null })
         if (fee == null) blockers += PrepBlocker.FEE_UNAVAILABLE
         val sim = try {
@@ -274,10 +284,10 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
             sim == null -> blockers += PrepBlocker.SIMULATION_UNAVAILABLE
             sim.err != null -> blockers += PrepBlocker.SIMULATION_FAILED
         }
-        if (blockers.isNotEmpty()) return PreparedTx(intent, cluster, analysis, fee, sim, bh.lastValidBlockHeight, blockers, TransactionStateMachine.transition(st, CANCELLED))
+        if (blockers.isNotEmpty()) return PreparedTx(intent, cluster, analysis, fee, sim, lvbh, blockers, TransactionStateMachine.transition(st, CANCELLED))
         st = TransactionStateMachine.transition(st, SIMULATED)
         st = TransactionStateMachine.transition(st, AWAITING_AUTHORIZATION)
-        return PreparedTx(intent, cluster, analysis, fee, sim, bh.lastValidBlockHeight, emptyList(), st)
+        return PreparedTx(intent, cluster, analysis, fee, sim, lvbh, emptyList(), st)
     }
 
     /**
@@ -333,6 +343,10 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         if (message.size + 64 > 4_096) throw RpcException(RpcException.Kind.MALFORMED, "mensagem privada excede o limite v1")
         val blockHeight = net.withFallback { it.blockHeightForExpiry() }
         if (blockHeight > lastValidBlockHeight) throw RpcException(RpcException.Kind.RPC_ERROR, "blockhash expirado")
+        // E-57 / V-06 LVBI: the same plausibility bound as the legacy path. The native session's reported
+        // window must never mint an immortal V1 record: relay stops at the bound and retirement follows the
+        // blockhash-dead-everywhere evidence during reconciliation.
+        val boundedLastValid = minOf(lastValidBlockHeight, blockHeight + LVBH_PLAUSIBILITY_WINDOW)
         // Fee bound computed from the exact bytes (V1 header), never from the RPC alone: a lying endpoint
         // cannot under-report what the message can cost. Unpriceable layout ⇒ refuse to prepare.
         val localFee = V1MessageFee.maxFeeLamports(message)
@@ -354,7 +368,7 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         verifyPrivacySimulation(primary, wallet, unsignedTx, operation, amountLamports, fee)
         verifyPrivacySimulation(secondary, wallet, unsignedTx, operation, amountLamports, fee)
         if (net.config.cluster != cluster) throw RpcException(RpcException.Kind.WRONG_NETWORK, "rede alterada")
-        return PreparedPrivacyTx(wallet, cluster, message, operation, summary, publicCounterparty, amountLamports, fee, lastValidBlockHeight)
+        return PreparedPrivacyTx(wallet, cluster, message, operation, summary, publicCounterparty, amountLamports, fee, boundedLastValid)
     }
 
     private fun verifyPrivacySimulation(
@@ -480,13 +494,22 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         val lvbh = base.lastValidBlockHeight ?: return base
         val height = try { primary.blockHeightForExpiry() } catch (_: RpcException) { return base }
         val tx = base.signedTxB64?.let { Base64.getDecoder().decode(it) }
-        if (TransactionStateMachine.mayRebroadcastSameBytes(base.state, height, lvbh)) {
-            if (tx != null && t - base.lastBroadcastMs >= 2_000) return broadcast(base, tx)
-            return base
+        // V-06 LVBI: a stored validity window far beyond any real height (minted by a hostile or defective
+        // getLatestBlockhash before the E-57 bound existed) carries no information — the height can never
+        // pass it, so the record would retransmit forever with EXPIRED unreachable (permanent BUSY). For
+        // such legacy records liveness is decided by the blockhash itself: relay while the primary still
+        // accepts it, retire only through the blockhash-dead-everywhere evidence below.
+        val lvbhImplausible = lvbh - height > LVBH_PLAUSIBILITY_WINDOW
+        if (!lvbhImplausible) {
+            if (TransactionStateMachine.mayRebroadcastSameBytes(base.state, height, lvbh)) {
+                if (tx != null && t - base.lastBroadcastMs >= 2_000) return broadcast(base, tx)
+                return base
+            }
+            if (height <= lvbh) return base
         }
-        if (height <= lvbh) return base
-        // Both sources returned no inclusion. Expiry still requires both to report height past the blockhash
-        // and blockhash invalidity; no single-source negative status can authorize a replacement payment.
+        // Both sources returned no inclusion. Expiry still requires both to report the blockhash dead (and,
+        // when the stored height is usable, height past it on both); no single-source negative status can
+        // authorize a replacement payment.
         val bh = tx?.let { b ->
             runCatching {
                 if (b.isNotEmpty() && (b[0].toInt() and 0xff) == 0x81) {
@@ -497,20 +520,33 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
             }.getOrNull()
         } ?: return base
         val primaryDead = try { !primary.isBlockhashValid(bh) } catch (_: RpcException) { return base }
-        if (!primaryDead) return base
+        if (!primaryDead) {
+            // Implausible legacy window with a live blockhash: keep relaying the exact same signed bytes
+            // (only the states the height-bounded path allows) until both endpoints call it dead.
+            if (lvbhImplausible && tx != null && base.state in setOf(SIGNED, SUBMITTED, UNKNOWN) &&
+                t - base.lastBroadcastMs >= 2_000
+            ) return broadcast(base, tx)
+            return base
+        }
         val secondaryHeight: Long
         val secondaryDead: Boolean
         try {
             secondaryHeight = secondary.blockHeightForExpiry()
             secondaryDead = !secondary.isBlockhashValid(bh)
         } catch (_: RpcException) { return base }
-        if (secondaryHeight <= lvbh || !secondaryDead) return base
+        val heightPastBoth = minOf(height, secondaryHeight) > lvbh
+        if (heightPastBoth) {
+            if (!secondaryDead) return base
+        } else if (!lvbhImplausible || !secondaryDead) {
+            return base
+        }
         val ev = ExpiryEvidence(
             currentBlockHeight = minOf(height, secondaryHeight),
             lastValidBlockHeight = lvbh,
             historySearched = true,
             independentSourcesWithoutInclusion = 2,
             sourcesDiverged = false,
+            blockhashInvalidEverywhere = !heightPastBoth,
         )
         val from = if (base.state == SIGNED) move(base.state, UNKNOWN) else base.state
         if (!ev.sufficient || !TransactionStateMachine.canTransition(from, EXPIRED)) {
