@@ -7,11 +7,11 @@
 | Propriedade | Detalhe |
 |---|---|
 | **Versão no código (`main`)** | `5.5.0` (`versionCode 26`) |
-| **Release oficial publicada** | [Lock Wallet `v5.5.0` (`versionCode 26`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) *(enquanto o artefato `v5.5.0` aguarda assinatura offline pós-CI, `releases/latest` serve `v5.4.0` / `versionCode 25`, SHA-256 `612e5d0a173b59a2af3b3caf2d07e428cab0c09037bcdf9548708b6621af03ba`)* |
+| **Release oficial publicada** | [Lock Wallet `v5.5.0` (`versionCode 26`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) — APK assinado SHA-256 `ee7cfe9cf5a468d894f994879521eb9dee56c404e9b57e8917d1c0fad46510a3` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
-| **Assinatura** | **RSA-4096 PKCS12 offline persistente (v2 + v3)** — chave mantida exclusivamente offline pelo mantenedor (ausente do Git, GitHub e Secrets de CI); assegura continuidade criptográfica no `AppUpdater` |
+| **Assinatura** | **RSA-4096 PKCS12 offline persistente (APK Signature Scheme v3)** — chave mantida exclusivamente offline pelo mantenedor (ausente do Git, GitHub e Secrets de CI); assegura continuidade criptográfica no `AppUpdater` |
 | **Certificado (SHA-256)** | `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` |
 | **Governança e manutenção** | Projeto independente mantido por um único mantenedor humano (**Zhar** / `@ChristopherKirstusCamargo`), com revisões assistidas por modelos de IA e ferramentas SAST — veja [`CONTRIBUTING.md`](CONTRIBUTING.md) e [`SECURITY.md`](SECURITY.md) |
 | **Licença** | [Apache-2.0](LICENSE) · [NOTICE](NOTICE) |
