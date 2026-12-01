@@ -1,0 +1,13 @@
+# Public deterministic cryptographic test vectors (tools/oracle/generate_fixtures.py)
+fixtures/vectors/aes-256-gcm.json:generic-api-key:19
+fixtures/vectors/aes-256-gcm.json:generic-api-key:26
+fixtures/vectors/aes-256-gcm.json:generic-api-key:33
+fixtures/vectors/aes-256-gcm.json:generic-api-key:40
+fixtures/vectors/aes-256-gcm.json:generic-api-key:47
+fixtures/vectors/lwle-v1.json:generic-api-key:37
+fixtures/vectors/lwle-v1.json:generic-api-key:58
+fixtures/vectors/lwle-v1.json:generic-api-key:79
+fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:20
+fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:27
+fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:38
+fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:49

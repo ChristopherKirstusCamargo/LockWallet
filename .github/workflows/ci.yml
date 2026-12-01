@@ -29,7 +29,7 @@ jobs:
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
           echo "fa0500f6b7e41d28791ebc680f5dd9899cd42b58629218a5f041efa899151a8e  /tmp/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          /tmp/gitleaks detect --source . --config .gitleaks.toml --no-git --redact
+          /tmp/gitleaks detect --source . --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore --no-git --redact --verbose
           rm -f /tmp/gitleaks.tar.gz /tmp/gitleaks
 
       - name: Set up Java 21
