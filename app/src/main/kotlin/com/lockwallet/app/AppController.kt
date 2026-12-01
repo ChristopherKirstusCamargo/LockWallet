@@ -560,7 +560,8 @@ class AppController(
         screen = s
     }
 
-    fun home() { discardDraft(); closeOpened(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
+    /** RF-01 (audit 5.9.0): going home must not carry the pending export secrets (password + LWRP bytes). */
+    fun home() { discardDraft(); closeOpened(); clearExport(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
 
     fun lockNow() {
         lifecycleEpoch++
@@ -689,7 +690,8 @@ class AppController(
 
     fun discardDraft() { draft?.discard(); draft = null }
     private fun closeOpened() { opened?.session?.close(); opened = null }
-    fun clearExport() { pendingExport?.second?.fill('\u0000'); pendingExport = null }
+    /** RF-01 (audit 5.9.0): wipes the pending export secrets in place — the encrypted LWRP bytes too, not just the password. */
+    fun clearExport() { pendingExport?.first?.fill(0); pendingExport?.second?.fill('\u0000'); pendingExport = null }
 
     internal fun launchOp(block: suspend () -> Unit) {
         if (busy) return
@@ -1111,7 +1113,16 @@ class AppController(
         pendingExport = bytes to password
         val fileName = "lock-wallet-" + s.info.name.filter { it.isLetterOrDigit() }.take(20).ifEmpty { "carteira" } + ".lwrp"
         externalPicker = true
-        launchPicker(fileName)
+        try {
+            launchPicker(fileName)
+        } catch (e: android.content.ActivityNotFoundException) {
+            // RF-01 (audit 5.9.0): a ROM without any document creator cannot start the SAF picker. The export
+            // secrets must not stay referenced until some later lock: drop the flag, wipe them now and explain
+            // why nothing was saved.
+            externalPicker = false
+            clearExport()
+            error = "Nenhum aplicativo de documentos disponível para salvar o backup."
+        }
     }
 
     var exportResult by mutableStateOf<String?>(null)
@@ -1119,14 +1130,24 @@ class AppController(
     fun onExportDestination(write: (ByteArray, CharArray) -> com.lockwallet.custody.local.ExportState) = launchOp {
         externalPicker = false
         val (bytes, pw) = pendingExport ?: return@launchOp
-        val st = io { write(bytes, pw) }
-        if (st == com.lockwallet.custody.local.ExportState.VERIFIED) opened?.session?.info?.id?.let { id -> backedUp = backedUp + id; prefs.backedUp = backedUp }
-        exportResult = when (st) {
-            com.lockwallet.custody.local.ExportState.VERIFIED -> S.EXPORT_VERIFIED
-            com.lockwallet.custody.local.ExportState.FAILED -> S.EXPORT_FAILED
-            else -> S.EXPORT_UNVERIFIED
+        try {
+            val st = io { write(bytes, pw) }
+            if (st == com.lockwallet.custody.local.ExportState.VERIFIED) opened?.session?.info?.id?.let { id -> backedUp = backedUp + id; prefs.backedUp = backedUp }
+            exportResult = when (st) {
+                com.lockwallet.custody.local.ExportState.VERIFIED -> S.EXPORT_VERIFIED
+                com.lockwallet.custody.local.ExportState.FAILED -> S.EXPORT_FAILED
+                else -> S.EXPORT_UNVERIFIED
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // RF-01 (audit 5.9.0): a hostile/crashing SAF provider must not keep the export password and the
+            // LWRP bytes referenced (the old trailing clearExport() never ran on this path) and must not
+            // fabricate a success: the secrets are wiped in finally and the failure is surfaced instead.
+            error = S.EXPORT_FAILED
+        } finally {
+            clearExport()
         }
-        clearExport()
     }
 
     fun rename(id: String, name: String) = launchOp {
