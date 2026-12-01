@@ -2,12 +2,12 @@
 
 **Carteira Solana Mainnet de autocustódia para Android, construída com foco em verificação local de transações, transparência de código e interface monocromática Liquid Glass.**
 
-[Download Oficial (`v5.6.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
+[Download Oficial (`v5.8.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
 
 | Propriedade | Detalhe |
 |---|---|
 | **Versão no código (`main`)** | `5.8.0` (`versionCode 29`) |
-| **Release oficial publicada** | [Lock Wallet `v5.6.0` (`versionCode 27`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) — APK assinado SHA-256 `34ecae03fbc3f0923899a2265b5a8cfddaeb324320b307fd8e1dec3efe9ec8b1` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
+| **Release oficial publicada** | [Lock Wallet `v5.8.0` (`versionCode 29`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) — APK assinado SHA-256 `33cbf7e771c06be3ff2ea0021c02b58df60f16073be804f275c33e382dfbf073` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
@@ -60,7 +60,7 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 ---
 
-## Funcionalidades e destaques da `v5.6.0`
+## Funcionalidades e destaques da `v5.8.0`
 
 - **Atualizador interno estilo Play Store em segundo plano (`Ajustes → Sobre`):**
   - Download assíncrono em escopo de aplicação (continua baixando com barra animada e progresso em MB mesmo ao fechar a folha), verificação SHA-256 em *streaming* direto na `PackageInstaller.Session` (zero TOCTOU), anti-downgrade estrito (`longVersionCode`), rejeição de múltiplos signatários e pinning em tempo constante do certificado RSA-4096.
@@ -98,7 +98,7 @@ Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRI
 
 ## Instalação, verificação e atualizações
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.6.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.8.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
 2. Confira o hash SHA-256 do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256
@@ -141,7 +141,7 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 
 ## English
 
-**Lock Wallet** (`v5.6.0`, `versionCode 27`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
+**Lock Wallet** (`v5.8.0`, `versionCode 29`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
 
 - **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). In `v5.5.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
 - **Hardened security architecture (`v5.5.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory`, eliminating secondary DNS lookups and supporting multi-IP public failover), official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).
