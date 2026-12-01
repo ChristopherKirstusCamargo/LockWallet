@@ -46,6 +46,9 @@ Comece sempre com valores pequenos.
   `Ed25519Curve.isOnCurve` (o mesmo teste de descompressão que o runtime da Solana aplica), garantindo que a criação de
   conta de stake e o destino de split sempre caiam em um índice derivável; a descoberta de contas continua varrendo as
   16 seeds e o scan de withdrawer, então contas existentes nunca são escondidas.
+- **Atualizador interno sem TOFU (`AppUpdater` + `UpdateStatusReceiver`, `R1`/`R7`/`UPD-SIG`):** além de comparar em tempo constante com o certificado da instalação atual, `verifyDownloadedApk` exige o digest oficial compilado `OFFICIAL_SIGNING_CERT_SHA256` (`1705dd89...`), usa `USER_ACTION_NOT_REQUIRED` com *streaming* direto para `PackageInstaller.Session` e roteia callbacks apenas para o `UpdateStatusReceiver` não exportado.
+- **Diário e parser à prova de rollback e *slow-drip* (`RT-N02..N08`, red team 5.8.0):** `TxJournal` grava o formato `LWTXJ2` com época monotônica autenticada por HMAC e marca d'água `.epoch` anti-rollback; `TxCoordinator` limita retransmissões em `MAX_REBROADCASTS = 45`; `HttpsRpcTransport` impõe deadline total por chamada e alocação incremental em `readFixedBody`.
+- **Higiene de sessão, custódia e Bidi (`PHRS-IDLE`, `IDLE-SYN`, `CLPR`, `CLIP-BIDI`, `RAC-SEAL`, `LKA-01`):** telas de frase possuem teto de 10 minutos em primeiro plano; apenas toques físicos (`deviceId > 0`) não obscurecidos renovam a inatividade; nomes de contatos/endereços removem controles Bidi (`Cf`); e `LocalSecureProvider` serializa operações do cofre sob `vaultLock`.
 - **Segredos nunca saem do aparelho** nem aparecem em logs ou estado persistente de UI. Nenhum `Log`, `println` ou
   `printStackTrace` no código de produção (`verifyForbiddenApis`; R8 remove `android.util.Log` de dependências no release).
 - **Janela protegida:** `FLAG_SECURE`, `filterTouchesWhenObscured`, `HIDE_OVERLAY_WINDOWS`; toques sob sobreposição parcial

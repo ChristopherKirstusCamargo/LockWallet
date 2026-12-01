@@ -47,12 +47,25 @@ open class MainActivity : FragmentActivity() {
      * on screens that authorize or sign. filterTouchesWhenObscured only covers fully obscured touches.
      */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        val obscured = (ev.flags and (android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED or
+            android.view.MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) != 0
         if (ev.flags and android.view.MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED != 0 && ::controller.isInitialized &&
             sensitiveScreen(controller.screen)) {
             if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) controller.error = S.OBSCURED_TOUCH
             return true
         }
+        // IDLE-SYN: only physical input devices (deviceId > 0) and unobscured events reset the idle lock timer.
+        if (::controller.isInitialized && ev.deviceId > 0 && !obscured) {
+            controller.touch()
+        }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (::controller.isInitialized && event != null && event.deviceId > 0) {
+            controller.touch()
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,14 +163,8 @@ open class MainActivity : FragmentActivity() {
                     // Public address only (never a secret: the phrase/keys have no copy action anywhere).
                     val cm = getSystemService(ClipboardManager::class.java)
                     cm?.setPrimaryClip(ClipData.newPlainText("Endereço Solana", addr))
-                    // Clears our own copy after 2 minutes (only if the clipboard still holds exactly it), so a stale
-                    // address does not linger for a later paste or for clipboard-reading apps.
-                    window.decorView.postDelayed({
-                        runCatching {
-                            val now = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-                            if (now == addr) cm.clearPrimaryClip()
-                        }
-                    }, 120_000L)
+                    // CLPR: schedule via application-scoped main Handler so Activity recreation never drops cleanup.
+                    scheduleClipboardClear(applicationContext, addr)
                     // Android 13+ shows its own copy confirmation; a toast would duplicate it.
                     if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, S.COPIED, Toast.LENGTH_SHORT).show()
                 },
@@ -191,7 +198,7 @@ open class MainActivity : FragmentActivity() {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
-        if (::controller.isInitialized) controller.touch()
+        // IDLE-SYN: idle timer is refreshed strictly by physical non-synthetic input in dispatchTouchEvent/onKeyDown.
     }
 
     override fun onStart() {
@@ -227,7 +234,49 @@ open class MainActivity : FragmentActivity() {
             com.lockwallet.app.ui.I18n.syncFromContext(this, controller.prefs.languageTag)
             controller.onResume()
         }
+        flushExpiredClipboardIfDue(applicationContext)
         com.lockwallet.app.update.AppUpdater.resumeIfPermissionGranted(this)
+    }
+
+    companion object {
+        private const val CLIPBOARD_CLEAR_MS = 120_000L
+        private val appClipboardHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        @Volatile private var pendingClipboardAddr: String? = null
+        @Volatile private var pendingClipboardDeadlineMs: Long = 0L
+        @Volatile private var pendingClipboardRunnable: Runnable? = null
+
+        internal fun scheduleClipboardClear(appCtx: Context, addr: String) {
+            pendingClipboardRunnable?.let { appClipboardHandler.removeCallbacks(it) }
+            pendingClipboardAddr = addr
+            pendingClipboardDeadlineMs = android.os.SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_MS
+            val r = Runnable {
+                clearClipboardIfMatch(appCtx, addr)
+                if (pendingClipboardAddr == addr) {
+                    pendingClipboardAddr = null
+                    pendingClipboardDeadlineMs = 0L
+                }
+            }
+            pendingClipboardRunnable = r
+            appClipboardHandler.postDelayed(r, CLIPBOARD_CLEAR_MS)
+        }
+
+        internal fun flushExpiredClipboardIfDue(appCtx: Context) {
+            val addr = pendingClipboardAddr ?: return
+            val deadline = pendingClipboardDeadlineMs
+            if (deadline > 0L && android.os.SystemClock.elapsedRealtime() >= deadline) {
+                clearClipboardIfMatch(appCtx, addr)
+                pendingClipboardAddr = null
+                pendingClipboardDeadlineMs = 0L
+            }
+        }
+
+        private fun clearClipboardIfMatch(appCtx: Context, addr: String) {
+            runCatching {
+                val cm = appCtx.getSystemService(ClipboardManager::class.java)
+                val now = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                if (now == addr) cm.clearPrimaryClip()
+            }
+        }
     }
 
     /** BiometricPrompt bound to the Keystore cipher (CryptoObject): success unlocks exactly this operation. */

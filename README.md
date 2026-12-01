@@ -2,12 +2,12 @@
 
 **Carteira Solana Mainnet de autocustódia para Android, construída com foco em verificação local de transações, transparência de código e interface monocromática Liquid Glass.**
 
-[Download Oficial (`v5.8.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
+[Download Oficial (`v5.9.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão no código (`main`)** | `5.8.0` (`versionCode 29`) |
-| **Release oficial publicada** | [Lock Wallet `v5.8.0` (`versionCode 29`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) — APK assinado SHA-256 `33cbf7e771c06be3ff2ea0021c02b58df60f16073be804f275c33e382dfbf073` ([`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest)) |
+| **Versão no código (`main`)** | `5.9.0` (`versionCode 30`) |
+| **Release oficial publicada** | [Lock Wallet `v5.9.0` (`versionCode 30`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) *(aguardando conclusão do CI e assinatura offline para substituir `v5.8.0`)* |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
@@ -60,7 +60,7 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 ---
 
-## Funcionalidades e destaques da `v5.8.0`
+## Funcionalidades e destaques da `v5.9.0`
 
 - **Atualizador interno estilo Play Store em segundo plano (`Ajustes → Sobre`):**
   - Download assíncrono em escopo de aplicação (continua baixando com barra animada e progresso em MB mesmo ao fechar a folha), verificação SHA-256 em *streaming* direto na `PackageInstaller.Session` (zero TOCTOU), anti-downgrade estrito (`longVersionCode`), rejeição de múltiplos signatários e pinning em tempo constante do certificado RSA-4096.

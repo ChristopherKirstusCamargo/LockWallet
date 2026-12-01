@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,33 +68,40 @@ private fun LightningFeeSelectorAndBreakdown(
     val activeBudget = allBudgets[selectedMultiplier]
     val base2xBudget = allBudgets[LightningMultiplier.X2]
 
+    // Clean Liquid Glass segmented pill bar matching Kit.kt `Segmented(...)` — no cramped sub-labels.
     Row(
-        Modifier.fillMaxWidth().then(if (groupTag != null) Modifier.testTag(groupTag) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier
+            .fillMaxWidth()
+            .then(if (groupTag != null) Modifier.testTag(groupTag) else Modifier)
+            .glass(RoundedCornerShape(18.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         LightningMultiplier.entries.forEach { m ->
             val sel = m == selectedMultiplier
-            val bg by animateColorAsState(if (sel) C.text else C.glass, Motion.soft(), label = "lmbg")
+            val bg by animateColorAsState(if (sel) C.text else Color.Transparent, Motion.soft(), label = "lmbg")
             val fg by animateColorAsState(if (sel) C.bg else C.text, Motion.soft(), label = "lmfg")
-            val subFg = if (sel) C.bg.copy(alpha = 0.78f) else C.dim
-            val b = allBudgets[m]
-            Column(
-                Modifier.weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(bg)
-                    .border(1.dp, if (sel) C.text else C.glassBorder, RoundedCornerShape(16.dp))
-                    .pressable(enabled = enabled) {
+                    .pressable(enabled = enabled, haptic = Haptic.TICK) {
                         if (m != selectedMultiplier) onSelect(m)
                     }
-                    .padding(vertical = 10.dp, horizontal = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
                     .testTag("$selectorTagPrefix${m.label}"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(m.label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                if (b != null) {
-                    FitText(Fmt.sol(b.totalFeeLamports), subFg, 10.sp, FontWeight.Medium)
-                }
+                Text(
+                    m.label,
+                    color = fg,
+                    fontSize = 15.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -120,9 +128,13 @@ private fun LightningFeeSelectorAndBreakdown(
         } else null
 
         Column(
-            Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(12.dp).testTag("lightning-fee-breakdown"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth().padding(top = 4.dp).testTag("lightning-fee-breakdown"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            DetailLine(
+                tr("Estimated fee (${selectedMultiplier.label})", "预估网络费 (${selectedMultiplier.label})", "अनुमानित शुल्क (${selectedMultiplier.label})", "Comisión estimada (${selectedMultiplier.label})", "الرسوم المقدرة (${selectedMultiplier.label})", "Frais estimés (${selectedMultiplier.label})", "আনুমানিক ফি (${selectedMultiplier.label})", "Taxa estimada (${selectedMultiplier.label})", "Perkiraan biaya (${selectedMultiplier.label})", "متوقع فیس (${selectedMultiplier.label})"),
+                "${Fmt.sol(totalFee)} SOL" + (totalFeeFiat?.let { " · $it" } ?: ""),
+            )
             DetailLine(
                 tr("Base signature fee", "基础签名费", "आधार हस्ताक्षर शुल्क", "Comisión base de firma", "رسوم التوقيع الأساسية", "Frais de base", "বেস স্বাক্ষর ফি", "Taxa base da assinatura", "Biaya dasar tanda tangan", "بنیادی دستخطی فیس"),
                 "${Fmt.sol(baseLamports)} SOL",
@@ -130,10 +142,6 @@ private fun LightningFeeSelectorAndBreakdown(
             DetailLine(
                 tr("Priority (${selectedMultiplier.label})", "优先费 (${selectedMultiplier.label})", "प्राथमिकता (${selectedMultiplier.label})", "Prioridad (${selectedMultiplier.label})", "الأولوية (${selectedMultiplier.label})", "Priorité (${selectedMultiplier.label})", "অগ্রাধিকার (${selectedMultiplier.label})", "Prioridade (${selectedMultiplier.label})", "Prioritas (${selectedMultiplier.label})", "ترجیح (${selectedMultiplier.label})"),
                 "${Fmt.sol(prioLamports)} SOL",
-            )
-            DetailLine(
-                tr("Estimated fee (${selectedMultiplier.label})", "预估网络费 (${selectedMultiplier.label})", "अनुमानित शुल्क (${selectedMultiplier.label})", "Comisión estimada (${selectedMultiplier.label})", "الرسوم المقدرة (${selectedMultiplier.label})", "Frais estimés (${selectedMultiplier.label})", "আনুমানিক ফি (${selectedMultiplier.label})", "Taxa estimada (${selectedMultiplier.label})", "Perkiraan biaya (${selectedMultiplier.label})", "متوقع فیس (${selectedMultiplier.label})"),
-                "${Fmt.sol(totalFee)} SOL" + (totalFeeFiat?.let { " · $it" } ?: ""),
             )
             DetailLine(
                 tr("Impact vs 2x", "相比 2x 差额", "2x से अंतर", "Impacto frente a 2x", "الفرق مقابل 2x", "Écart vs 2x", "2x-এর তুলনায় পার্থক্য", "Impacto vs 2x", "Selisih vs 2x", "2x سے فرق"),
@@ -158,7 +166,7 @@ private fun LightningFeeSelectorAndBreakdown(
                 feeError != null -> tr("Offline: showing minimum protocol floor (sending requires live quote).", "当前离线：显示最低基准估算（实际发送需联网实时报价）。", "ऑफ़लाइन: न्यूनतम आधार शुल्क दिख रहा है।", "Sin conexión: mostrando piso mínimo (enviar exige cotización en vivo).", "غير متصل: يُعرض الحد الأدنى المرجعي.", "Hors ligne : affichage du plancher minimal.", "অফলাইন: ন্যূনতম ভিত্তি হার দেখানো হচ্ছে।", "Sem conexão: exibindo piso mínimo de referência (o envio exige cotação ao vivo).", "Offline: menampilkan batas minimum referensi.", "آف لائن: کم از کم حوالہ جاتی فیس دکھائی جا رہی ہے۔")
                 else -> tr("Fetching live network priority…", "正在查询实时网络优先费…", "लाइव प्राथमिकता शुल्क लाया जा रहा है…", "Consultando prioridad de red…", "جارٍ جلب رسوم الأولوية…", "Consultation des frais réseau…", "নেটওয়ার্ক ফি আনা হচ্ছে…", "Consultando prioridade da rede…", "Mengambil prioritas jaringan…", "نیٹ ورک فیس چیک ہو رہی ہے…")
             }
-            Text(sourceNote, color = C.dim, fontSize = 11.5.sp, lineHeight = 16.sp)
+            Text(sourceNote, color = C.dim, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
 }

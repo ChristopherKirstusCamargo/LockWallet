@@ -77,7 +77,14 @@ internal object MiniJson {
                         when (val e = s[i++]) {
                             '"', '\\', '/' -> b.append(e)
                             'b' -> b.append('\b'); 'f' -> b.append('\u000c'); 'n' -> b.append('\n'); 'r' -> b.append('\r'); 't' -> b.append('\t')
-                            'u' -> { if (i + 4 > s.length) throw JsonException("unicode"); b.append(s.substring(i, i + 4).toInt(16).toChar()); i += 4 }
+                            'u' -> {
+                                if (i + 4 > s.length) throw JsonException("unicode")
+                                val hex = s.substring(i, i + 4)
+                                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) throw JsonException("unicode")
+                                val code = hex.toIntOrNull(16) ?: throw JsonException("unicode")
+                                b.append(code.toChar())
+                                i += 4
+                            }
                             else -> throw JsonException("escape")
                         }
                     }

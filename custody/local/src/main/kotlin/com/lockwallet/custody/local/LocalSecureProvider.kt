@@ -336,6 +336,7 @@ class LocalSecureProvider(
 ) : KeyCustodyProvider {
     private val envDir = File(dir, "envelopes")
     private val registry = WalletRegistry(File(dir, "registry.lwreg"), atomic)
+    private val vaultLock = Any()
     val attempts = PinAttemptLimiter(
         File(dir, "attempts.bin"), File(dir, "attempts.mirror"), clock, atomic,
         vaultExists = { hasVault() },
@@ -463,7 +464,7 @@ class LocalSecureProvider(
     fun seal(
         ticket: KekTicket, material: PendingMaterial, account: DiscoveredAccount, name: String,
         newPin: CharArray? = null, verification: PinVerification? = null, enableBiometric: Boolean = false,
-    ): WalletInfo {
+    ): WalletInfo = synchronized(vaultLock) {
         val cleanName = validName(name)
         val snap = snapshot()
         val pub = material.publicKeyFor(account.profile, account.index)
@@ -777,7 +778,7 @@ class LocalSecureProvider(
 
     // ------------------------------------------------------------------ management
 
-    fun rename(walletId: String, name: String) {
+    fun rename(walletId: String, name: String) = synchronized(vaultLock) {
         val clean = validName(name)
         val s = snapshot()
         if (s.wallets.none { it.walletIdHex == walletId }) throw CustodyException(CustodyException.Reason.UNKNOWN_WALLET)
@@ -790,7 +791,7 @@ class LocalSecureProvider(
      * Dying in between leaves an orphan ciphertext that no entry references — never a listed wallet without material.
      * Other wallets, the vault key and the PIN/attempt counters are untouched. Biometrics are disabled with the last wallet.
      */
-    fun removeWallet(session: UnlockedWallet) {
+    fun removeWallet(session: UnlockedWallet) = synchronized(vaultLock) {
         if (!session.hasPin()) throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)
         val id = session.info.id
         val s = snapshot()
@@ -840,7 +841,7 @@ class LocalSecureProvider(
         return env
     }
 
-    private fun quarantineAll() {
+    private fun quarantineAll() = synchronized(vaultLock) {
         val s = snapshot()
         registry.save(s.copy(wallets = s.wallets.map { if (it.state == WalletState.ACTIVE) it.copy(state = WalletState.QUARANTINED) else it }))
     }

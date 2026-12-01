@@ -55,6 +55,7 @@ class HttpsRpcTransport(
     private val dns: DnsResolver = DnsResolver.SYSTEM,
     private val sslSocketFactoryProvider: () -> SSLSocketFactory = { HttpsURLConnection.getDefaultSSLSocketFactory() },
     private val hostnameVerifierProvider: () -> HostnameVerifier = { HttpsURLConnection.getDefaultHostnameVerifier() },
+    private val totalDeadlineMs: Int = maxOf(timeoutMs * 3, 30_000),
 ) : RpcTransport {
     private val pinnedSessionIps = ConcurrentHashMap<String, Set<String>>()
 
@@ -114,8 +115,9 @@ class HttpsRpcTransport(
             hostnameVerifier = hostnameVerifierProvider(),
         )
         try {
+            val deadlineNs = System.nanoTime() + totalDeadlineMs.toLong() * 1_000_000L
             factory.createSocket(rawHost, port).use { sock ->
-                sock.soTimeout = timeoutMs
+                sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
                 val reqHeader = buildString {
                     append("POST ").append(requestTarget).append(" HTTP/1.1\r\n")
                     append("Host: ").append(hostHeader).append("\r\n")
@@ -132,6 +134,7 @@ class HttpsRpcTransport(
                 out.flush()
 
                 val input = sock.getInputStream()
+                sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
                 val statusLine = readAsciiHeaderLine(input, 4096)
                     ?: throw RpcException(RpcException.Kind.TRANSPORT, "empty http response")
                 val statusParts = statusLine.split(' ', limit = 3)
@@ -146,6 +149,7 @@ class HttpsRpcTransport(
                 var chunked = false
                 var headerBytes = statusLine.length
                 while (true) {
+                    sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
                     val line = readAsciiHeaderLine(input, 8192)
                         ?: throw RpcException(RpcException.Kind.HTTP, "truncated http headers")
                     if (line.isEmpty()) break
@@ -173,9 +177,9 @@ class HttpsRpcTransport(
                     throw RpcException(RpcException.Kind.MALFORMED, "response too large")
                 }
                 val bodyBytes = when {
-                    chunked -> readChunkedBody(input, maxBytes)
-                    contentLength >= 0L -> readFixedBody(input, contentLength.toInt())
-                    else -> readBoundedToEof(input, maxBytes)
+                    chunked -> readChunkedBody(input, maxBytes, sock, deadlineNs)
+                    contentLength >= 0L -> readFixedBody(input, contentLength.toInt(), sock, deadlineNs)
+                    else -> readBoundedToEof(input, maxBytes, sock, deadlineNs)
                 }
                 val text = String(bodyBytes, Charsets.UTF_8)
                 if (code != 200 && !text.contains("\"jsonrpc\"")) {
@@ -188,6 +192,13 @@ class HttpsRpcTransport(
         } catch (_: Exception) {
             throw RpcException(RpcException.Kind.TRANSPORT, "network error")
         }
+    }
+
+    private fun remainingSoTimeoutMs(deadlineNs: Long): Int {
+        val remNs = deadlineNs - System.nanoTime()
+        if (remNs <= 0L) throw RpcException(RpcException.Kind.TRANSPORT, "response deadline exceeded")
+        val remMs = (remNs / 1_000_000L).coerceAtLeast(1L)
+        return minOf(remMs, timeoutMs.toLong()).toInt()
     }
 
     private fun readAsciiHeaderLine(input: InputStream, maxLen: Int): String? {
@@ -205,21 +216,36 @@ class HttpsRpcTransport(
         }
     }
 
-    private fun readFixedBody(input: InputStream, expectedBytes: Int): ByteArray {
-        val out = ByteArray(expectedBytes)
-        var offset = 0
-        while (offset < expectedBytes) {
-            val n = input.read(out, offset, expectedBytes - offset)
+    internal fun readFixedBody(
+        input: InputStream,
+        expectedBytes: Int,
+        sock: Socket? = null,
+        deadlineNs: Long? = null,
+    ): ByteArray {
+        // RT-N04: allocate incrementally in bounded chunks rather than pre-allocating expectedBytes up front.
+        val out = ByteArrayOutputStream(minOf(expectedBytes, 8192))
+        val buf = ByteArray(8192)
+        var remaining = expectedBytes
+        while (remaining > 0) {
+            if (sock != null && deadlineNs != null) sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
+            val n = input.read(buf, 0, minOf(buf.size, remaining))
             if (n < 0) throw EOFException("truncated http body")
-            offset += n
+            out.write(buf, 0, n)
+            remaining -= n
         }
-        return out
+        return out.toByteArray()
     }
 
-    private fun readBoundedToEof(input: InputStream, maxBytes: Int): ByteArray {
+    private fun readBoundedToEof(
+        input: InputStream,
+        maxBytes: Int,
+        sock: Socket? = null,
+        deadlineNs: Long? = null,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         while (true) {
+            if (sock != null && deadlineNs != null) sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
             val n = input.read(buf)
             if (n < 0) break
             if (out.size() + n > maxBytes) throw RpcException(RpcException.Kind.MALFORMED, "response too large")
@@ -228,9 +254,15 @@ class HttpsRpcTransport(
         return out.toByteArray()
     }
 
-    private fun readChunkedBody(input: InputStream, maxBytes: Int): ByteArray {
+    private fun readChunkedBody(
+        input: InputStream,
+        maxBytes: Int,
+        sock: Socket? = null,
+        deadlineNs: Long? = null,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         while (true) {
+            if (sock != null && deadlineNs != null) sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
             val sizeLine = readAsciiHeaderLine(input, 256)
                 ?: throw EOFException("truncated chunk header")
             val hexPart = sizeLine.substringBefore(';').trim()
@@ -242,13 +274,15 @@ class HttpsRpcTransport(
             if (chunkSize == 0L) {
                 // Consume trailing CRLF / optional trailers cleanly.
                 while (true) {
+                    if (sock != null && deadlineNs != null) sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
                     val trailer = readAsciiHeaderLine(input, 1024) ?: break
                     if (trailer.isEmpty()) break
                 }
                 return out.toByteArray()
             }
-            val chunk = readFixedBody(input, chunkSize.toInt())
+            val chunk = readFixedBody(input, chunkSize.toInt(), sock, deadlineNs)
             out.write(chunk)
+            if (sock != null && deadlineNs != null) sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
             val crlf = readAsciiHeaderLine(input, 16)
             if (crlf == null || crlf.isNotEmpty()) {
                 throw RpcException(RpcException.Kind.MALFORMED, "missing chunk terminator")

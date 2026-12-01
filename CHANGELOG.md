@@ -2,6 +2,38 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.9.0] — 2026-12-01 — remediação Red Team v5.8.0 (P1–P5) e redesign do seletor Envio Relâmpago (versionCode 30)
+
+### Segurança — correções P1–P5 (campanha Red Team Z.ai v5.8.0)
+- **P1 — Integridade de diário, RPC e parser JSON:**
+  - **`RT-N06` (`TxJournal`):** formato `LWTXJ2` com época monotônica autenticada por HMAC e marca d'água persistida (`.epoch`), bloqueando rollback de snapshots antigos do diário.
+  - **`RT-N05` (`TxCoordinator`):** teto `MAX_REBROADCASTS = 45` impedindo retransmissão infinita quando um RPC primário hostil mente `isBlockhashValid = true` após expiração confirmada pelo secundário.
+  - **`RT-N08` (`TxJournal`):** validação segura de enums em diários legados (`IllegalStateException` controlada em vez de `IllegalArgumentException`).
+  - **`RT-N02` (`Json` / `MiniJson`):** validação explícita de dígitos hexadecimais em escapes `\uXXXX` lançando `JsonException`.
+- **P2 — Endurecimento de CI e cadeia de fornecimento:**
+  - **`CI-TAG` & `CI-NDK`:** todas as GitHub Actions fixadas por SHA-40 de commit imutável; `cargo-ndk` fixado na versão `4.1.2 --locked`.
+  - **`STALE-SO`:** `native/privacy-ring/Cargo.lock` adicionado aos `inputs` da task Gradle `buildPrivacyRingNative`.
+  - **`CI-LEAK`:** varredura automática Gitleaks (`.gitleaks.toml`) integrada ao `ci.yml` com verificação SHA-256 do binário.
+  - **`SBX-NAT`:** `tools/sbom.py --cargo-lock` passa a incluir todas as crates Rust do `Cargo.lock` no SBOM CycloneDX 1.5 da Release.
+- **P3 — Sessão, área de transferência e higiene Bidi:**
+  - **`PHRS-IDLE`:** telas de exibição/restauração de frase agora possuem teto rígido de 10 minutos em primeiro plano (`PHRASE_MAX_IDLE_MS`).
+  - **`IDLE-SYN`:** apenas eventos físicos e não obscurecidos (`deviceId > 0`) em `dispatchTouchEvent`/`onKeyDown` renovam o timer de inatividade.
+  - **`BIO-ARPS`:** watchdog de 60 s do `BiometricPrompt` dispara incondicionalmente ao vencer o prazo.
+  - **`CLPR`:** limpeza automática de endereço copiado após 2 minutos movida para `Handler` em escopo de aplicação (sobrevive à recriação da Activity).
+  - **`CLIP-BIDI`:** remoção de caracteres de controle Bidi (`Cf`) e ISO em nomes de contatos e endereços confiáveis (`SendPolicy.sanitizeLabel`).
+- **P4 — Âncoras de rede e atualizador sem TOFU:**
+  - **`UPD-SIG` (`AppUpdater`):** fixação em tempo de compilação do certificado oficial `OFFICIAL_SIGNING_CERT_SHA256` (`1705dd89...`), bloqueando envenenamento TOFU por sideload.
+  - **`RT-N03` & `RT-N04` (`HttpsRpcTransport`):** deadline total por chamada (`totalDeadlineMs`) contra *slow-drip* e alocação incremental em blocos de 8 KiB em `readFixedBody`.
+  - **`RT-N01` (`NetworkManager`):** método `usesBuiltInAnchor()` identifica quando ambos os endpoints são customizados.
+- **P5 — Custódia, analisador e lookalike:**
+  - **`RAC-SEAL`:** serialização via `vaultLock` em `seal()`, `rename()`, `removeWallet()` e `quarantineAll()`.
+  - **`OUT-01`:** soma saturante em `Analysis.explicitOutflowLamports`.
+  - **`LKA-01`:** `Lookalike.ONE_END` reduzido de `5` para `4`, bloqueando envenenamento `4+2`.
+- **RF-01:** limpeza garantida de segredos de exportação LWRP em falhas do seletor SAF, escrita hostil e retorno em `home()`.
+
+### Interface (Envio Relâmpago)
+- Seletor `2x · 3x · 4x · 5x` em [`Lightning.kt`](app/src/main/kotlin/com/lockwallet/app/ui/Lightning.kt) redesenhado no padrão de barra segmentada Liquid Glass (`heightIn(min = 44.dp)`, tipografia limpa de `15.sp` sem sub-rótulos espremidos) e tabela de taxas integrada diretamente no cartão sem caixas de vidro duplicadas.
+
 ## [5.8.0] — 2026-12-01 — remediação adversarial completa da campanha red team 5.6.0: V-05, V-02, V-17 e endurecimento (versionCode 29)
 
 ### Segurança — conclusão dos vetores aprovados contra a 5.6.0

@@ -90,13 +90,14 @@ class Analysis internal constructor(
     /** Upper bound of the network fee computed from the bytes (base + priority), never from the RPC. */
     val maxFeeLamports: Long? get() = message?.let { com.lockwallet.core.solana.tx.FeeMath.maxFee(it) }
 
-    /** Lamports leaving the fee payer through decoded ops (excludes the network fee and ATA rent). */
-    val explicitOutflowLamports: Long get() = ops.sumOf {
-        when (it) {
-            is Op.SolTransfer -> it.lamports
-            is Op.CreateAccountWithSeed -> it.lamports
+    /** Lamports leaving the fee payer through decoded ops (excludes the network fee and ATA rent). Saturating (OUT-01). */
+    val explicitOutflowLamports: Long get() = ops.fold(0L) { acc, it ->
+        val v = when (it) {
+            is Op.SolTransfer -> it.lamports.coerceAtLeast(0L)
+            is Op.CreateAccountWithSeed -> it.lamports.coerceAtLeast(0L)
             else -> 0L
         }
+        if (v > Long.MAX_VALUE - acc) Long.MAX_VALUE else acc + v
     }
 }
 

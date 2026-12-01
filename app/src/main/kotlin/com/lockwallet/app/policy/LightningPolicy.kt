@@ -145,9 +145,8 @@ class LightningPolicy(
         val canonicalAddr = key.toBase58()
         require(canonicalAddr == cleanAddr) { "Endereço Solana inválido." }
 
-        val cleanLabel = rawLabel.trim().take(MAX_LABEL)
+        val cleanLabel = SendPolicy.sanitizeLabel(rawLabel, MAX_LABEL)
         require(cleanLabel.isNotEmpty()) { "Informe uma identificação para o endereço." }
-        require(cleanLabel.none { it.isISOControl() }) { "Identificação contém caracteres inválidos." }
         require(s.addresses.none { it.address == canonicalAddr }) { "Este endereço já está cadastrado." }
         require(s.addresses.size < MAX_ADDRESSES) { "Limite de $MAX_ADDRESSES endereços confiáveis atingido." }
 
@@ -165,9 +164,8 @@ class LightningPolicy(
     fun renameTrustedAddress(address: String, rawLabel: String) = synchronized(lock) {
         val s = load()
         check(!s.tampered) { TAMPER_MSG }
-        val cleanLabel = rawLabel.trim().take(MAX_LABEL)
+        val cleanLabel = SendPolicy.sanitizeLabel(rawLabel, MAX_LABEL)
         require(cleanLabel.isNotEmpty()) { "Informe uma identificação para o endereço." }
-        require(cleanLabel.none { it.isISOControl() }) { "Identificação contém caracteres inválidos." }
         require(s.addresses.any { it.address == address }) { "Endereço confiável não encontrado." }
         save(s.copy(addresses = s.addresses.map { if (it.address == address) it.copy(label = cleanLabel) else it }))
     }

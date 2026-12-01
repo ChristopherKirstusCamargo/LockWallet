@@ -138,6 +138,10 @@ class PreparedTx internal constructor(
 class TxCoordinator(private val net: NetworkManager, private val journal: TxJournal, private val now: () -> Long = System::currentTimeMillis) {
     private val enc = Base64.getEncoder()
 
+    companion object {
+        const val MAX_REBROADCASTS = 45
+    }
+
     fun pendingFor(wallet: SolanaPublicKey): TxRecord? =
         journal.all().lastOrNull { it.wallet == wallet.toBase58() && it.cluster == net.config.cluster && it.unresolved }
 
@@ -502,7 +506,7 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         val lvbhImplausible = lvbh - height > LVBH_PLAUSIBILITY_WINDOW
         if (!lvbhImplausible) {
             if (TransactionStateMachine.mayRebroadcastSameBytes(base.state, height, lvbh)) {
-                if (tx != null && t - base.lastBroadcastMs >= 2_000) return broadcast(base, tx)
+                if (tx != null && base.broadcasts < MAX_REBROADCASTS && t - base.lastBroadcastMs >= 2_000) return broadcast(base, tx)
                 return base
             }
             if (height <= lvbh) return base
@@ -521,6 +525,21 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         } ?: return base
         val primaryDead = try { !primary.isBlockhashValid(bh) } catch (_: RpcException) { return base }
         if (!primaryDead) {
+            // RT-N05: cap rebroadcasts so a hostile primary lying isBlockhashValid=true cannot spin forever.
+            if (base.broadcasts >= MAX_REBROADCASTS) {
+                val secInfo = runCatching {
+                    val secHeight = secondary.blockHeightForExpiry()
+                    val secDead = !secondary.isBlockhashValid(bh)
+                    secHeight to secDead
+                }.getOrNull()
+                if (secInfo != null && secInfo.second && secInfo.first > lvbh) {
+                    val msg = "RPC primário divergente após expiração do blockhash"
+                    if (base.detail != msg) {
+                        return base.copy(detail = msg, updatedAtMs = t).also { journal.put(it) }
+                    }
+                }
+                return base
+            }
             // Implausible legacy window with a live blockhash: keep relaying the exact same signed bytes
             // (only the states the height-bounded path allows) until both endpoints call it dead.
             // (`tx` is provably non-null here: the blockhash extraction above returned early on null.)

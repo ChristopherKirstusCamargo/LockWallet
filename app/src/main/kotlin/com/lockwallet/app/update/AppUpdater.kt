@@ -68,6 +68,7 @@ object AppUpdater {
     const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val APK_ASSET_NAME = "LockWallet.apk"
     const val SHA256_ASSET_NAME = "LockWallet.apk.sha256"
+    const val OFFICIAL_SIGNING_CERT_SHA256 = "1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a"
     const val ACTION_UPDATE_STATUS = "com.lockwallet.app.action.PACKAGE_UPDATE_STATUS"
     internal const val EXTRA_SESSION_TOKEN = "com.lockwallet.app.extra.SESSION_TOKEN"
     const val MAX_JSON_BYTES = 512 * 1024
@@ -531,6 +532,7 @@ object AppUpdater {
         installedVersionCode: Long,
         installedCertSha256Hex: String,
         inspector: ArchiveInspector,
+        pinnedOfficialCertSha256Hex: String? = null,
     ): VerifyResult {
         if (!apkFile.isFile || apkFile.length() <= 0L || apkFile.length() > MAX_APK_BYTES) {
             return VerifyResult.Rejected("Arquivo APK inválido ou fora do limite de tamanho.")
@@ -539,6 +541,9 @@ object AppUpdater {
             ?: return VerifyResult.Rejected("Digest SHA-256 esperado inválido.")
         val installedCertBytes = hexToBytes(installedCertSha256Hex)
             ?: return VerifyResult.Rejected("Certificado instalado indisponível para verificação.")
+        val officialCertBytes = pinnedOfficialCertSha256Hex?.let { hex ->
+            hexToBytes(hex) ?: return VerifyResult.Rejected("Certificado oficial fixado inválido.")
+        }
 
         val actualDigest = sha256File(apkFile)
         if (!MessageDigest.isEqual(actualDigest, expectedDigest)) {
@@ -557,6 +562,10 @@ object AppUpdater {
             ?: return VerifyResult.Rejected("Certificado do APK baixado inválido.")
         if (!MessageDigest.isEqual(archiveCertBytes, installedCertBytes)) {
             return VerifyResult.Rejected("Assinatura digital divergente! O certificado do APK não corresponde à chave desta instalação.")
+        }
+        // UPD-SIG: pin against compile-time official certificate so TOFU sideloading cannot poison future updates.
+        if (officialCertBytes != null && !MessageDigest.isEqual(archiveCertBytes, officialCertBytes)) {
+            return VerifyResult.Rejected("Certificado do APK não corresponde à chave oficial compilada no Lock Wallet.")
         }
         return VerifyResult.Verified(bytesToHex(actualDigest), info)
     }
@@ -634,6 +643,7 @@ object AppUpdater {
                 installedVersionCode = installed.longVersionCode,
                 installedCertSha256Hex = installed.signingCertSha256Hex,
                 inspector = androidArchiveInspector(appCtx),
+                pinnedOfficialCertSha256Hex = OFFICIAL_SIGNING_CERT_SHA256,
             )
             if (result is VerifyResult.Verified) {
                 onStageInstalling?.invoke(result.archiveInfo.longVersionCode)

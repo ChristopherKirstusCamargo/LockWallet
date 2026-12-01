@@ -39,6 +39,7 @@ val buildPrivacyRingNative by tasks.registering(Exec::class) {
     val manifest = rootProject.file("native/privacy-ring/Cargo.toml")
     val sourceDir = rootProject.file("native/privacy-ring/src")
     inputs.file(manifest)
+    inputs.file(rootProject.file("native/privacy-ring/Cargo.lock"))
     inputs.dir(sourceDir)
     inputs.file(rootProject.file("rust-toolchain.toml"))
     outputs.dir(privacyJniLibs)
@@ -46,7 +47,7 @@ val buildPrivacyRingNative by tasks.registering(Exec::class) {
     doFirst { privacyJniLibs.get().asFile.mkdirs() }
     commandLine(
         "bash", "-lc",
-        "if ! cargo ndk --version >/dev/null 2>&1; then cargo install cargo-ndk --locked; fi && " +
+        "if ! cargo ndk --version >/dev/null 2>&1; then cargo install cargo-ndk --version 4.1.2 --locked; fi && " +
             "cargo ndk -t arm64-v8a -t x86_64 -o '${privacyJniLibs.get().asFile.absolutePath}' " +
             "build --release --locked --manifest-path '${manifest.absolutePath}'"
     )

@@ -10,7 +10,7 @@ package com.lockwallet.app.policy
  */
 object Lookalike {
     const val BOTH_ENDS = 3
-    const val ONE_END = 5
+    const val ONE_END = 4
 
     fun commonPrefix(a: String, b: String): Int { var i = 0; while (i < a.length && i < b.length && a[i].lowercaseChar() == b[i].lowercaseChar()) i++; return i }
     fun commonSuffix(a: String, b: String): Int { var i = 0; while (i < a.length && i < b.length && a[a.length - 1 - i].lowercaseChar() == b[b.length - 1 - i].lowercaseChar()) i++; return i }

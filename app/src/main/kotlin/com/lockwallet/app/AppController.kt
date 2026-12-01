@@ -557,6 +557,8 @@ class AppController(
             lightningSettingsAuthorized = false
         }
         if (s is Screen.Authorize || s is Screen.Lock) bioAutoPrompted = false
+        val isPhraseScreen = s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput
+        phraseScreenEnteredAtMs = if (isPhraseScreen) android.os.SystemClock.elapsedRealtime() else 0L
         screen = s
     }
 
@@ -625,7 +627,8 @@ class AppController(
         private set
     fun setIdleLockPref(min: Int) { prefs.idleLockMinutes = min; idleLockMinutes = min; touch() }
     @Volatile private var lastInteraction = android.os.SystemClock.elapsedRealtime()
-    /** Any touch or key on the window (MainActivity.onUserInteraction). */
+    @Volatile private var phraseScreenEnteredAtMs = 0L
+    /** Any real touch or key on the window. */
     fun touch() { lastInteraction = android.os.SystemClock.elapsedRealtime() }
     /**
      * Inactivity lock: an unlocked wallet left untouched in the foreground for [idleLockMinutes] locks exactly as when
@@ -637,9 +640,18 @@ class AppController(
         // honouring it: the inactivity lock must stay able to fire.
         if (externalPicker && now - externalPickerSinceMs > EXTERNAL_PICKER_STALE_MS) externalPicker = false
         if (!foreground || locked || busy || externalPicker || !vaultPresent) return
-        // Copying a recovery phrase by hand takes time: the timer waits on those screens (screen-off still locks).
         val s = screen
-        if (s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput) { touch(); return }
+        val isPhraseScreen = s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput
+        if (isPhraseScreen) {
+            if (phraseScreenEnteredAtMs == 0L) phraseScreenEnteredAtMs = now
+            // PHRS-IDLE: copying a phrase by hand gets extra grace, but never unlimited foreground exposure.
+            if (now - phraseScreenEnteredAtMs >= PHRASE_MAX_IDLE_MS) {
+                lockNow(); touch()
+            } else {
+                touch()
+            }
+            return
+        }
         if (now - lastInteraction >= idleLockMinutes * 60_000L) { lockNow(); touch() }
     }
 
@@ -665,7 +677,11 @@ class AppController(
             if (value) {
                 authPromptWatchdog = scope.launch {
                     kotlinx.coroutines.delay(authPromptBgWatchdogMs)
-                    if (authPromptFlag && !foreground) lockNow()
+                    // BIO-ARPS: fire unconditionally after deadline even if a buggy ROM suppresses onPause/onStop.
+                    if (authPromptFlag) {
+                        authPromptFlag = false
+                        lockNow()
+                    }
                 }
             }
         }
@@ -1161,7 +1177,10 @@ class AppController(
          *  (a real picker/installer pauses the activity; one that never does is a ROM quirk and the flag is stale). */
         internal const val EXTERNAL_PICKER_STALE_MS = 3 * 60_000L
 
-        /** V-14 ARPS: how long an orphaned biometric prompt may keep the vault unlocked with the app off-screen. */
+        /** PHRS-IDLE: hard ceiling (10 minutes) for phrase-display screens in the foreground. */
+        internal const val PHRASE_MAX_IDLE_MS = 10L * 60_000L
+
+        /** V-14 ARPS: how long an orphaned biometric prompt may keep the vault unlocked. */
         internal const val AUTH_PROMPT_BG_WATCHDOG_MS = 60_000L
 
         /** Tests shrink the watchdog instead of waiting a real minute. */

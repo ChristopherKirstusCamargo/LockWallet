@@ -11,6 +11,7 @@ import argparse
 import json
 import re
 import sys
+import tomllib
 import uuid
 import xml.etree.ElementTree as stdlib_et
 from pathlib import Path
@@ -92,6 +93,7 @@ def main() -> int:
     ap.add_argument("deps", nargs="?")
     ap.add_argument("--root", default=".")
     ap.add_argument("--meta", default="gradle/verification-metadata.xml")
+    ap.add_argument("--cargo-lock")
     ap.add_argument("--version", required=True)
     ap.add_argument("--apk-sha256")
     ap.add_argument("-o", "--out", required=True)
@@ -126,6 +128,21 @@ def main() -> int:
         elif not n.endswith("-bom") and n != "bom":
             missing.append(purl)
         comps.append(c)
+
+    if a.cargo_lock:
+        cargo_raw = safe_read_bytes(Path(a.cargo_lock), MAX_INPUT_BYTES, root_dir=repo_root)
+        cargo_doc = tomllib.loads(cargo_raw.decode("utf-8", errors="strict"))
+        for pkg in sorted(cargo_doc.get("package", []), key=lambda p: (p.get("name", ""), p.get("version", ""))):
+            cname = pkg.get("name", "")
+            cver = pkg.get("version", "")
+            if not cname or not cver:
+                continue
+            purl = f"pkg:cargo/{cname}@{cver}"
+            comp = {"type": "library", "bom-ref": purl, "name": cname, "version": cver, "purl": purl}
+            csum = pkg.get("checksum")
+            if isinstance(csum, str) and SHA256_RE.match(csum):
+                comp["hashes"] = [{"alg": "SHA-256", "content": csum.lower()}]
+            comps.append(comp)
 
     app = {
         "type": "application",

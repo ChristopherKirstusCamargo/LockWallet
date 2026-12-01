@@ -65,7 +65,7 @@ class SendPolicy(private val store: Store) {
         nowMs: Long,
         kind: ContactKind = ContactKind.PUBLIC,
     ): Contact {
-        val clean = name.trim().take(MAX_NAME)
+        val clean = sanitizeLabel(name, MAX_NAME)
         require(clean.isNotEmpty()) { "Informe um nome para o contato." }
         val list = contacts()
         require(list.none { it.address == address }) { "Este endereço já está nos contatos." }
@@ -76,7 +76,7 @@ class SendPolicy(private val store: Store) {
     }
 
     fun renameContact(address: String, name: String, nowMs: Long = 0L) {
-        val clean = name.trim().take(MAX_NAME)
+        val clean = sanitizeLabel(name, MAX_NAME)
         require(clean.isNotEmpty()) { "Informe um nome para o contato." }
         // V-02 CTSW: a rename re-arms the 24 h "fresh contact" window ([nowMs] is the verified network time;
         // callers without a clock keep the previous value, which can only be more conservative).
@@ -329,6 +329,14 @@ class SendPolicy(private val store: Store) {
         const val MAX_CONTACTS = 200
         const val MAX_NAME = 32
         const val MAX_SPENDS = 200
+
+        /** CLIP-BIDI: strips Unicode format/Bidi control characters (category Cf) and ISO controls from labels. */
+        fun sanitizeLabel(raw: String, maxLen: Int = MAX_NAME): String = buildString(raw.length) {
+            for (ch in raw) {
+                if (Character.getType(ch) == Character.FORMAT.toInt() || Character.isISOControl(ch)) continue
+                append(ch)
+            }
+        }.trim().take(maxLen)
         /** Placeholder spend for a damaged log: larger than any limit, so the window counts as full. */
         const val CORRUPT_SPEND = Long.MAX_VALUE / 4
         /** Blocked limit reason starts with this, followed by the remaining lamports (formatted by the UI). */

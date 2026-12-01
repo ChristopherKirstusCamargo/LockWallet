@@ -55,10 +55,13 @@ class TxJournal(
     companion object {
         const val MAX = 300
         private const val MAGIC = "LWTXJ1\n"
+        private const val MAGIC_V2 = "LWTXJ2\n"
         private const val MAX_FILE_BYTES = 3_000_000
         private const val MAC_LEN = 32
     }
     private val lock = Any()
+    private val epochFile = File(file.parentFile, file.name + ".epoch")
+    private var highestEpoch: Long = 0L
 
     fun all(): List<TxRecord> = synchronized(lock) { load() }
 
@@ -73,12 +76,59 @@ class TxJournal(
         return decodeJournal(file.readBytes())
     }
 
-    private fun decodeJournal(bytes: ByteArray): List<TxRecord> {
+    private fun readEpochWatermark(): Long {
+        if (mac == null || !epochFile.exists()) return highestEpoch
+        return runCatching {
+            val parts = epochFile.readText(Charsets.UTF_8).trim().split('\n')
+            if (parts.size != 2) return@runCatching highestEpoch
+            val epoch = parts[0].toLongOrNull()?.takeIf { it > 0L } ?: return@runCatching highestEpoch
+            val supplied = Base64.getDecoder().decode(parts[1])
+            val expected = mac.invoke("LWTXE1\n$epoch".toByteArray(Charsets.UTF_8))
+            if (expected.size == MAC_LEN && supplied.size == MAC_LEN && MessageDigest.isEqual(expected, supplied)) {
+                maxOf(highestEpoch, epoch)
+            } else {
+                highestEpoch
+            }
+        }.getOrDefault(highestEpoch)
+    }
+
+    private fun writeEpochWatermark(epoch: Long) {
+        if (mac == null) return
+        val tag = mac.invoke("LWTXE1\n$epoch".toByteArray(Charsets.UTF_8))
+        if (tag.size != MAC_LEN) throw IllegalStateException("journal MAC length")
+        val content = "$epoch\n${Base64.getEncoder().encodeToString(tag)}".toByteArray(Charsets.UTF_8)
+        epochFile.parentFile?.mkdirs()
+        val tmp = File(epochFile.parentFile, epochFile.name + ".tmp")
+        FileOutputStream(tmp).use { out -> out.write(content); out.fd.sync() }
+        Files.move(tmp.toPath(), epochFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    private fun decodeJournal(bytes: ByteArray, enforceEpoch: Boolean = true): List<TxRecord> {
         if (bytes.size > MAX_FILE_BYTES) throw IllegalStateException("journal too large")
         val text = String(bytes, Charsets.UTF_8)
+        if (text.startsWith(MAGIC_V2)) {
+            val parts = text.removePrefix(MAGIC_V2).split('\n')
+            if (parts.size != 3 || parts.any { it.isEmpty() }) throw IllegalStateException("journal envelope")
+            val epoch = parts[0].toLongOrNull()?.takeIf { it > 0L } ?: throw IllegalStateException("journal envelope")
+            val payload = try { Base64.getDecoder().decode(parts[1]) } catch (_: Exception) { throw IllegalStateException("journal envelope") }
+            val supplied = try { Base64.getDecoder().decode(parts[2]) } catch (_: Exception) { throw IllegalStateException("journal envelope") }
+            val expected = try { mac?.invoke("$epoch\n".toByteArray(Charsets.UTF_8) + payload) } catch (_: Exception) { null }
+                ?: throw IllegalStateException("journal authentication unavailable")
+            if (expected.size != MAC_LEN || supplied.size != MAC_LEN || !MessageDigest.isEqual(expected, supplied)) {
+                throw IllegalStateException("journal authentication failed")
+            }
+            if (enforceEpoch) {
+                val watermark = readEpochWatermark()
+                if (epoch < watermark) throw IllegalStateException("journal rollback detected")
+                highestEpoch = maxOf(highestEpoch, epoch)
+            }
+            return decodeRecords(payload, trusted = true)
+        }
         if (!text.startsWith(MAGIC)) {
+            if (enforceEpoch && readEpochWatermark() > 0L) throw IllegalStateException("journal rollback detected")
             return decodeRecords(bytes, trusted = mac == null)
         }
+        if (enforceEpoch && readEpochWatermark() > 0L) throw IllegalStateException("journal rollback detected")
         val parts = text.removePrefix(MAGIC).split('\n')
         if (parts.size != 2 || parts.any { it.isEmpty() }) throw IllegalStateException("journal envelope")
         val payload = try { Base64.getDecoder().decode(parts[0]) } catch (_: Exception) { throw IllegalStateException("journal envelope") }
@@ -96,31 +146,45 @@ class TxJournal(
             catch (_: Exception) { throw IllegalStateException("journal corrupted") }
         if (root.size > MAX) throw IllegalStateException("journal record limit")
         // Records of a kind this version does not know (written by an older build) are dropped, never misread.
-        return root.mapNotNull { o -> J.obj(o).takeIf { m -> TxKind.entries.any { it.name == m["kind"] } }?.let { decode(it) } }.map { record ->
-            if (trusted) record else record.copy(
-                // Old JSON can claim FINALIZED/FAILED/EXPIRED without evidence. Force on-chain reconciliation.
-                state = if (record.state.terminal) TransactionState.UNKNOWN else record.state,
-                statusVerified = false,
-            )
+        // RT-N08: wrap decode() so invalid enum names (e.g. "state":"BOGUS") throw IllegalStateException cleanly.
+        return try {
+            root.mapNotNull { o -> J.obj(o).takeIf { m -> TxKind.entries.any { it.name == m["kind"] } }?.let { decode(it) } }.map { record ->
+                if (trusted) record else record.copy(
+                    // Old JSON can claim FINALIZED/FAILED/EXPIRED without evidence. Force on-chain reconciliation.
+                    state = if (record.state.terminal) TransactionState.UNKNOWN else record.state,
+                    statusVerified = false,
+                )
+            }
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (_: Exception) {
+            throw IllegalStateException("journal corrupted")
         }
     }
 
     private fun save(list: List<TxRecord>) {
         require(list.size <= MAX) { "journal record limit" }
         val payload = encode(list).toByteArray(Charsets.UTF_8)
+        var nextEpoch = highestEpoch
         val bytes = if (mac == null) payload else {
-            val tag = try { mac.invoke(payload) } catch (_: Exception) { null }
+            nextEpoch = maxOf(highestEpoch, readEpochWatermark()) + 1L
+            val macInput = "$nextEpoch\n".toByteArray(Charsets.UTF_8) + payload
+            val tag = try { mac.invoke(macInput) } catch (_: Exception) { null }
                 ?: throw IllegalStateException("journal authentication unavailable")
             if (tag.size != MAC_LEN) throw IllegalStateException("journal MAC length")
-            (MAGIC + Base64.getEncoder().encodeToString(payload) + "\n" + Base64.getEncoder().encodeToString(tag))
+            (MAGIC_V2 + nextEpoch + "\n" + Base64.getEncoder().encodeToString(payload) + "\n" + Base64.getEncoder().encodeToString(tag))
                 .toByteArray(Charsets.UTF_8)
         }
         if (bytes.size > MAX_FILE_BYTES) throw IllegalStateException("journal too large")
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
         FileOutputStream(tmp).use { out -> out.write(bytes); out.fd.sync() }
-        if (decodeJournal(tmp.readBytes()) != list) throw IllegalStateException("journal read-back")
+        if (decodeJournal(tmp.readBytes(), enforceEpoch = false) != list) throw IllegalStateException("journal read-back")
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        if (mac != null) {
+            highestEpoch = nextEpoch
+            writeEpochWatermark(nextEpoch)
+        }
     }
     private fun encode(list: List<TxRecord>): String = list.joinToString(",", "[", "]") { r ->
         fun s(v: String?) = v?.let { JsonOut.str(it) } ?: "null"

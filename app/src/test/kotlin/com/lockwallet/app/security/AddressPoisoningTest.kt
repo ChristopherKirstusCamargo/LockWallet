@@ -49,7 +49,7 @@ class UnrelatedAddressIsNotFlaggedTest(private val seed: Int) {
         val dest = addr(r)
         val known = (1..40).map { addr(r) }.filter { k ->
             val p = Lookalike.commonPrefix(dest, k); val s = Lookalike.commonSuffix(dest, k)
-            !((p >= 3 && s >= 3) || p >= 5 || s >= 5)
+            !((p >= Lookalike.BOTH_ENDS && s >= Lookalike.BOTH_ENDS) || p >= Lookalike.ONE_END || s >= Lookalike.ONE_END)
         }
         assertNull(Lookalike.find(dest, known))
         assertFalse(Lookalike.similar(dest, dest)) // the same address is not "similar"

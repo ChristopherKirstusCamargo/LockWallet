@@ -107,6 +107,16 @@ class NetworkManager(config: NetworkConfig, private val transport: RpcTransport,
     val secondarySuppressedByPrimary: Boolean
         get() = config.secondaryUrl != null && !areIndependentEndpoints(config.primaryUrl, config.secondaryUrl)
 
+    /**
+     * RT-N01: true when at least one configured endpoint is a built-in public Mainnet anchor rather than
+     * two user-supplied custom endpoints (which could be controlled by a single operator).
+     */
+    fun usesBuiltInAnchor(): Boolean {
+        val builtInHosts = setOf(canonicalHost(MAINNET_PRIMARY), canonicalHost(MAINNET_SECONDARY))
+        return canonicalHost(config.primaryUrl) in builtInHosts ||
+            canonicalHost(config.secondaryUrl) in builtInHosts
+    }
+
     fun select(c: NetworkConfig) {
         config = c
         if (transport is HttpsRpcTransport) transport.clearPinnedHosts()
