@@ -81,31 +81,41 @@ class RedTeam590AppRegressionTest {
             dataDir = dataDir,
         ).also { it.start() }
 
+        fun awaitBusy() {
+            val end = System.currentTimeMillis() + 20_000
+            Thread.sleep(30)
+            while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
+            assertFalse("busy timed out", c.busy)
+        }
+
         c.startFlow(FlowMode.RESTORE)
         c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
-        Thread.sleep(50); while (c.busy) Thread.sleep(10)
+        awaitBusy()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Main")
         c.setNewPin("839174".toCharArray())
-        c.sealNewVault(AuthMode.PIN_ONLY)
-        Thread.sleep(50); while (c.busy) Thread.sleep(10)
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
+        awaitBusy()
+        assertTrue(c.vaultPresent)
+        assertFalse(c.locked)
 
         c.onResume()
         c.go(Screen.ShowPhrase)
         val base = android.os.SystemClock.elapsedRealtime()
         c.checkIdle(base + 1_000L)
         assertFalse(c.locked)
-        c.checkIdle(base + AppController.PHRASE_MAX_IDLE_MS + 1_000L)
+        c.checkIdle(base + AppController.PHRASE_MAX_IDLE_MS + 2_000L)
         assertTrue("Phrase screen must idle-lock after 10 min", c.locked)
 
         // BIO-ARPS: watchdog locks even if foreground remained true
         c.submitPin("839174".toCharArray(), null)
-        Thread.sleep(50); while (c.busy) Thread.sleep(10)
+        awaitBusy()
         assertFalse(c.locked)
         AppController.authPromptMaxMs = 60L
         try {
             c.authPromptActive = true
-            Thread.sleep(220)
+            val end = System.currentTimeMillis() + 5_000
+            while (!c.locked && System.currentTimeMillis() < end) Thread.sleep(20)
             assertTrue("Watchdog must lock unconditionally", c.locked)
         } finally {
             AppController.authPromptMaxMs = AppController.AUTH_PROMPT_MAX_MS

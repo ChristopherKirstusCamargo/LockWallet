@@ -331,7 +331,7 @@ open class MainActivity : FragmentActivity() {
         const val MAX_IMPORT_BYTES = 1024
 
         private const val CLIPBOARD_CLEAR_MS = 120_000L
-        private val appClipboardHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        private val appClipboardHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
         @Volatile private var pendingClipboardAddr: String? = null
         @Volatile private var pendingClipboardDeadlineMs: Long = 0L
         @Volatile private var pendingClipboardRunnable: Runnable? = null
