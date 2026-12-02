@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
-## [5.9.0] — 2026-12-01 — remediação Red Team v5.8.0 (P1–P5) e redesign do seletor Envio Relâmpago (versionCode 30)
+## [5.9.0] — 2026-12-02 — remediação Red Team v5.8.0 (P1–P5) e redesign do seletor Envio Relâmpago (versionCode 30)
 
 ### Segurança — correções P1–P5 (campanha Red Team Z.ai v5.8.0)
 - **P1 — Integridade de diário, RPC e parser JSON:**
@@ -18,7 +18,7 @@ Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no forma
 - **P3 — Sessão, área de transferência e higiene Bidi:**
   - **`PHRS-IDLE`:** telas de exibição/restauração de frase agora possuem teto rígido de 10 minutos em primeiro plano (`PHRASE_MAX_IDLE_MS`).
   - **`IDLE-SYN`:** apenas eventos físicos e não obscurecidos (`deviceId > 0`) em `dispatchTouchEvent`/`onKeyDown` renovam o timer de inatividade.
-  - **`BIO-ARPS`:** watchdog de 60 s do `BiometricPrompt` dispara incondicionalmente ao vencer o prazo.
+  - **`BIO-ARPS`:** watchdog em dois níveis do `BiometricPrompt` (`60 s` fora de tela + teto incondicional de `3 min` mesmo se a ROM suprimir `onPause`/`onStop`).
   - **`CLPR`:** limpeza automática de endereço copiado após 2 minutos movida para `Handler` em escopo de aplicação (sobrevive à recriação da Activity).
   - **`CLIP-BIDI`:** remoção de caracteres de controle Bidi (`Cf`) e ISO em nomes de contatos e endereços confiáveis (`SendPolicy.sanitizeLabel`).
 - **P4 — Âncoras de rede e atualizador sem TOFU:**

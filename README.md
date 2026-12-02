@@ -7,7 +7,7 @@
 | Propriedade | Detalhe |
 |---|---|
 | **Versão no código (`main`)** | `5.9.0` (`versionCode 30`) |
-| **Release oficial publicada** | [Lock Wallet `v5.9.0` (`versionCode 30`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) *(aguardando conclusão do CI e assinatura offline para substituir `v5.8.0`)* |
+| **Release oficial publicada** | [Lock Wallet `v5.9.0` (`versionCode 30`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `031ee251e05668a0c51ae1a90dbb862878c22a5eb1f22f21a703cfd41e440fa1` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
