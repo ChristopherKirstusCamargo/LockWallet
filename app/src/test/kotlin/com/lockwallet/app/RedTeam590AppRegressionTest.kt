@@ -102,13 +102,13 @@ class RedTeam590AppRegressionTest {
         c.submitPin("839174".toCharArray(), null)
         Thread.sleep(50); while (c.busy) Thread.sleep(10)
         assertFalse(c.locked)
-        AppController.authPromptBgWatchdogMs = 60L
+        AppController.authPromptMaxMs = 60L
         try {
             c.authPromptActive = true
             Thread.sleep(220)
             assertTrue("Watchdog must lock unconditionally", c.locked)
         } finally {
-            AppController.authPromptBgWatchdogMs = AppController.AUTH_PROMPT_BG_WATCHDOG_MS
+            AppController.authPromptMaxMs = AppController.AUTH_PROMPT_MAX_MS
         }
     }
 }

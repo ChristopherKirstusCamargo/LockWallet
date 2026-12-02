@@ -675,12 +675,23 @@ class AppController(
             authPromptFlag = value
             authPromptWatchdog?.cancel(); authPromptWatchdog = null
             if (value) {
+                val bgDelay = authPromptBgWatchdogMs
+                val maxDelay = authPromptMaxMs
                 authPromptWatchdog = scope.launch {
-                    kotlinx.coroutines.delay(authPromptBgWatchdogMs)
-                    // BIO-ARPS: fire unconditionally after deadline even if a buggy ROM suppresses onPause/onStop.
-                    if (authPromptFlag) {
+                    val firstDelay = minOf(bgDelay, maxDelay)
+                    kotlinx.coroutines.delay(firstDelay)
+                    if (authPromptFlag && (!foreground || maxDelay <= bgDelay)) {
                         authPromptFlag = false
                         lockNow()
+                        return@launch
+                    }
+                    if (maxDelay > bgDelay) {
+                        kotlinx.coroutines.delay(maxDelay - bgDelay)
+                        // BIO-ARPS: fire unconditionally after ceiling even if a buggy ROM suppresses onPause/onStop.
+                        if (authPromptFlag) {
+                            authPromptFlag = false
+                            lockNow()
+                        }
                     }
                 }
             }
@@ -1180,11 +1191,18 @@ class AppController(
         /** PHRS-IDLE: hard ceiling (10 minutes) for phrase-display screens in the foreground. */
         internal const val PHRASE_MAX_IDLE_MS = 10L * 60_000L
 
-        /** V-14 ARPS: how long an orphaned biometric prompt may keep the vault unlocked. */
+        /** V-14 ARPS: how long an orphaned biometric prompt may keep the vault unlocked off-screen. */
         internal const val AUTH_PROMPT_BG_WATCHDOG_MS = 60_000L
+
+        /** BIO-ARPS: unconditional ceiling even if foreground callbacks were suppressed by a ROM quirk. */
+        internal const val AUTH_PROMPT_MAX_MS = 3L * 60_000L
 
         /** Tests shrink the watchdog instead of waiting a real minute. */
         @androidx.annotation.VisibleForTesting
         @Volatile internal var authPromptBgWatchdogMs = AUTH_PROMPT_BG_WATCHDOG_MS
+
+        /** Tests shrink the unconditional ceiling instead of waiting three minutes. */
+        @androidx.annotation.VisibleForTesting
+        @Volatile internal var authPromptMaxMs = AUTH_PROMPT_MAX_MS
     }
 }
