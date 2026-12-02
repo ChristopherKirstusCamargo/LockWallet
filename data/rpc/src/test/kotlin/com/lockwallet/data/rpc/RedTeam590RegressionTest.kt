@@ -24,8 +24,8 @@ class RedTeam590RegressionTest {
 
     @Test fun rtN02InvalidUnicodeEscapeThrowsJsonExceptionNotNumberFormat() {
         for (bad in listOf("\"\\uzzzz\"", "\"\\u12\"", "\"\\u+123\"", "\"\\u-001\"")) {
-            val ex = runCatching { Json.parse(bad) }.exceptionOrNull()
-            assertTrue("Expected JsonException for $bad, got $ex", ex is JsonException)
+            val ex = runCatching { MiniJson.parse(bad) }.exceptionOrNull()
+            assertTrue("Expected MiniJson.JsonException for $bad, got $ex", ex is MiniJson.JsonException)
         }
     }
 
