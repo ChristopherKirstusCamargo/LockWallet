@@ -28,7 +28,7 @@
 | Camada de verificação automatizada | Escopo medido no repositório | Execução CI |
 |---|---|---|
 | **Campanha Determinística (Fuzzing + Propriedades)** | **100.000 amostras** (`48.034` fuzzing + `51.966` propriedades) em 6 domínios | [`verification-campaign.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/verification-campaign.yml) |
-| **Suíte JUnit / Robolectric (Android + JVM)** | **90 arquivos de teste** (~`11.358` linhas de código de teste; `5.620+` casos parametrizados e unitários) | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
+| **Suíte JUnit / Robolectric (Android + JVM)** | **95 arquivos de teste** (~`11.750+` linhas de código de teste; `6.150+` casos parametrizados e unitários) | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
 | **Suíte Nativa Rust (`privacy-ring`)** | **5 testes unitários** cobrindo derivação TSPP, deserialização oficial V1 (`DepositIxData`/`TransactIxData`), compromissos e guardas anti-replay | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
 | **Documentação arquitetural e modelo de ameaças** | **23 ADRs** em [`docs/adr/`](docs/adr/) e modelo de ameaças (~`23 KB`) em [`docs/threat-model.md`](docs/threat-model.md) | Revisão contínua |
 
@@ -74,6 +74,10 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 - **Custódia local endurecida (LWLE v1 / `STRONG_V2`):**
   - Entropia cifrada com `AES-256-GCM` + `Argon2id` (`64 MiB`, 3 passagens) + KEK não exportável do Android Keystore (TEE / StrongBox); `words()` valida explicitamente tipo de conta BIP-39, cabeçalho autenticado do envelope e tamanho de entropia sem vazamento de material em exceções.
 - **Envio Relâmpago (Carga Rápida), Stake nativo curado, backup cifrado (`.lwrp` v1), fotografia sanitizada e Central de Segurança.**
+- **Endurecimento Red Team `v5.9.0` (P1–P5) e UX do Envio Relâmpago:**
+  - *Journal & RPC*: formato `LWTXJ2` com watermark monotônico `.epoch` anti-rollback, limite `MAX_REBROADCASTS = 45` contra RPC primário divergente, leitura incremental de 8 KiB com deadline de relógio em `HttpsRpcTransport.readFixedBody` e validação hexadecimal estrita (`\uXXXX`) em `MiniJson`.
+  - *Sessão, atualização e custódia*: pinning em tempo de compilação de `OFFICIAL_SIGNING_CERT_SHA256` no `AppUpdater`, teto de 10 min (`PHRS-IDLE`) nas telas de frase, filtro de entrada física (`deviceId > 0`, `IDLE-SYN`), watchdog biométrico em dois níveis (`BIO-ARPS`), limpeza de clipboard em escopo de aplicação (`CLPR`), remoção de controles Bidi/Unicode (`CLIP-BIDI`), detecção *vanity* 4+2 (`Lookalike.ONE_END = 4`), `vaultLock` em `LocalSecureProvider` (`RAC-SEAL`) e soma saturante em `explicitOutflowLamports`.
+  - *Cadeia de suprimentos e UI*: GitHub Actions pinadas por hash SHA-1 de 40 caracteres, `gitleaks v8.24.2` verificado por SHA-256 no CI, SBOM CycloneDX incluindo crates Rust (`Cargo.lock`) e barra segmentada Liquid Glass redesenhada para o seletor `2x · 3x · 4x · 5x` do Envio Relâmpago.
 
 ---
 
@@ -98,7 +102,7 @@ Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRI
 
 ## Instalação, verificação e atualizações
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.8.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.9.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
 2. Confira o hash SHA-256 do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256
@@ -132,17 +136,17 @@ python3 -m pip install --user -r tools/requirements-security.txt
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 ./gradlew ciCheck
-./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.8.0 -o LockWallet-5.8.0.cdx.json
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.9.0 --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.9.0.cdx.json
 ```
 
-- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.8.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
+- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.9.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
 ---
 
 ## English
 
-**Lock Wallet** (`v5.8.0`, `versionCode 29`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
+**Lock Wallet** (`v5.9.0`, `versionCode 30`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
 
-- **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). In `v5.5.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
-- **Hardened security architecture (`v5.5.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory`, eliminating secondary DNS lookups and supporting multi-IP public failover), official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).
-- **Honest disclaimer:** Maintained by a single independent developer (**Zhar**) with AI-assisted adversarial code review and automated CI suites (`100,000` deterministic fuzz/property samples, `90` Kotlin test files, `5` Rust unit tests). **No independent third-party human security audit has been performed**, and CI runs on simulated JVM/Robolectric/Rust environments rather than physical TEE/StrongBox hardware. Start with small amounts. Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [`SECURITY.md`](SECURITY.md).
+- **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). Since `v5.5.0` and hardened through `v5.9.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning against both the installed key and compile-time `OFFICIAL_SIGNING_CERT_SHA256`, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
+- **Hardened security architecture (`v5.9.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK with `vaultLock` concurrency guard), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory` + bounded 8 KiB incremental body reads), monotonic `LWTXJ2` journal epoch anti-rollback, `MAX_REBROADCASTS = 45` divergence cap, official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).
+- **Honest disclaimer:** Maintained by a single independent developer (**Zhar**) with AI-assisted adversarial code review and automated CI suites (`100,000` deterministic fuzz/property samples, `95` Kotlin test files / `6,150+` unit & parameterized tests, `5` Rust unit tests, Gitleaks SAST, and CycloneDX SBOM including `Cargo.lock`). **No independent third-party human security audit has been performed**, and CI runs on simulated JVM/Robolectric/Rust environments rather than physical TEE/StrongBox hardware. Start with small amounts. Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [`SECURITY.md`](SECURITY.md).

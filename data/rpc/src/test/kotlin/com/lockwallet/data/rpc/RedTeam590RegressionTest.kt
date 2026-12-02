@@ -2,7 +2,11 @@ package com.lockwallet.data.rpc
 
 import com.lockwallet.core.solana.ProgramIds
 import com.lockwallet.core.solana.SolanaPublicKey
+import com.lockwallet.core.solana.ix.SystemIx
+import com.lockwallet.core.solana.tx.Blockhash
+import com.lockwallet.core.solana.tx.LegacyMessage
 import com.lockwallet.core.solana.tx.TransactionState
+import com.lockwallet.core.solana.tx.WireTransaction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -95,15 +99,21 @@ class RedTeam590RegressionTest {
         val journal = TxJournal(File(tmp.root, "coord.journal"))
         val coord = TxCoordinator(net, journal, now = { 10_000L })
 
-        val dummyMsg = byteArrayOf(1, 0, 1, 1) + ByteArray(32) { 1 } + ByteArray(32) { 2 } + byteArrayOf(0)
-        val dummyWire = byteArrayOf(1) + ByteArray(64) { 9 } + dummyMsg
+        val payer = SolanaPublicKey.of(ByteArray(32) { 1 })
+        val recipient = SolanaPublicKey.of(ByteArray(32) { 3 })
+        val msgBytes = LegacyMessage.compile(
+            payer,
+            Blockhash(ByteArray(32) { 2 }),
+            listOf(SystemIx.transfer(payer, recipient, 1_000L)),
+        ).serialize()
+        val dummyWire = WireTransaction.assemble(msgBytes, listOf(ByteArray(64) { 9 }))
         val rec = TxRecord(
             signature = "sigMax",
             cluster = Cluster.MAINNET,
-            wallet = SolanaPublicKey.of(ByteArray(32) { 1 }).toBase58(),
+            wallet = payer.toBase58(),
             kind = TxKind.SEND_SOL,
             summary = "Send",
-            counterparty = SolanaPublicKey.of(ByteArray(32) { 3 }).toBase58(),
+            counterparty = recipient.toBase58(),
             amountUnits = 1_000L,
             decimals = 9,
             mint = null,
