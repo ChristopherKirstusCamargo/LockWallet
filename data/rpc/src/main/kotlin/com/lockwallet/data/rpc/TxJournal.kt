@@ -77,13 +77,14 @@ class TxJournal(
     }
 
     private fun readEpochWatermark(): Long {
-        if (mac == null || !epochFile.exists()) return highestEpoch
+        val macFn = mac ?: return highestEpoch
+        if (!epochFile.exists()) return highestEpoch
         return runCatching {
             val parts = epochFile.readText(Charsets.UTF_8).trim().split('\n')
             if (parts.size != 2) return@runCatching highestEpoch
             val epoch = parts[0].toLongOrNull()?.takeIf { it > 0L } ?: return@runCatching highestEpoch
             val supplied = Base64.getDecoder().decode(parts[1])
-            val expected = mac.invoke("LWTXE1\n$epoch".toByteArray(Charsets.UTF_8))
+            val expected = macFn("LWTXE1\n$epoch".toByteArray(Charsets.UTF_8))
             if (expected.size == MAC_LEN && supplied.size == MAC_LEN && MessageDigest.isEqual(expected, supplied)) {
                 maxOf(highestEpoch, epoch)
             } else {
@@ -93,8 +94,8 @@ class TxJournal(
     }
 
     private fun writeEpochWatermark(epoch: Long) {
-        if (mac == null) return
-        val tag = mac.invoke("LWTXE1\n$epoch".toByteArray(Charsets.UTF_8))
+        val macFn = mac ?: return
+        val tag = macFn("LWTXE1\n$epoch".toByteArray(Charsets.UTF_8))
         if (tag.size != MAC_LEN) throw IllegalStateException("journal MAC length")
         val content = "$epoch\n${Base64.getEncoder().encodeToString(tag)}".toByteArray(Charsets.UTF_8)
         epochFile.parentFile?.mkdirs()

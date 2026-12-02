@@ -1,5 +1,6 @@
 package com.lockwallet.custody.local
 
+import com.lockwallet.custody.local.api.WalletInfo
 import com.lockwallet.custody.local.keystore.AuthMode
 import com.lockwallet.custody.local.material.PendingMaterial
 import org.junit.Assert.assertEquals

@@ -238,47 +238,6 @@ open class MainActivity : FragmentActivity() {
         com.lockwallet.app.update.AppUpdater.resumeIfPermissionGranted(this)
     }
 
-    companion object {
-        private const val CLIPBOARD_CLEAR_MS = 120_000L
-        private val appClipboardHandler = android.os.Handler(android.os.Looper.getMainLooper())
-        @Volatile private var pendingClipboardAddr: String? = null
-        @Volatile private var pendingClipboardDeadlineMs: Long = 0L
-        @Volatile private var pendingClipboardRunnable: Runnable? = null
-
-        internal fun scheduleClipboardClear(appCtx: Context, addr: String) {
-            pendingClipboardRunnable?.let { appClipboardHandler.removeCallbacks(it) }
-            pendingClipboardAddr = addr
-            pendingClipboardDeadlineMs = android.os.SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_MS
-            val r = Runnable {
-                clearClipboardIfMatch(appCtx, addr)
-                if (pendingClipboardAddr == addr) {
-                    pendingClipboardAddr = null
-                    pendingClipboardDeadlineMs = 0L
-                }
-            }
-            pendingClipboardRunnable = r
-            appClipboardHandler.postDelayed(r, CLIPBOARD_CLEAR_MS)
-        }
-
-        internal fun flushExpiredClipboardIfDue(appCtx: Context) {
-            val addr = pendingClipboardAddr ?: return
-            val deadline = pendingClipboardDeadlineMs
-            if (deadline > 0L && android.os.SystemClock.elapsedRealtime() >= deadline) {
-                clearClipboardIfMatch(appCtx, addr)
-                pendingClipboardAddr = null
-                pendingClipboardDeadlineMs = 0L
-            }
-        }
-
-        private fun clearClipboardIfMatch(appCtx: Context, addr: String) {
-            runCatching {
-                val cm = appCtx.getSystemService(ClipboardManager::class.java)
-                val now = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-                if (now == addr) cm.clearPrimaryClip()
-            }
-        }
-    }
-
     /** BiometricPrompt bound to the Keystore cipher (CryptoObject): success unlocks exactly this operation. */
     private suspend fun authenticate(cipher: Cipher, title: String): Boolean =
         authenticateContextual(cipher, title, S.PROMPT_SUB, null)
@@ -370,6 +329,45 @@ open class MainActivity : FragmentActivity() {
 
         /** Largest accepted import (keypair JSON); LWRP files are ≤ 174 bytes and size-checked exactly later. */
         const val MAX_IMPORT_BYTES = 1024
+
+        private const val CLIPBOARD_CLEAR_MS = 120_000L
+        private val appClipboardHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        @Volatile private var pendingClipboardAddr: String? = null
+        @Volatile private var pendingClipboardDeadlineMs: Long = 0L
+        @Volatile private var pendingClipboardRunnable: Runnable? = null
+
+        internal fun scheduleClipboardClear(appCtx: android.content.Context, addr: String) {
+            pendingClipboardRunnable?.let { appClipboardHandler.removeCallbacks(it) }
+            pendingClipboardAddr = addr
+            pendingClipboardDeadlineMs = android.os.SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_MS
+            val r = Runnable {
+                clearClipboardIfMatch(appCtx, addr)
+                if (pendingClipboardAddr == addr) {
+                    pendingClipboardAddr = null
+                    pendingClipboardDeadlineMs = 0L
+                }
+            }
+            pendingClipboardRunnable = r
+            appClipboardHandler.postDelayed(r, CLIPBOARD_CLEAR_MS)
+        }
+
+        internal fun flushExpiredClipboardIfDue(appCtx: android.content.Context) {
+            val addr = pendingClipboardAddr ?: return
+            val deadline = pendingClipboardDeadlineMs
+            if (deadline > 0L && android.os.SystemClock.elapsedRealtime() >= deadline) {
+                clearClipboardIfMatch(appCtx, addr)
+                pendingClipboardAddr = null
+                pendingClipboardDeadlineMs = 0L
+            }
+        }
+
+        private fun clearClipboardIfMatch(appCtx: android.content.Context, addr: String) {
+            runCatching {
+                val cm = appCtx.getSystemService(ClipboardManager::class.java)
+                val now = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                if (now == addr) cm.clearPrimaryClip()
+            }
+        }
     }
 }
 

@@ -138,10 +138,6 @@ class PreparedTx internal constructor(
 class TxCoordinator(private val net: NetworkManager, private val journal: TxJournal, private val now: () -> Long = System::currentTimeMillis) {
     private val enc = Base64.getEncoder()
 
-    companion object {
-        const val MAX_REBROADCASTS = 45
-    }
-
     fun pendingFor(wallet: SolanaPublicKey): TxRecord? =
         journal.all().lastOrNull { it.wallet == wallet.toBase58() && it.cluster == net.config.cluster && it.unresolved }
 
@@ -208,6 +204,8 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
     }
 
     companion object {
+        /** RT-N05: hard cap on rebroadcast attempts when primary RPC lies about blockhash validity. */
+        const val MAX_REBROADCASTS = 45
         /** Rent the public wallet may fund for protocol accounts in one confidential operation (0.01 SOL). */
         const val PRIVACY_RENT_ALLOWANCE = 10_000_000L
         /** Micro-lamports per compute unit. Floor keeps landing when fee markets report 0; cap bounds cost. */
