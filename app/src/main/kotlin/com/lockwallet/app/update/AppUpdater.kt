@@ -88,6 +88,11 @@ object AppUpdater {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rng = SecureRandom()
     @Volatile private var activeJob: Job? = null
+    /** R4-S2: one background check/update at a time (the phase flag is only set inside the coroutine). */
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Test hook: whether a background check/update currently holds the single-flight guard. */
+    internal val isBusyForTest: Boolean get() = busy.get()
 
     internal data class ActiveSession(
         val sessionId: Int,
@@ -209,6 +214,7 @@ object AppUpdater {
     }
 
     internal fun clearSessionsForTest() {
+        busy.set(false)
         activeSessions.clear()
         phase = Phase.Idle
         latestInstallStatus = null
@@ -349,37 +355,44 @@ object AppUpdater {
 
     /** Checks GitHub in the background without tying coroutine lifetime to any UI sheet. */
     fun checkInBackground(context: Context) {
-        if (phase.isRunningInBackground) return
+        if (phase.isRunningInBackground || !busy.compareAndSet(false, true)) return
         val appCtx = context.applicationContext ?: context
         activeJob = bgScope.launch {
-            phase = Phase.Checking
-            latestInstallStatus = null
-            val installed = installedArchiveInfo(appCtx)
-            runCatching { fetchLatestRelease() }
-                .onSuccess { rel ->
-                    val currentTag = "v${com.lockwallet.app.BuildConfig.VERSION_NAME}"
-                    phase = if (installed != null && rel.tagName.equals(currentTag, ignoreCase = true)) {
-                        Phase.UpToDate(installed.longVersionCode, rel.tagName)
-                    } else {
-                        Phase.Available(rel, installed?.longVersionCode ?: 0L)
+            try {
+                phase = Phase.Checking
+                latestInstallStatus = null
+                val installed = installedArchiveInfo(appCtx)
+                runCatching { fetchLatestRelease() }
+                    .onSuccess { rel ->
+                        val currentTag = "v${com.lockwallet.app.BuildConfig.VERSION_NAME}"
+                        // R4-S3: an older or equal tag is "up to date", never an update offer (the download would be
+                        // rejected by the anti-downgrade check after costing the user up to 128 MB).
+                        val notNewer = isNewerTag(rel.tagName, com.lockwallet.app.BuildConfig.VERSION_NAME) == false
+                        phase = if (installed != null && (rel.tagName.equals(currentTag, ignoreCase = true) || notNewer)) {
+                            Phase.UpToDate(installed.longVersionCode, rel.tagName)
+                        } else {
+                            Phase.Available(rel, installed?.longVersionCode ?: 0L)
+                        }
                     }
-                }
-                .onFailure { err ->
-                    phase = Phase.Failed(
-                        err.message ?: tr(
-                            en = "Could not check updates right now.",
-                            zh = "当前无法查询更新。",
-                            hi = "अभी अपडेट की जाँच नहीं हो सकी।",
-                            es = "No se pudo consultar actualizaciones ahora.",
-                            ar = "تعذر التحقق من التحديثات الآن.",
-                            fr = "Impossible de vérifier les mises à jour.",
-                            bn = "এখন আপডেট দেখা যায়নি।",
-                            pt = "Não foi possível consultar atualizações agora.",
-                            id = "Gagal memeriksa pembaruan saat ini.",
-                            ur = "اس وقت اپ ڈیٹس چیک نہیں ہو سکیں۔",
-                        ),
-                    )
-                }
+                    .onFailure { err ->
+                        phase = Phase.Failed(
+                            err.message ?: tr(
+                                en = "Could not check updates right now.",
+                                zh = "当前无法查询更新。",
+                                hi = "अभी अपडेट की जाँच नहीं हो सकी।",
+                                es = "No se pudo consultar actualizaciones ahora.",
+                                ar = "تعذر التحقق من التحديثات الآن.",
+                                fr = "Impossible de vérifier les mises à jour.",
+                                bn = "এখন আপডেট দেখা যায়নি।",
+                                pt = "Não foi possível consultar atualizações agora.",
+                                id = "Gagal memeriksa pembaruan saat ini.",
+                                ur = "اس وقت اپ ڈیٹس چیک نہیں ہو سکیں۔",
+                            ),
+                        )
+                    }
+            } finally {
+                busy.set(false)
+            }
         }
     }
 
@@ -389,58 +402,62 @@ object AppUpdater {
      * certificate, and commits a `USER_ACTION_NOT_REQUIRED` session via [UpdateStatusReceiver].
      */
     fun startBackgroundUpdate(context: Context, knownRelease: ReleaseInfo? = null) {
-        if (phase.isRunningInBackground) return
+        if (phase.isRunningInBackground || !busy.compareAndSet(false, true)) return
         val appCtx = context.applicationContext ?: context
         activeJob = bgScope.launch {
-            latestInstallStatus = null
-            val rel = knownRelease ?: run {
-                phase = Phase.Checking
-                try {
-                    fetchLatestRelease()
-                } catch (e: Exception) {
-                    phase = Phase.Failed(e.message ?: "Falha ao consultar Release oficial.")
+            try {
+                latestInstallStatus = null
+                val rel = knownRelease ?: run {
+                    phase = Phase.Checking
+                    try {
+                        fetchLatestRelease()
+                    } catch (e: Exception) {
+                        phase = Phase.Failed(e.message ?: "Falha ao consultar Release oficial.")
+                        return@launch
+                    }
+                }
+                if (!appCtx.packageManager.canRequestPackageInstalls()) {
+                    phase = Phase.PermissionRequired(rel)
                     return@launch
                 }
-            }
-            if (!appCtx.packageManager.canRequestPackageInstalls()) {
-                phase = Phase.PermissionRequired(rel)
-                return@launch
-            }
-            phase = Phase.Downloading(rel, 0L, 0L)
-            runCatching {
-                downloadVerifyAndInstall(
-                    context = appCtx,
-                    release = rel,
-                    onDownloadProgress = { read, total ->
-                        phase = Phase.Downloading(rel, read, total)
-                    },
-                    onStageVerifying = {
-                        phase = Phase.Verifying(rel)
-                    },
-                    onStageInstalling = { verCode ->
-                        phase = Phase.Installing(rel, verCode)
-                    },
-                )
-            }.onSuccess { vr ->
-                if (vr is VerifyResult.Rejected) {
-                    phase = Phase.Failed(vr.reason, rel)
+                phase = Phase.Downloading(rel, 0L, 0L)
+                runCatching {
+                    downloadVerifyAndInstall(
+                        context = appCtx,
+                        release = rel,
+                        onDownloadProgress = { read, total ->
+                            phase = Phase.Downloading(rel, read, total)
+                        },
+                        onStageVerifying = {
+                            phase = Phase.Verifying(rel)
+                        },
+                        onStageInstalling = { verCode ->
+                            phase = Phase.Installing(rel, verCode)
+                        },
+                    )
+                }.onSuccess { vr ->
+                    if (vr is VerifyResult.Rejected) {
+                        phase = Phase.Failed(vr.reason, rel)
+                    }
+                }.onFailure { err ->
+                    phase = Phase.Failed(
+                        err.message ?: tr(
+                            en = "Failed to download or verify update.",
+                            zh = "下载或验证更新失败。",
+                            hi = "अपडेट डाउनलोड या सत्यापित करने में विफल।",
+                            es = "Error al descargar o verificar actualización.",
+                            ar = "فشل تنزيل أو فحص التحديث.",
+                            fr = "Échec du téléchargement ou de la vérification.",
+                            bn = "ডাউনলোড বা যাচাই ব্যর্থ হয়েছে।",
+                            pt = "Falha ao baixar ou verificar atualização.",
+                            id = "Gagal mengunduh atau memverifikasi pembaruan.",
+                            ur = "اپ ڈیٹ ڈاؤن لوڈ یا تصدیق میں ناکامی۔",
+                        ),
+                        rel,
+                    )
                 }
-            }.onFailure { err ->
-                phase = Phase.Failed(
-                    err.message ?: tr(
-                        en = "Failed to download or verify update.",
-                        zh = "下载或验证更新失败。",
-                        hi = "अपडेट डाउनलोड या सत्यापित करने में विफल।",
-                        es = "Error al descargar o verificar actualización.",
-                        ar = "فشل تنزيل أو فحص التحديث.",
-                        fr = "Échec du téléchargement ou de la vérification.",
-                        bn = "ডাউনলোড বা যাচাই ব্যর্থ হয়েছে।",
-                        pt = "Falha ao baixar ou verificar atualização.",
-                        id = "Gagal mengunduh atau memverifikasi pembaruan.",
-                        ur = "اپ ڈیٹ ڈاؤن لوڈ یا تصدیق میں ناکامی۔",
-                    ),
-                    rel,
-                )
+            } finally {
+                busy.set(false)
             }
         }
     }
@@ -451,6 +468,25 @@ object AppUpdater {
         if (p is Phase.PermissionRequired && context.packageManager.canRequestPackageInstalls()) {
             startBackgroundUpdate(context, p.release)
         }
+    }
+
+    /**
+     * Compares a release tag ("v5.10.0", "5.9.1") with the installed versionName numerically.
+     * true = newer, false = same or older, null = not a plain dotted version (let the verified install decide).
+     */
+    fun isNewerTag(tag: String, installedVersionName: String): Boolean? {
+        fun parse(v: String): List<Int>? {
+            val t = v.trim().removePrefix("v").removePrefix("V")
+            if (t.isEmpty() || t.length > 32 || !Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(t)) return null
+            return t.split('.').map { it.toIntOrNull() ?: return null }
+        }
+        val a = parse(tag) ?: return null
+        val b = parse(installedVersionName) ?: return null
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
     }
 
     /** Validates that [rawUrl] is HTTPS, has no userinfo/fragment, and points strictly to a pinned GitHub host. */

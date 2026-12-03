@@ -1,0 +1,202 @@
+w320-f100-pt-BR 16-profile: word split in 'Renomear'
+w320-f100-pt-BR 16b-profile-scrolled: word split in 'Renomear'
+w320-f100-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w320-f100-pt-BR 2x-settings-wallets: word split in 'Christopher Kirstus'
+w320-f130-pt-BR 10-home: word split in 'Disponível'
+w320-f130-pt-BR 10-home: word split in 'Receber'
+w320-f130-pt-BR 10b-home-scrolled: number '4,20 bi SOL' cut or ellipsized
+w320-f130-pt-BR 10b-home-scrolled: word split in 'Disponível'
+w320-f130-pt-BR 10b-home-scrolled: word split in 'Receber'
+w320-f130-pt-BR 11-home-activity: word split in 'Disponível'
+w320-f130-pt-BR 11-home-activity: word split in 'Receber'
+w320-f130-pt-BR 12-home-sol: number '4,20 bi SOL' cut or ellipsized
+w320-f130-pt-BR 12-home-sol: word split in 'Disponível'
+w320-f130-pt-BR 12-home-sol: word split in 'Receber'
+w320-f130-pt-BR 13-home-hidden: word split in 'Receber'
+w320-f130-pt-BR 16-profile: word split in 'Renomear'
+w320-f130-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w320-f130-pt-BR 2x-settings-privacy: word split in 'Servidor da rede'
+w320-f130-pt-BR 2x-settings-security: word split in 'Desbloquear com digital'
+w320-f130-pt-BR 2x-settings-wallets: word split in 'Christopher Kirstus'
+w320-f130-pt-BR 31-send: number '4,20 bi SOL disponíveis' cut or ellipsized
+w320-f130-pt-BR 35-lightning: number '4,20 bi SOL disponíveis' cut or ellipsized
+w320-f200-en 01-pin-create: word split in '8 dígitos'
+w320-f200-en 10-home: number '+5.00% 24 h' cut or ellipsized
+w320-f200-en 10-home: word split in 'Available'
+w320-f200-en 10-home: word split in 'Last epoch'
+w320-f200-en 10-home: word split in 'Lightning Send'
+w320-f200-en 10-home: word split in 'Receive'
+w320-f200-en 10-home: word split in 'Stake'
+w320-f200-en 10-home: word split in 'Staked'
+w320-f200-en 10b-home-scrolled: number '4.20 B SOL' cut or ellipsized
+w320-f200-en 10b-home-scrolled: word split in 'Lightning Send'
+w320-f200-en 10b-home-scrolled: word split in 'Receive'
+w320-f200-en 10b-home-scrolled: word split in 'Stake'
+w320-f200-en 11-home-activity: word split in 'Available'
+w320-f200-en 11-home-activity: word split in 'Last epoch'
+w320-f200-en 11-home-activity: word split in 'Lightning Send'
+w320-f200-en 11-home-activity: word split in 'Receive'
+w320-f200-en 11-home-activity: word split in 'Stake'
+w320-f200-en 11-home-activity: word split in 'Staked'
+w320-f200-en 12-home-sol: number '4.20 B SOL' cut or ellipsized
+w320-f200-en 12-home-sol: word split in 'Available'
+w320-f200-en 12-home-sol: word split in 'Last epoch'
+w320-f200-en 12-home-sol: word split in 'Lightning Send'
+w320-f200-en 12-home-sol: word split in 'Receive'
+w320-f200-en 12-home-sol: word split in 'Stake'
+w320-f200-en 12-home-sol: word split in 'Staked'
+w320-f200-en 13-home-hidden: word split in 'Lightning Send'
+w320-f200-en 13-home-hidden: word split in 'Receive'
+w320-f200-en 13-home-hidden: word split in 'Stake'
+w320-f200-en 16-profile: word split in 'Rename'
+w320-f200-en 17-stake-tab: word split in 'active · +< 0.01 SOL na última época'
+w320-f200-en 2x-settings-appearance: word split in 'Animations'
+w320-f200-en 2x-settings-appearance: word split in 'Language'
+w320-f200-en 2x-settings-appearance: word split in 'Theme'
+w320-f200-en 2x-settings-currency: text '?' clipped
+w320-f200-en 2x-settings-currency: word split in 'Currency'
+w320-f200-en 2x-settings-privacy: word split in 'Confidential balance'
+w320-f200-en 2x-settings-privacy: word split in 'Network server'
+w320-f200-en 2x-settings-security: word split in 'Vault PIN'
+w320-f200-en 2x-settings-wallets: word split in 'Christopher Kirstus'
+w320-f200-en 31-send: number '4.20 B SOL disponíveis' cut or ellipsized
+w320-f200-en 35-lightning: number '4.20 B SOL available' cut or ellipsized
+w320-f200-en 36-stake-new: text 'O' clipped
+w320-f200-pt-BR 01-pin-create: word split in '8 dígitos'
+w320-f200-pt-BR 10-home: number '+5,00% 24 h' cut or ellipsized
+w320-f200-pt-BR 10-home: text 't' clipped
+w320-f200-pt-BR 10-home: word split in 'Disponível'
+w320-f200-pt-BR 10-home: word split in 'Última época'
+w320-f200-pt-BR 10b-home-scrolled: number '4,20 bi SOL' cut or ellipsized
+w320-f200-pt-BR 10b-home-scrolled: word split in 'Enviar'
+w320-f200-pt-BR 10b-home-scrolled: word split in 'Receber'
+w320-f200-pt-BR 10b-home-scrolled: word split in 'Stake'
+w320-f200-pt-BR 11-home-activity: word split in 'Disponível'
+w320-f200-pt-BR 11-home-activity: word split in 'Enviar'
+w320-f200-pt-BR 11-home-activity: word split in 'Receber'
+w320-f200-pt-BR 11-home-activity: word split in 'Stake'
+w320-f200-pt-BR 11-home-activity: word split in 'Última época'
+w320-f200-pt-BR 12-home-sol: number '4,20 bi SOL' cut or ellipsized
+w320-f200-pt-BR 12-home-sol: word split in 'Disponível'
+w320-f200-pt-BR 12-home-sol: word split in 'Enviar'
+w320-f200-pt-BR 12-home-sol: word split in 'Receber'
+w320-f200-pt-BR 12-home-sol: word split in 'Stake'
+w320-f200-pt-BR 12-home-sol: word split in 'Última época'
+w320-f200-pt-BR 13-home-hidden: word split in 'Enviar'
+w320-f200-pt-BR 13-home-hidden: word split in 'Receber'
+w320-f200-pt-BR 13-home-hidden: word split in 'Stake'
+w320-f200-pt-BR 16-profile: word split in 'Renomear'
+w320-f200-pt-BR 17-stake-tab: word split in 'ativo · +< 0,01 SOL na última época'
+w320-f200-pt-BR 2x-settings-appearance: word split in 'Animações'
+w320-f200-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w320-f200-pt-BR 2x-settings-appearance: word split in 'Tema'
+w320-f200-pt-BR 2x-settings-appearance: word split in 'Vibração'
+w320-f200-pt-BR 2x-settings-currency: word split in 'Moeda'
+w320-f200-pt-BR 2x-settings-privacy: word split in 'Saldo confidencial'
+w320-f200-pt-BR 2x-settings-privacy: word split in 'Servidor da rede'
+w320-f200-pt-BR 2x-settings-security: word split in 'Desbloquear com digital'
+w320-f200-pt-BR 2x-settings-security: word split in 'PIN do cofre'
+w320-f200-pt-BR 2x-settings-wallets: word split in 'Christopher Kirstus'
+w320-f200-pt-BR 31-send: number '4,20 bi SOL disponíveis' cut or ellipsized
+w320-f200-pt-BR 31-send: text 'C' clipped
+w320-f200-pt-BR 35-lightning: number '4,20 bi SOL disponíveis' cut or ellipsized
+w320-f200-pt-BR 35-lightning: text 'C' clipped
+w320-f200-pt-BR 36-stake-new: text 'O' clipped
+w320-f85-pt-BR 16-profile: word split in 'Renomear'
+w320-f85-pt-BR 16b-profile-scrolled: word split in 'Renomear'
+w320-f85-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w360-f100-pt-BR 10-home: text 'i' clipped
+w360-f100-pt-BR 10b-home-scrolled: text 'i' clipped
+w360-f100-pt-BR 11-home-activity: text 'i' clipped
+w360-f100-pt-BR 16-profile: word split in 'Renomear'
+w360-f100-pt-BR 16b-profile-scrolled: word split in 'Renomear'
+w360-f100-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w360-f130-ar 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-ar 35-lightning: number '0.00000515 SOL · R$ 2.74' cut or ellipsized
+w360-f130-ar 35-lightning: text 'يرسل الإرسال السريع عملة SOL حصرياً للمستلمين المعتمدين مسبق' clipped
+w360-f130-bn-BD 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-bn-BD 35-lightning: number '0.00000515 SOL · R$2.74' cut or ellipsized
+w360-f130-es 10-home: number '4,20 mil M SOL' cut or ellipsized
+w360-f130-es 10-home: text 'B' clipped
+w360-f130-es 10b-home-scrolled: number '4,20 mil M SOL' cut or ellipsized
+w360-f130-es 10b-home-scrolled: text 'B' clipped
+w360-f130-es 11-home-activity: text 'B' clipped
+w360-f130-es 12-home-sol: number '4,20 mil M SOL' cut or ellipsized
+w360-f130-es 12-home-sol: text 'L' clipped
+w360-f130-es 16-profile: word split in 'Renombrar'
+w360-f130-es 16b-profile-scrolled: word split in 'Renombrar'
+w360-f130-es 2x-settings-appearance: word split in 'Idioma'
+w360-f130-es 2x-settings-privacy: word split in 'Servidor de red'
+w360-f130-es 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-es 31-send: number '4,20 mil M SOL disponíveis' cut or ellipsized
+w360-f130-es 35-lightning: number '4,20 mil M SOL disponibles' cut or ellipsized
+w360-f130-fr 10-home: number '4,20 Md SOL' cut or ellipsized
+w360-f130-fr 10-home: text 'k' clipped
+w360-f130-fr 10b-home-scrolled: number '4,20 Md SOL' cut or ellipsized
+w360-f130-fr 10b-home-scrolled: text 'k' clipped
+w360-f130-fr 11-home-activity: text 'k' clipped
+w360-f130-fr 12-home-sol: number '4,20 Md SOL' cut or ellipsized
+w360-f130-fr 16-profile: word split in 'Renommer'
+w360-f130-fr 2x-settings-appearance: word split in 'Langue'
+w360-f130-fr 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-fr 35-lightning: number '0,00000515 SOL · 2,74 R$' cut or ellipsized
+w360-f130-hi-IN 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-hi-IN 35-lightning: number '0.00000515 SOL · R$2.74' cut or ellipsized
+w360-f130-id-ID 2x-settings-appearance: word split in 'Bahasa'
+w360-f130-id-ID 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-pt-BR 10-home: text 'i' clipped
+w360-f130-pt-BR 10b-home-scrolled: text 'i' clipped
+w360-f130-pt-BR 11-home-activity: text 'i' clipped
+w360-f130-pt-BR 16-profile: word split in 'Renomear'
+w360-f130-pt-BR 16b-profile-scrolled: word split in 'Renomear'
+w360-f130-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w360-f130-pt-BR 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-ur-PK 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-ur-PK 35-lightning: number '0.00000515 SOL · R$ 2.74' cut or ellipsized
+w360-f130-zh-Hans 10-home: number '4.20 十亿 SOL' cut or ellipsized
+w360-f130-zh-Hans 10b-home-scrolled: number '4.20 十亿 SOL' cut or ellipsized
+w360-f130-zh-Hans 12-home-sol: number '4.20 十亿 SOL' cut or ellipsized
+w360-f130-zh-Hans 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f130-zh-Hans 35-lightning: number '0.00000515 SOL · R$2.74' cut or ellipsized
+w360-f200-pt-BR 10-home: text 'r' clipped
+w360-f200-pt-BR 10-home: word split in 'Disponível'
+w360-f200-pt-BR 10-home: word split in 'Receber'
+w360-f200-pt-BR 10b-home-scrolled: number '4,20 bi SOL' cut or ellipsized
+w360-f200-pt-BR 10b-home-scrolled: word split in 'Disponível'
+w360-f200-pt-BR 10b-home-scrolled: word split in 'Receber'
+w360-f200-pt-BR 11-home-activity: word split in 'Disponível'
+w360-f200-pt-BR 11-home-activity: word split in 'Receber'
+w360-f200-pt-BR 12-home-sol: number '+5,00% 24 h' cut or ellipsized
+w360-f200-pt-BR 12-home-sol: number '4,20 bi SOL' cut or ellipsized
+w360-f200-pt-BR 12-home-sol: word split in 'Disponível'
+w360-f200-pt-BR 12-home-sol: word split in 'Receber'
+w360-f200-pt-BR 13-home-hidden: word split in 'Receber'
+w360-f200-pt-BR 16-profile: word split in 'Renomear'
+w360-f200-pt-BR 17-stake-tab: word split in 'ativo · +< 0,01 SOL na última época'
+w360-f200-pt-BR 2x-settings-appearance: word split in 'Idioma'
+w360-f200-pt-BR 2x-settings-currency: word split in 'Moeda'
+w360-f200-pt-BR 2x-settings-privacy: word split in 'Saldo confidencial'
+w360-f200-pt-BR 2x-settings-privacy: word split in 'Servidor da rede'
+w360-f200-pt-BR 2x-settings-security: word split in 'Desbloquear com digital'
+w360-f200-pt-BR 2x-settings-wallets: word split in 'Christopher Kirstus'
+w360-f200-pt-BR 31-send: number '4,20 bi SOL disponíveis' cut or ellipsized
+w360-f200-pt-BR 35-lightning: number '4,20 bi SOL disponíveis' cut or ellipsized
+w360-f200-pt-BR 36-stake-new: text 'L' clipped
+w411-f200-pt-BR 10-home: number '4,20 bi SOL' cut or ellipsized
+w411-f200-pt-BR 10-home: word split in 'Disponível'
+w411-f200-pt-BR 10-home: word split in 'Receber'
+w411-f200-pt-BR 10b-home-scrolled: number '4,20 bi SOL' cut or ellipsized
+w411-f200-pt-BR 10b-home-scrolled: word split in 'Disponível'
+w411-f200-pt-BR 10b-home-scrolled: word split in 'Receber'
+w411-f200-pt-BR 11-home-activity: word split in 'Disponível'
+w411-f200-pt-BR 11-home-activity: word split in 'Receber'
+w411-f200-pt-BR 12-home-sol: number '4,20 bi SOL' cut or ellipsized
+w411-f200-pt-BR 12-home-sol: word split in 'Disponível'
+w411-f200-pt-BR 12-home-sol: word split in 'Receber'
+w411-f200-pt-BR 13-home-hidden: word split in 'Receber'
+w411-f200-pt-BR 16-profile: word split in 'Renomear'
+w411-f200-pt-BR 2x-settings-wallets: word split in 'Christopher Kirstus'
+w411-f200-pt-BR 31-send: number '4,20 bi SOL disponíveis' cut or ellipsized
+w411-f200-pt-BR 35-lightning: number '4,20 bi SOL disponíveis' cut or ellipsized
+w411-f200-pt-BR 36-stake-new: text 'O' clipped
+w480-f200-pt-BR 36-stake-new: text 'S' clipped
