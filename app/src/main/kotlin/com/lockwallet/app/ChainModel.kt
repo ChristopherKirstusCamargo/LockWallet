@@ -632,6 +632,12 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         verdict(policy.check(dest, lamports, policyNow(), ownAddresses))
     }
 
+    /** Envio Relâmpago: the regular send policy (contacts-only + daily limit) for a SOL transfer to [dest]. */
+    private suspend fun enforceLightningPolicy(dest: String, lamports: Long) {
+        if (!policyActive()) return
+        verdict(policy.check(dest, lamports, policyNow(), ownAddresses))
+    }
+
     private fun privacyCounts(operation: String, counterparty: String?): Boolean =
         operation == "transfer_sol" || (operation == "withdraw_sol" && counterparty !in ownAddresses)
 
@@ -1094,13 +1100,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (pinOnlyMode && amount > com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS) {
             throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL por transferência.")
         }
-        val dailyLimit = policy.dailyLimitLamports
-        if (dailyLimit > 0L) {
-            val left = (dailyLimit - policy.spentInWindow(policyNow())).coerceAtLeast(0L)
-            if (amount > left) {
-                throw UserError("Acima do limite diário. Disponível nas próximas 24 h: ${Fmt.sol(left)} SOL.")
-            }
-        }
+        // R4-S1: Envio Relâmpago obeys the same send protections as a regular send (contacts-only mode with its
+        // 24 h aging and the daily limit). A trusted address only shortens the review, never the protections.
+        enforceLightningPolicy(to.toBase58(), amount)
         val (intent, budget) = net {
             val me = w.address
             val bal = reader.balance(me)
@@ -1169,18 +1171,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (maxCap != null && amount > maxCap) {
                 throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL.")
             }
-            // Re-verify daily limit right before signing under spendMutex (fixes LW-RT-02 / §5.3).
-            if (policy.dailyLimitLamports > 0L || policy.pending() != null) {
-                val now = policyNow()
-                policy.settle(now)
-                val limit = policy.dailyLimitLamports
-                if (limit > 0L) {
-                    val left = (limit - policy.spentInWindow(now)).coerceAtLeast(0L)
-                    if (amount > left) {
-                        throw UserError("Acima do limite diário. Disponível nas próximas 24 h: ${Fmt.sol(left)} SOL.")
-                    }
-                }
-            }
+            // Re-verify contacts-only mode and the daily limit right before signing under spendMutex
+            // (LW-RT-02 / §5.3; R4-S1: contacts-only mode was not applied to Envio Relâmpago).
+            enforceLightningPolicy(selectedDest, amount)
             sig = c.io { s.signLightningApproved(p.messageBytes, p.messageHash, expectedDest, maxCap) }
         } finally {
             s.close()
