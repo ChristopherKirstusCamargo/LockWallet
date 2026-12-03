@@ -39,6 +39,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -171,7 +173,7 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
                     Text(name, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (subtitle != null) {
+            if (subtitle != null && subtitle.length <= 14) {
                 Spacer(Modifier.width(10.dp))
                 NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.widthIn(max = 150.dp))
             }
@@ -179,7 +181,11 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
         // Balance on its own full-width line: big or long amounts shrink instead of being cut ("4,20 bi SOL dis…").
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.surfaceHi).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            NumberText(balance ?: "Carregando saldo…", C.dim, 13.sp, FontWeight.Medium, Modifier.weight(1f), align = TextAlign.Start)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // A long fiat value (billions) gets its own full-width line instead of squeezing the account name.
+                if (subtitle != null && subtitle.length > 14) NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.fillMaxWidth(), align = TextAlign.Start)
+                NumberText(balance ?: "Carregando saldo…", C.dim, 13.sp, FontWeight.Medium, Modifier.fillMaxWidth(), align = TextAlign.Start)
+            }
         }
     }
 
@@ -473,30 +479,34 @@ private fun Modifier.androidxRotate(deg: Float) = this.rotate(deg)
 
 @Composable
 fun DetailLine(k: String, v: String, help: HelpTopic? = null) =
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Key shrinks (never truncates mid-word) and only ellipsizes as a last resort.
-        androidx.compose.foundation.text.BasicText(
-            k,
-            Modifier.weight(1.15f),
-            style = androidx.compose.ui.text.TextStyle(color = C.dim, fontSize = 15.sp),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp, stepSize = 0.5.sp),
-        )
-        if (help != null) HelpIcon(help, 14.dp)
-        Spacer(Modifier.width(10.dp))
-        // Value always stays on ONE line, flush right: it shrinks first and only ellipsizes as a last
-        // resort — decimal values and units ("0,00000015 SOL") must never split across lines.
-        androidx.compose.foundation.text.BasicText(
-            v,
-            Modifier.weight(0.85f),
-            style = androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 15.sp, stepSize = 0.5.sp),
-        )
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        // Side by side when key and value both fit at full size; otherwise the value moves under the key at full
+        // size, instead of both shrinking into an unreadable 9 sp line. Values never split across lines.
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = LocalDensity.current
+        val keyStyle = androidx.compose.ui.text.TextStyle(color = C.dim, fontSize = 15.sp)
+        val valStyle = androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+        val need = remember(k, v, density) {
+            measurer.measure(k, keyStyle, maxLines = 1, softWrap = false).size.width +
+                measurer.measure(v, valStyle, maxLines = 1, softWrap = false).size.width
+        }
+        val extra = with(density) { ((if (help != null) 28.dp else 0.dp) + 16.dp).roundToPx() }
+        if (need + extra <= constraints.maxWidth) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(k, style = keyStyle, maxLines = 1, softWrap = false)
+                if (help != null) HelpIcon(help, 14.dp)
+                Spacer(Modifier.weight(1f).widthIn(min = 16.dp))
+                Text(v, style = valStyle, maxLines = 1, softWrap = false)
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(k, style = keyStyle.copy(fontSize = 13.sp), modifier = Modifier.weight(1f, fill = false))
+                    if (help != null) HelpIcon(help, 14.dp)
+                }
+                NumberText(v, C.text, 15.sp, FontWeight.Medium, Modifier.fillMaxWidth(), align = TextAlign.Start, minScale = 0.6f)
+            }
+        }
     }
 
 /** Custom check row (spring tick). */

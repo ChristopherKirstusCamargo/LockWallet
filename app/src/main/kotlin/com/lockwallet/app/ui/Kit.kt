@@ -260,7 +260,7 @@ private fun HelpPart(h: String, b: String) = Column(verticalArrangement = Arrang
 @Composable fun Title(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) {
     val compact = LocalConfiguration.current.screenWidthDp <= 360 || LocalDensity.current.fontScale > 1.3f
     val size = if (compact) Type.titleCompact else Type.title
-    Text(text, color = C.text, fontSize = size, fontWeight = FontWeight.Bold, lineHeight = size * 1.2f, letterSpacing = (-0.5).sp, modifier = modifier, textAlign = align)
+    Text(text, color = C.text, fontSize = size, fontWeight = FontWeight.Bold, lineHeight = size * 1.2f, letterSpacing = (-0.5).sp, modifier = if (align == TextAlign.Center) modifier.fillMaxWidth() else modifier, textAlign = align)
 }
 
 @Composable fun Mono(text: String, color: Color = C.text, size: Int = 14, modifier: Modifier = Modifier) =
