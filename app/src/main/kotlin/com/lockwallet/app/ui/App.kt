@@ -106,11 +106,9 @@ fun App(c: AppController, p: Platform) {
                                 (fadeIn(Motion.fade(320)) + scaleIn(Motion.smooth(), initialScale = 0.95f)) togetherWith
                                     (fadeOut(Motion.fade(190)) + scaleOut(Motion.fade(240), targetScale = 1.04f))
                             } else {
-                                // Push/pop with fluid parallax: gentle glide and depth scale without harsh snapping.
-                                (slideInHorizontally(Motion.slide) { if (fwd) it / 4 else -it / 4 } + fadeIn(Motion.fade(260)) +
-                                    scaleIn(Motion.smooth(), initialScale = 0.985f)) togetherWith
-                                    (slideOutHorizontally(Motion.slide) { if (fwd) -it / 6 else it / 6 } + fadeOut(Motion.fade(170)) +
-                                        scaleOut(Motion.smooth(), targetScale = 0.985f))
+                                // R4 motion language (LwMotion): the new screen glides in 8 % and fades; the old one drifts 4 %
+                                // underneath. Nothing slides across the whole screen or over another screen's content.
+                                if (fwd) com.lockwallet.app.ui.foundation.LwMotion.push() else com.lockwallet.app.ui.foundation.LwMotion.pop()
                             }.using(androidx.compose.animation.SizeTransform(clip = false))
                         },
                         label = "screen",

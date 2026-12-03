@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockwallet.app.AppController
@@ -563,11 +565,11 @@ fun Detail(c: AppController, p: Platform, id: String) {
         tr("Account $idx of recovery phrase", "助记词第 $idx 个派生账户", "रिकवरी वाक्यांश का खाता $idx", "Cuenta $idx de la frase de recuperación", "الحساب $idx من عبارة الاسترداد", "Compte $idx de la phrase de récupération", "রিকভারি ফ্রেজের অ্যাকাউন্ট $idx", "Conta $idx da frase de recuperação", "Akun $idx dari frasa pemulihan", "ریکوری فریز کا اکاؤنٹ $idx")
     } else tr("Imported key (no phrase)", "导入私钥（无助记词）", "आयातित कुंजी (बिना वाक्यांश)", "Clave importada (sin frase)", "مفتاح مستورد (بلا عبارة)", "Clé importée (sans phrase)", "ইমপোর্ট করা কী (ফ্রেজ ছাড়া)", "Chave importada (sem frase)", "Kunci impor (tanpa frasa)", "درآمد شدہ کلید (فریز کے بغیر)")
 
-    ProfileScaffold(w.name, onBack = { c.home() }, photoPath = photoPath, photoRevision = c.profilePhotoRevision,
+    ProfileScaffold(w.name, "@" + shortAddress(w.address.toBase58()), onBack = { c.home() }, photoPath = photoPath, photoRevision = c.profilePhotoRevision,
         avatar = {
             Box(Modifier.clip(CircleShape).pressable(haptic = Haptic.TICK) { p.pickProfilePhoto(w.id) { bytes -> if (bytes != null) c.prepareProfilePhoto(w.id, bytes) } }
                 .semantics { contentDescription = if (photoPath == null) addPhotoTxt else chgPhotoTxt }.testTag("profile-photo-pick")) {
-                Avatar(w.name, 84.dp, Modifier, photoPath, c.profilePhotoRevision)
+                Avatar(w.name, 72.dp, Modifier, photoPath, c.profilePhotoRevision)
             }
         },
         actions = {
@@ -578,26 +580,22 @@ fun Detail(c: AppController, p: Platform, id: String) {
             }
         },
     ) {
-        // Identity block (X profile): name, handle, origin line, inline stats.
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(w.name, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 29.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, letterSpacing = (-0.3).sp)
-            Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 15.sp, maxLines = 1)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Ic.KEY, C.dim, 15.dp); Spacer(Modifier.width(6.dp))
-            Text(originTxt, color = C.dim, fontSize = 14.sp, lineHeight = 19.sp)
-        }
-        if (v != null && !c.hideBalance) {
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                @Composable fun stat(value: String, label: String) = Row(verticalAlignment = Alignment.Bottom) {
-                    Text(value, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Spacer(Modifier.width(5.dp)); Text(label, color = C.dim, fontSize = 15.sp, maxLines = 1)
-                }
-                (v.total ?: v.lamports)?.let { stat(Compact.sol(it, Compact.enabled), tr("total", "总计", "कुल", "total", "إجمالي", "total", "মোট", "no total", "total", "کل")) }
-                val nTok = (c.chain.tokens as? com.lockwallet.app.Loadable.Ready)?.value?.size
-                if (nTok != null) stat(nTok.toString(), "tokens")
+            // Origin line + inline stats (X profile), first in the list under the header (never behind the collapsed bar).
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Ic.KEY, C.dim, 15.dp); Spacer(Modifier.width(6.dp))
+                Text(originTxt, color = C.dim, fontSize = 14.sp, lineHeight = 19.sp)
             }
-        }
+            if (v != null && !c.hideBalance) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    @Composable fun stat(value: String, label: String) = Row(verticalAlignment = Alignment.Bottom) {
+                        NumberText(value, C.text, 15.sp, FontWeight.Bold, Modifier.widthIn(max = 220.dp), align = TextAlign.Start)
+                        Spacer(Modifier.width(5.dp)); Text(label, color = C.dim, fontSize = 15.sp, maxLines = 1)
+                    }
+                    (v.total ?: v.lamports)?.let { stat(Compact.sol(it, Compact.enabled), tr("total", "总计", "कुल", "total", "إجمالي", "total", "মোট", "no total", "total", "کل")) }
+                    val nTok = (c.chain.tokens as? com.lockwallet.app.Loadable.Ready)?.value?.size
+                    if (nTok != null) stat(nTok.toString(), "tokens")
+                }
+            }
 
         if (photoPreview != null) {
             Card(padding = 14.dp) {

@@ -276,9 +276,10 @@ fun BalanceHero(
             verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             if (!hidden && state.change != null) ChangePill(state.change, labels.period, onChangeInfo)
             if (secondary != null) {
-                Text(secondary, color = C.dim, fontSize = HeroMetrics.Meta, fontWeight = FontWeight.Medium,
-                    style = heroTextStyle(HeroMetrics.Meta, FontWeight.Medium).copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
-                    modifier = Modifier.testTag("sol-line"))
+                // A billion-sized amount is one long token: it steps down to fit instead of breaking mid-number.
+                com.lockwallet.app.ui.WordSafeText(secondary,
+                    heroTextStyle(HeroMetrics.Meta, FontWeight.Medium, C.dim).copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                    Modifier.testTag("sol-line"))
             }
             if (state.stale && !hidden && shown != null) {
                 Text(labels.staleQuote, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium,

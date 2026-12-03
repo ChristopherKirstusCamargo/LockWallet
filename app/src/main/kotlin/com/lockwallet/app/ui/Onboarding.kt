@@ -374,7 +374,8 @@ private fun PinLengthOption(length: Int, selected: Boolean, modifier: Modifier =
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("$length dígitos", color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            // "8\u00A0dígitos" keeps the number with its word; WordSafeText shrinks rather than split "dígi/tos".
+            WordSafeText("$length\u00A0dígitos", androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold))
             Text(
                 when (length) {
                     6 -> "Compatibilidade"
@@ -382,7 +383,7 @@ private fun PinLengthOption(length: Int, selected: Boolean, modifier: Modifier =
                     10 -> "Mais longo"
                     else -> "Máximo"
                 },
-                color = C.dim, fontSize = 12.sp, maxLines = 1,
+                color = C.dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
         if (selected) Icon(Ic.CHECK, size = 18.dp)

@@ -61,6 +61,7 @@ import com.lockwallet.app.ui.C
 import com.lockwallet.app.ui.pressable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.launch
 
 /**
@@ -216,7 +217,12 @@ fun ProfileHeader(
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = HeroMetrics.Gutter).padding(top = 4.dp, bottom = 12.dp)) {
+            // Name and handle hand over to the bar: they fade out as the header collapses and leave the semantics tree
+            // once the bar title takes over (≥ 50 %), so the name is never drawn or read twice, one under the other.
+            val nameAlpha = (1f - progress / 0.5f).coerceIn(0f, 1f)
+            Column(Modifier.fillMaxWidth().padding(horizontal = HeroMetrics.Gutter).padding(top = 4.dp, bottom = 12.dp)
+                .graphicsLayer { alpha = nameAlpha }
+                .then(if (progress >= 0.5f) Modifier.clearAndSetSemantics { } else Modifier)) {
                 // One line: steps down to 15 sp before it would wrap, so the header stays compact at any font scale.
                 androidx.compose.foundation.text.BasicText(name, Modifier.testTag("profile-name"),
                     style = androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold),

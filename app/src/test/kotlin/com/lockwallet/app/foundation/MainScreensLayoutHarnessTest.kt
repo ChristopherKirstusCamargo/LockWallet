@@ -120,7 +120,10 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         settle(2, 60)
         val root = rule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
         val frame = rule.onNodeWithTag("lw-frame").getBoundsInRoot()
-        problems += LayoutAudit.audit(root, "$label $name", windowHeightPx = with(rule.density) { frame.bottom.toPx() })
+        // Header content that has collapsed under the opaque profile bar is not visible (same rule as FoundationShotsTest).
+        val bar = runCatching { rule.onNodeWithTag("collapsing-bar").fetchSemanticsNode().boundsInRoot.bottom }.getOrNull()
+        problems += LayoutAudit.audit(root, "$label $name", windowHeightPx = with(rule.density) { frame.bottom.toPx() },
+            covered = bar?.let { LayoutAudit.Covered("collapsing-header", it) })
         val dir = shots ?: return
         lateinit var bmp: android.graphics.Bitmap
         rule.runOnUiThread {
@@ -220,8 +223,8 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         System.getenv("LW_LAYOUT_BASELINE_WRITE")?.takeIf { it.isNotBlank() }?.let { dir ->
             File(dir).mkdirs(); File(dir, "$label.txt").writeText(found.joinToString("\n", postfix = if (found.isEmpty()) "" else "\n"))
         }
-        // Ratchet: problems already present on the pre-redesign screens are listed in layout-baseline.txt (target:
-        // empty). Anything new fails; anything fixed simply disappears from the report.
+        // Ratchet: layout-baseline.txt listed ~200 problems of the pre-redesign screens; after the R4 redesign it is EMPTY,
+        // so any clipping, overlap, cut number or mid-word split on these 26 configurations now fails the build.
         val baseline = javaClass.getResourceAsStream("/foundation/layout-baseline.txt")?.bufferedReader()?.readLines()?.toSet() ?: emptySet()
         val fresh = found.filter { it !in baseline }
         assertTrue("New layout problems at $label (not in the baseline):\n" + fresh.joinToString("\n"), fresh.isEmpty())

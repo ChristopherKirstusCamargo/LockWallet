@@ -128,8 +128,9 @@ private fun StakeRow(c: AppController, v: StakeView, onClick: () -> Unit) {
                 color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(S.lifecycle(v.lifecycle), color = C.dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             v.lastReward?.let {
-                NumberText(if (c.hideBalance) "••••" else "${Compact.gainSol(it.amount, Compact.enabled)} na última época", C.dim, 12.sp, FontWeight.Normal,
-                    align = androidx.compose.ui.text.style.TextAlign.Start)
+                // Wraps between words at large fonts (the amount itself is one non-breaking token).
+                WordSafeText(if (c.hideBalance) "••••" else "${Compact.gainSol(it.amount, Compact.enabled).replace(' ', '\u00A0')} na última época",
+                    androidx.compose.ui.text.TextStyle(color = C.dim, fontSize = 12.sp))
             }
         }
         NumberText(if (c.hideBalance) "••••" else Compact.sol(v.lamports, Compact.enabled), C.text, 15.sp, FontWeight.SemiBold,

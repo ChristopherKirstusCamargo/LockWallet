@@ -123,6 +123,27 @@ abstract class DesignTourBase(private val label: String, private val huge: Boole
         walk(root)
     }
 
+    /** Scrolled to the end, the last line of the home list must rest above the floating dock, never under it. */
+    private fun assertListClearsDock(name: String) {
+        repeat(6) { rule.onRoot().performTouchInput { swipeUp() }; settle(3) }
+        shot(name)
+        val root = rule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        val tabs = mutableListOf<androidx.compose.ui.geometry.Rect>()
+        val texts = mutableListOf<androidx.compose.ui.geometry.Rect>()
+        fun walk(n: SemanticsNode, inTab: Boolean) {
+            val tag = n.config.getOrNull(SemanticsProperties.TestTag)
+            val tab = inTab || (tag?.startsWith("tab-") == true)
+            if (tag?.startsWith("tab-") == true) tabs += n.boundsInRoot
+            if (!tab && n.config.getOrNull(SemanticsProperties.Text) != null && n.boundsInRoot.height > 0f) texts += n.boundsInRoot
+            n.children.forEach { walk(it, tab) }
+        }
+        walk(root, false)
+        if (tabs.isEmpty()) return
+        val dockTop = tabs.minOf { it.top }
+        val lowest = texts.filter { it.top < root.boundsInRoot.bottom }.maxOfOrNull { it.bottom } ?: return
+        if (lowest > dockTop + 1f) problems += "$name: list ends under the dock (${lowest.toInt()} > ${dockTop.toInt()})"
+    }
+
     private fun shot(name: String) {
         settle(2, 60)
         checkLayout(name)
@@ -198,6 +219,7 @@ abstract class DesignTourBase(private val label: String, private val huge: Boole
         settle(12)
         shot("10-home")
         scrolled("10b-home-scrolled")
+        assertListClearsDock("10c-home-end")
         onUi { c.homeSegment = 1 }; settle(); shot("11-home-activity")
         onUi { c.homeSegment = 0; c.toggleBalanceUnit() }; settle(); shot("12-home-sol")
         onUi { c.toggleBalanceUnit(); c.setHideBalancePref(true) }; settle(); shot("13-home-hidden")

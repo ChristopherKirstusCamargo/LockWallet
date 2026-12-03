@@ -137,15 +137,15 @@ object Motion {
     val Decelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     private fun <T> sp(d: Float, k: Float): FiniteAnimationSpec<T> = if (enabled) androidx.compose.animation.core.spring(dampingRatio = d, stiffness = k) else snap()
     fun <T> spring(dampingRatio: Float, stiffness: Float): FiniteAnimationSpec<T> = sp(dampingRatio, stiffness)
-    fun <T> soft(): FiniteAnimationSpec<T> = sp(0.90f, 310f)
-    fun <T> smooth(): FiniteAnimationSpec<T> = sp(0.94f, 270f)
+    fun <T> soft(): FiniteAnimationSpec<T> = sp(1f, 520f)   // = LwMotion.content: content never bounces
+    fun <T> smooth(): FiniteAnimationSpec<T> = sp(1f, 380f)  // = LwMotion.settle
     fun <T> digit(): FiniteAnimationSpec<T> = sp(0.84f, 320f)
-    fun <T> bouncy(): FiniteAnimationSpec<T> = sp(0.70f, 400f)
+    fun <T> bouncy(): FiniteAnimationSpec<T> = sp(0.82f, 600f) // = LwMotion.chrome: small chrome only
     fun <T> snappy(): FiniteAnimationSpec<T> = sp(0.92f, Spring.StiffnessMediumLow)
     fun <T> gentle(): FiniteAnimationSpec<T> = sp(1f, 220f)
     fun <T> fade(ms: Int = 240): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = Emphasized) else snap()
-    val slide: FiniteAnimationSpec<IntOffset> get() = sp(0.92f, 300f)
-    val sheet: FiniteAnimationSpec<IntOffset> get() = sp(0.88f, 280f)
+    val slide: FiniteAnimationSpec<IntOffset> get() = sp(1f, 520f)
+    val sheet: FiniteAnimationSpec<IntOffset> get() = sp(1f, 380f)
 }
 
 /** Spacing scale (4-pt grid). */

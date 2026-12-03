@@ -90,7 +90,8 @@ object Compact {
     fun fiat(v: BigDecimal, f: Fiat, compact: Boolean = true): String {
         if (v.signum() != 0 && v.abs() < CENT) return (if (v.signum() < 0) "−" else "") + "<" + NBSP + fiatPrefix(f) + decimal(CENT)
         val s = if (compact) short(v) else null
-        if (s == null) return exactFiat(v, f)
+        // Display rule: two decimals, TRUNCATED (never shows more than is held): R$ 10,419 → "R$ 10,41", not "10,42".
+        if (s == null) return exactFiat(v.setScale(2, RoundingMode.DOWN), f)
         return if (s.startsWith("−")) "−" + fiatPrefix(f) + s.drop(1) else fiatPrefix(f) + s
     }
 

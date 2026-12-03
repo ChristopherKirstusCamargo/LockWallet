@@ -176,13 +176,11 @@ fun MainScreen(c: AppController, p: Platform) {
     LaunchedEffect(Unit) { while (isActive) { delay(1000); c.tickPrice() } }
     val gutter = Space.gutter()
     val backdrop = remember { Backdrop() }
-    val rtlSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
             AnimatedContent(c.tab, transitionSpec = {
-                val dir = (if (targetState.ordinal > initialState.ordinal) 1 else -1) * rtlSign
-                (slideInHorizontally(Motion.slide) { dir * it / 8 } + fadeIn(Motion.fade(260))) togetherWith
-                    (slideOutHorizontally(Motion.slide) { -dir * it / 8 } + fadeOut(Motion.fade(150)))
+                // Tabs cross-fade in place (X / Phantom): no lateral movement.
+                com.lockwallet.app.ui.foundation.LwMotion.tab()
             }, label = "tab") { tab ->
                 val refreshAction: (suspend () -> Unit)? = if (tab == Tab.HOME && c.chain.wallet() != null) {
                     {
@@ -321,10 +319,8 @@ private fun HomeTab(c: AppController, p: Platform) {
         ChipTabs(listOf(segTokens, segActivity), c.homeSegment, Modifier.weight(1f), segTags = listOf("Tokens", "Atividade")) { c.homeSegment = it }
         HelpIcon(if (c.homeSegment == 0) Help.TOKENS else Help.TX_STATUS, 18.dp)
     }
-    val rtlSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(c.homeSegment, transitionSpec = {
-        val d = (if (targetState > initialState) 1 else -1) * rtlSign
-        (slideInHorizontally(Motion.slide) { d * it / 4 } + fadeIn()) togetherWith (slideOutHorizontally(Motion.slide) { -d * it / 4 } + fadeOut()) using SizeTransform(clip = false)
+        com.lockwallet.app.ui.foundation.LwMotion.tab() using SizeTransform(clip = false)
     }, label = "seg") { seg ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (seg == 0) Assets(c) else ActivityList(c, p)
@@ -460,111 +456,21 @@ private fun BalanceHeader(c: AppController) {
     val hidden = c.hideBalance
     val loading = v.lamports == null && c.chain.balance !is Loadable.Failed
     val solAmount = (v.total ?: v.lamports)?.let { Amounts.toDecimal(it, 9) }
-    val canToggle = !hidden && v.value != null && v.fiat != null
-    val haptic = LocalHaptics.current
-    val curCode = v.fiat?.name ?: tr("currency", "货币", "मुद्रा", "moneda", "عملة", "devise", "মুদ্রা", "moeda", "mata uang", "کرنسی")
-    val unitLabel = if (c.balanceInSol) tr("View in $curCode", "按 $curCode 查看", "$curCode में देखें", "Ver en $curCode", "عرض بـ $curCode", "Voir en $curCode", "$curCode-এ দেখুন", "Ver em $curCode", "Lihat dalam $curCode", "$curCode میں دیکھیں")
-    else tr("View in SOL", "按 SOL 查看", "SOL में देखें", "Ver en SOL", "عرض بـ SOL", "Voir en SOL", "SOL-এ দেখুন", "Ver em SOL", "Lihat dalam SOL", "SOL میں دیکھیں")
-    val hideLabel = if (hidden) tr("Show balance", "显示余额", "बैलेंस दिखाएँ", "Mostrar saldo", "إظهار الرصيد", "Afficher le solde", "ব্যালেন্স দেখান", "Mostrar saldo", "Tampilkan saldo", "بیلنس دکھائیں")
-    else tr("Hide balance", "隐藏余额", "बैलेंस छिपाएँ", "Ocultar saldo", "إخفاء الرصيد", "Masquer le solde", "ব্যালেন্স লুকান", "Ocultar saldo", "Sembunyikan saldo", "بیلنس چھپائیں")
     val exact = when {
         c.balanceInSol || v.value == null || v.fiat == null -> (v.total ?: v.lamports)?.let { Compact.exactSol(it) }
         else -> Compact.exactFiat(v.value, v.fiat)
     }
-    val exactNow by rememberUpdatedState(exact)
-    var showExact by remember { mutableStateOf(false) }
-    LaunchedEffect(showExact) { if (showExact) { delay(4_000); showExact = false } }
-
-    val hiddenDesc = tr("Hidden balance", "余额已隐藏", "बैलेंस छिपा हुआ", "Saldo oculto", "الرصيد مخفي", "Solde masqué", "ব্যালেন্স লুকানো", "Saldo oculto", "Saldo disembunyikan", "بیلنس پوشیدہ")
-    val unavailWord = tr("unavailable", "不可用", "अनुपलब्ध", "no disponible", "غير متاح", "indisponible", "অনুপলব্ধ", "indisponível", "tidak tersedia", "غیر دستیاب")
-    val balPrefix = tr("Balance: ", "余额：", "शेष: ", "Saldo: ", "الرصيد: ", "Solde : ", "ব্যালেন্স: ", "Saldo: ", "Saldo: ", "بیلنس: ")
-
-    // Balance anchored to the page grid (Phantom 2025 / Ave): caption, the number left-aligned on the gutter right under
-    // the identity row, then the 24 h line. It never floats centred in empty space and always fits the width.
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(tr("Total balance", "总余额", "कुल शेष", "Saldo total", "الرصيد الإجمالي", "Solde total", "মোট ব্যালেন্স", "Saldo total", "Saldo total", "کل بیلنس"), color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .pointerInput(canToggle, hidden) {
-                    var lastUp = 0L
-                    var lastToggledUnit = false
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var longPressed = false
-                        val up = try {
-                            withTimeout(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }
-                        } catch (_: PointerEventTimeoutCancellationException) { longPressed = true; null }
-                        if (longPressed) {
-                            if (!hidden && exactNow != null) { haptic(Haptic.PRESS); showExact = true }
-                            waitForUpOrCancellation()?.consume(); lastUp = 0L
-                            return@awaitEachGesture
-                        }
-                        if (up == null) return@awaitEachGesture
-                        up.consume()
-                        val t = up.uptimeMillis
-                        if (lastUp != 0L && t - lastUp <= viewConfiguration.doubleTapTimeoutMillis) {
-                            if (lastToggledUnit) c.toggleBalanceUnit()
-                            haptic(Haptic.CONFIRM); c.setHideBalancePref(!c.hideBalance)
-                            lastUp = 0L; lastToggledUnit = false
-                        } else {
-                            lastToggledUnit = canToggle && !c.hideBalance
-                            if (lastToggledUnit) { haptic(Haptic.TICK); c.toggleBalanceUnit() }
-                            lastUp = t
-                        }
-                    }
-                }
-                .semantics {
-                    contentDescription = if (hidden) hiddenDesc else balPrefix + (exact ?: unavailWord)
-                    customActions = buildList {
-                        if (canToggle) add(CustomAccessibilityAction(unitLabel) { c.toggleBalanceUnit(); true })
-                        add(CustomAccessibilityAction(hideLabel) { c.setHideBalancePref(!hidden); true })
-                    }
-                }
-                .padding(vertical = 2.dp)
-                .testTag("price"),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val heroMode = when {
-                loading -> "loading"
-                hidden -> "hidden"
-                c.balanceInSol && solAmount != null -> "value"
-                !c.balanceInSol && ((v.value != null && v.fiat != null) || (v.total ?: v.lamports) != null) -> "value"
-                else -> "empty"
-            }
-            val heroText = when {
-                c.balanceInSol -> solAmount?.let { formatSolEquivalent(it) }
-                v.value != null && v.fiat != null -> formatFiat(v.value, v.fiat)
-                (v.total ?: v.lamports) != null -> Compact.sol(v.total ?: v.lamports!!, Compact.enabled)
-                else -> null
-            }
-            val heroSp = when {
-                c.balanceInSol -> HERO_SIZE - 2
-                v.value != null && v.fiat != null -> HERO_SIZE
-                else -> HERO_SIZE - 4
-            }
-            AnimatedContent(
-                targetState = heroMode,
-                transitionSpec = {
-                    (fadeIn(Motion.fade(220)) + scaleIn(Motion.smooth(), initialScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f))) togetherWith
-                        (fadeOut(Motion.fade(140)) + scaleOut(Motion.smooth(), targetScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)))
-                },
-                contentAlignment = Alignment.CenterStart,
-                label = "heroMode",
-            ) { mode ->
-                when (mode) {
-                    "loading" -> Skeleton(Modifier.fillMaxWidth(0.62f).height(48.dp), RoundedCornerShape(14.dp))
-                    "hidden" -> Text("••••••", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    "value" -> AnimatedNumber(heroText ?: "—", heroSp, weight = FontWeight.Bold, align = Alignment.CenterStart)
-                    else -> Text("—", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+    val heroText = when {
+        c.balanceInSol -> solAmount?.let { formatSolEquivalent(it) }
+        v.value != null && v.fiat != null -> com.lockwallet.app.ui.foundation.HeroFormat.fiat(v.value, v.fiat)
+        (v.total ?: v.lamports) != null -> Compact.sol(v.total ?: v.lamports!!, Compact.enabled)
+        else -> null
+    }
         val quoteOff = tr("Live quote off", "实时行情已关闭", "लाइव भाव बंद", "Cotización desactivada", "السعر المباشر متوقف", "Cours désactivé", "লাইভ দর বন্ধ", "Cotação desligada", "Harga langsung mati", "لائیو قیمت بند")
         val quoteUnavail = tr("Quote unavailable", "行情不可用", "भाव अनुपलब्ध", "Cotización no disponible", "السعر غير متاح", "Cours indisponible", "দর পাওয়া যায়নি", "Cotação indisponível", "Harga tidak tersedia", "قیمت دستیاب نہیں")
         val balUnavail = tr("Balance unavailable", "余额不可用", "शेष अनुपलब्ध", "Saldo no disponible", "الرصيد غير متاح", "Solde indisponible", "ব্যালেন্স পাওয়া যায়নি", "Saldo indisponível", "Saldo tidak tersedia", "بیلنس دستیاب نہیں")
         val secondaryLine = when {
-            hidden -> tr("Double-tap to reveal", "双击显示余额", "दिखाने के लिए दो बार टैप करें", "Toca dos veces para mostrar", "انقر مرتين للإظهار", "Touchez deux fois pour afficher", "দেখতে দুবার ট্যাপ করুন", "Toque duas vezes para mostrar", "Ketuk dua kali untuk menampilkan", "دکھانے کے لیے ڈبل ٹیپ کریں")
-            showExact && exact != null -> exact
+            hidden -> null
             c.balanceInSol && v.stale -> tr("Stale quote", "行情未更新", "पुराना भाव", "Cotización atrasada", "سعر قديم", "Cours ancien", "পুরনো দর", "Cotação desatualizada", "Harga belum diperbarui", "پرانی قیمت")
             c.balanceInSol && v.value != null && v.fiat != null -> formatFiat(v.value, v.fiat)
             c.balanceInSol && !c.priceEnabled -> quoteOff
@@ -576,24 +482,31 @@ private fun BalanceHeader(c: AppController) {
             c.chain.balance is Loadable.Failed -> balUnavail
             else -> tr("Loading…", "加载中…", "लोड हो रहा है…", "Cargando…", "جارٍ التحميل…", "Chargement…", "লোড হচ্ছে…", "Carregando…", "Memuat…", "لوڈ ہو رہا ہے…")
         }
-        // The 24 h change wraps under the SOL line on narrow phones / big fonts; a huge SOL line shrinks, never cuts.
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically) {
-            NumberText(secondaryLine, C.dim, 15.sp, FontWeight.Medium, Modifier.testTag("sol-line"), align = TextAlign.Start)
-            if (!hidden && v.change != null) {
-                val pctZero = v.change.multiply(BigDecimal(100)).setScale(2, RoundingMode.HALF_EVEN).signum() == 0
-                val col by animateColorAsState(if (pctZero) C.dim else if (v.change.signum() > 0) C.up else C.down, Motion.soft(), label = "chg")
-                val sheets = LocalSheets.current
-                Text(formatPct(v.change) + " 24 h", color = col, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).pressable(haptic = Haptic.TICK) { sheets.show { HelpBody(Help.CHANGE_24H) } }.testTag("price-24h"))
-            }
-            if (v.stale && !hidden && v.value != null) {
-                Chip(tr("stale quote", "行情延迟", "पुराना भाव", "cotización atrasada", "سعر متأخر", "cours retardé", "বিলম্বিত দর", "cotação atrasada", "harga tertunda", "تاخیر شدہ قیمت"), icon = Ic.CLOCK)
-            }
-        }
-        if (!hidden && v.lamports != null && ((v.staked ?: 0L) > 0L || (v.staked == null && c.chain.stakes is Loadable.Failed))) {
-            SpacerH(8.dp); BalanceBreakdown(v)
-        }
+    val heroValue = when {
+        hidden -> com.lockwallet.app.ui.foundation.HeroValue.Hidden
+        loading -> com.lockwallet.app.ui.foundation.HeroValue.Loading
+        heroText != null -> com.lockwallet.app.ui.foundation.HeroValue.Shown(heroText, exact)
+        else -> com.lockwallet.app.ui.foundation.HeroValue.Unavailable
+    }
+    val sheets = LocalSheets.current
+    // R4 foundation hero: anchored left on the gutter under the identity row, reserved number line (nothing jumps),
+    // auto-fit number that never wraps or cuts, closed by a hairline. Tap = SOL/fiat, double tap = hide, long press = exact.
+    com.lockwallet.app.ui.foundation.BalanceHero(
+        state = com.lockwallet.app.ui.foundation.BalanceHeroState(
+            value = heroValue,
+            unit = if (c.balanceInSol) com.lockwallet.app.ui.foundation.HeroUnit.SOL else com.lockwallet.app.ui.foundation.HeroUnit.FIAT,
+            fiatCode = if (v.value != null && v.fiat != null) v.fiat.name else null,
+            secondary = secondaryLine,
+            change = v.change?.let { com.lockwallet.app.ui.foundation.HeroChange(it) },
+            stale = v.stale,
+        ),
+        onToggleUnit = { c.toggleBalanceUnit() },
+        onToggleHidden = { c.setHideBalancePref(!c.hideBalance) },
+        modifier = Modifier.padding(top = 10.dp),
+        onChangeInfo = { sheets.show { HelpBody(Help.CHANGE_24H) } },
+    )
+    if (!hidden && v.lamports != null && ((v.staked ?: 0L) > 0L || (v.staked == null && c.chain.stakes is Loadable.Failed))) {
+        BalanceBreakdown(v)
     }
 }
 
@@ -623,22 +536,9 @@ private fun HomeAction(
         ) {
             Icon(ic, if (accented) C.bg else C.text, 23.dp)
         }
-        BasicText(
-            label,
-            modifier = Modifier.fillMaxWidth(),
-            style = TextStyle(
-                color = C.text,
-                fontSize = 12.5.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            ),
-            // A one-word label never wraps mid-word ("Receb/er"); it shrinks instead. Two words may take two lines.
-            maxLines = if (label.trim().contains(' ')) 2 else 1,
-            softWrap = label.trim().contains(' '),
-            overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.5.sp, stepSize = 0.5.sp),
-        )
+        // Words never split ("Light/ning"): a word wider than the column shrinks the label; two words may wrap.
+        WordSafeText(label, TextStyle(color = C.text, fontSize = 12.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+            Modifier.fillMaxWidth(), maxLines = 2)
     }
 }
 
@@ -732,16 +632,19 @@ fun ChipTabs(options: List<String>, selected: Int, modifier: Modifier = Modifier
     val x by androidx.compose.animation.core.animateIntAsState(target.first, Motion.spring(0.82f, 480f), label = "chipX")
     val w by androidx.compose.animation.core.animateIntAsState(target.second, Motion.spring(0.82f, 480f), label = "chipW")
     val density = androidx.compose.ui.platform.LocalDensity.current
+    var rowH by remember { mutableIntStateOf(0) }
     Box(modifier) {
-        if (w > 0) Box(Modifier.offset { IntOffset(x, 0) }.width(with(density) { w.toDp() }).height(36.dp).clip(CircleShape).background(C.text))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Chips grow with the font scale (never a fixed 36 dp that clips "Tokens" at 200 %); the indicator follows.
+        if (w > 0 && rowH > 0) Box(Modifier.offset { IntOffset(x, 0) }.width(with(density) { w.toDp() }).height(with(density) { rowH.toDp() }).clip(CircleShape).background(C.text))
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min).onGloballyPositioned { rowH = it.size.height },
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, o ->
                 val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fade(200), label = "chipc")
                 val tag = segTags?.getOrNull(i) ?: o
-                Box(Modifier.height(36.dp).clip(CircleShape)
+                Box(Modifier.fillMaxHeight().heightIn(min = 36.dp).clip(CircleShape)
                     .then(if (i == selected) Modifier else Modifier.border(1.dp, C.hairline, CircleShape))
                     .onGloballyPositioned { lc -> val px = lc.positionInParent().x.toInt(); val e = px to lc.size.width; if (bounds.getOrNull(i) != e && i < bounds.size) bounds[i] = e }
-                    .pressable(haptic = Haptic.TICK) { onSelect(i) }.padding(horizontal = 16.dp).testTag("seg-$tag"), contentAlignment = Alignment.Center) {
+                    .pressable(haptic = Haptic.TICK) { onSelect(i) }.padding(horizontal = 16.dp, vertical = 6.dp).testTag("seg-$tag"), contentAlignment = Alignment.Center) {
                     Text(o, color = col, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }

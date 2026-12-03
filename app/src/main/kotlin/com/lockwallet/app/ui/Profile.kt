@@ -46,64 +46,44 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 
 /** Height of the profile banner below the status bar. Kept short so the profile never eats half the screen. */
-private val BANNER = 112.dp
-private val AVATAR_RING = 4.dp
-/** How far the avatar sinks into the banner (half of an 84 dp avatar plus its ring). */
-private val OVERLAP = 46.dp
+private val BANNER = 104.dp
 
 /**
- * X-style profile: a short banner (the user's own photo, blurred and dimmed; otherwise a soft monochrome wash), the
- * avatar sitting on its lower edge with a ring of canvas colour, round actions on the right, then the content. The
- * banner scrolls away with a light parallax and a slim glass bar with the name fades in — nothing slides over the
- * content and nothing animates across the screen.
+ * X-style profile on the R4 foundation [com.lockwallet.app.ui.foundation.CollapsingHeaderScaffold]: a short banner
+ * (the user's own photo, blurred and dimmed; otherwise a quiet monochrome wash), the avatar resting on its lower edge,
+ * round actions on the right, then name, handle and [extra]. Scrolling first collapses the header into a slim bar
+ * (back + name); the content always starts below the header, so nothing ever slides over it or across the screen.
  */
 @Composable
 fun ProfileScaffold(
     title: String,
+    handle: String?,
     onBack: () -> Unit,
     photoPath: String?,
     photoRevision: Int,
     avatar: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
+    extra: @Composable ColumnScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler { onBack() }
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val gutter = Space.gutter()
-    val collapsePx = with(density) { (BANNER - 8.dp).toPx() }
-    val progress = (scroll.value / collapsePx).coerceIn(0f, 1f)
-    val bar by animateFloatAsState(if (progress >= 0.98f) 1f else 0f, Motion.fade(180), label = "profileBar")
-    Box(Modifier.fillMaxSize().imePadding()) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 28.dp)) {
-            Box(Modifier.fillMaxWidth().height(top + BANNER).clip(androidx.compose.ui.graphics.RectangleShape)
-                .graphicsLayer { translationY = scroll.value * 0.45f; alpha = 1f - progress * 0.6f }) {
-                ProfileBanner(photoPath, photoRevision)
-            }
-            // Avatar row: drawn OVERLAP higher than its slot, so it straddles the banner edge without leaving a gap.
-            val overlapPx = with(density) { OVERLAP.roundToPx() }
-            Row(Modifier.fillMaxWidth().padding(horizontal = gutter).layout { m, cs ->
-                val pl = m.measure(cs)
-                layout(pl.width, (pl.height - overlapPx).coerceAtLeast(0)) { pl.place(0, -overlapPx) }
-            }, verticalAlignment = Alignment.Bottom) {
-                Box(Modifier.clip(CircleShape).background(C.bg).padding(AVATAR_RING)) { avatar() }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
-        }
-        // Fixed top bar: back stays reachable; the name joins it on a glass strip once the banner has scrolled away.
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f }.then(if (bar > 0f) Modifier.background(C.bg.copy(alpha = 0.86f * bar)) else Modifier)
-            .padding(top = top).heightIn(min = 56.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    com.lockwallet.app.ui.foundation.CollapsingHeaderScaffold(
+        modifier = Modifier.imePadding(),
+        header = { progress ->
+            com.lockwallet.app.ui.foundation.ProfileHeader(
+                progress = progress, name = title, handle = handle, bannerHeight = BANNER, avatarSize = 72.dp,
+                banner = { ProfileBanner(photoPath, photoRevision) }, avatar = avatar, actions = actions, extra = extra,
+            )
+        },
+        bar = { progress ->
+            com.lockwallet.app.ui.foundation.CollapsingBar(progress, title, navigation = {
                 CircleButton(Ic.BACK, S.BACK, size = 40.dp, tag = "back", onClick = onBack)
-                Spacer(Modifier.width(12.dp))
-                Text(title, color = C.text.copy(alpha = bar), fontSize = Type.bar, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f))
-            }
-            if (bar > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(C.hairline.copy(alpha = bar)))
-        }
+            })
+        },
+    ) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = gutter).padding(top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
     }
 }
 

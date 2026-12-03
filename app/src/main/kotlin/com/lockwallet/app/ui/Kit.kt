@@ -119,6 +119,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -254,7 +255,8 @@ private fun HelpPart(h: String, b: String) = Column(verticalArrangement = Arrang
     Text(text, color = color, fontSize = Type.label, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp, modifier = modifier)
 
 @Composable fun Body(text: String, color: Color = C.dim, modifier: Modifier = Modifier, align: TextAlign? = null) =
-    Text(text, color = color, fontSize = Type.bodySmall, lineHeight = 22.sp, modifier = modifier, textAlign = align)
+    Text(text, color = color, fontSize = Type.bodySmall, lineHeight = 22.sp, modifier = modifier, textAlign = align,
+        style = TextStyle(lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None)))
 
 /** Page title: compact on narrow phones and with large fonts so it never needs more than two lines. */
 @Composable fun Title(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) {
@@ -507,12 +509,9 @@ fun TopBar(title: String, onBack: (() -> Unit)?, help: HelpTopic? = null, action
         if (onBack != null) CircleButton(Ic.BACK, S.BACK, size = 40.dp, tag = "back", onClick = onBack) else Spacer(Modifier.width(4.dp))
         Spacer(Modifier.width(10.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            if (title.isNotEmpty()) androidx.compose.foundation.text.BasicText(
-                title, Modifier.weight(1f, fill = false).semantics { heading() },
-                style = TextStyle(color = C.text, fontSize = Type.bar, fontWeight = FontWeight.Bold, lineHeight = 23.sp, letterSpacing = (-0.2).sp),
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = Type.bar, stepSize = 0.5.sp),
-            )
+            if (title.isNotEmpty()) WordSafeText(title,
+                TextStyle(color = C.text, fontSize = Type.bar, fontWeight = FontWeight.Bold, lineHeight = 23.sp, letterSpacing = (-0.2).sp),
+                Modifier.weight(1f, fill = false).semantics { heading() }, maxLines = 2)
             if (help != null) { Spacer(Modifier.width(2.dp)); HelpIcon(help, 20.dp) }
         }
         actions()
@@ -534,26 +533,75 @@ fun Group(title: String? = null, help: HelpTopic? = null, content: @Composable C
 
 @Composable
 fun ListRow(title: String, icon: Ic? = null, subtitle: String? = null, value: String? = null, help: HelpTopic? = null, chevron: Boolean = true,
-            tag: String? = null, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
+            tag: String? = null, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) =
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val titleStyle = TextStyle(color = if (enabled) C.text else C.dim, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp)
+    val valueStyle = TextStyle(color = C.dim, fontSize = 15.sp)
+    // Narrow phone / big font: when the value beside the title would squeeze the title's longest word below 85 %,
+    // the value moves under the title instead (settings rows stay readable, words never split).
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = LocalDensity.current
+    val stacked = value != null && remember(title, value, constraints.maxWidth, density, icon != null, help != null, onClick != null && chevron && trailing == null) {
+        with(density) {
+            val longest = title.split(' ', '\n').filter { it.isNotEmpty() }.maxOfOrNull { measurer.measure(it, titleStyle, maxLines = 1, softWrap = false).size.width } ?: 0
+            val valW = minOf(measurer.measure(value, valueStyle, maxLines = 1, softWrap = false).size.width, 132.dp.roundToPx()) + 10.dp.roundToPx()
+            val fixed = 32.dp.roundToPx() + (if (icon != null) 38.dp.roundToPx() else 0) + (if (help != null) 20.dp.roundToPx() else 0) +
+                (if (onClick != null && chevron && trailing == null) 22.dp.roundToPx() else 0)
+            longest * 0.85f > constraints.maxWidth - fixed - valW
+        }
+    }
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.pressable(enabled, Haptic.TICK) { onClick() } else Modifier)
         .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, if (enabled) C.text else C.dim, 22.dp); Spacer(Modifier.width(16.dp)) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = if (enabled) C.text else C.dim, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, lineHeight = 21.sp,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                WordSafeText(title, titleStyle, Modifier.weight(1f, fill = false), maxLines = 3)
                 if (help != null) HelpIcon(help, 16.dp)
             }
+            if (stacked) Text(value!!, color = C.dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 13.5.sp, lineHeight = 18.sp)
         }
         // The title has priority: a long value shortens with an ellipsis instead of squeezing the title mid-word.
-        if (value != null) Text(value, color = C.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        if (value != null && !stacked) Text(value, style = valueStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 10.dp).widthIn(max = 132.dp))
         trailing?.let { Spacer(Modifier.width(10.dp)); it() }
         if (onClick != null && chevron && trailing == null) { Spacer(Modifier.width(6.dp)); Icon(Ic.CHEVRON, C.dim, 16.dp) }
     }
-}
+    }
+
+/**
+ * Text that wraps between words but never inside one: when the longest word is wider than the space (narrow phone,
+ * 200 % font, a long translation), the whole text steps down just enough for that word to fit ("Renomear", not
+ * "Renome/ar"). Down to 45 % of the (already font-scaled) size.
+ */
+@Composable
+fun WordSafeText(text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Ellipsis) =
+    BoxWithConstraints(modifier) {
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val maxPx = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val scale = remember(text, style, maxPx) {
+            val words = text.split(' ', '\n').filter { it.isNotEmpty() }
+            fun longestAt(f: Float): Int {
+                val st = if (f >= 1f) style else style.copy(fontSize = style.fontSize * f)
+                return words.maxOfOrNull { w -> measurer.measure(w, st, maxLines = 1, softWrap = false).size.width } ?: 0
+            }
+            // Glyph widths do not scale linearly (pixel rounding), so re-measure at the candidate size until it fits.
+            var f = 1f
+            repeat(6) {
+                val wpx = longestAt(f)
+                if (wpx <= maxPx || wpx == 0 || f <= 0.45f) return@remember f
+                f = (f * maxPx.toFloat() / wpx * 0.97f).coerceAtLeast(0.45f)
+            }
+            f
+        }
+        val st = if (scale >= 1f) style else style.copy(
+            fontSize = style.fontSize * scale,
+            lineHeight = if (style.lineHeight.isSpecified) style.lineHeight * scale else style.lineHeight,
+        )
+        // BasicText: exactly the measured style (Material Text would merge LocalTextStyle letter-spacing and draw wider).
+        androidx.compose.foundation.text.BasicText(text, style = st, maxLines = maxLines, overflow = overflow)
+    }
 
 /** Hairline that fades out at the right edge (softer than a hard rule). */
 @Composable fun Divider() {
@@ -598,8 +646,8 @@ fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = fa
         Box(Modifier.size(46.dp).clip(CircleShape).background(bubble), contentAlignment = Alignment.Center) { Icon(icon, if (selected) C.bg else C.text, 24.dp) }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = if (enabled) C.text else C.dim, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = C.dim, fontSize = 14.sp, lineHeight = 19.sp)
+            WordSafeText(title, TextStyle(color = if (enabled) C.text else C.dim, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
+            WordSafeText(subtitle, TextStyle(color = C.dim, fontSize = 14.sp, lineHeight = 19.sp))
         }
         if (help != null) HelpIcon(help, 18.dp) else Icon(Ic.CHEVRON, C.dim, 18.dp)
     }
@@ -636,7 +684,7 @@ fun Busy(text: String = S.WORKING) = Row(Modifier.fillMaxWidth().padding(vertica
 fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, tag: String? = null, mono: Boolean = false,
           keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, minLines: Int = 1, trailing: (@Composable () -> Unit)? = null) =
     OutlinedTextField(value, onChange, modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        label = { Text(label) }, singleLine = minLines == 1, minLines = minLines, shape = RoundedCornerShape(20.dp),
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = minLines == 1, minLines = minLines, shape = RoundedCornerShape(20.dp),
         textStyle = TextStyle(fontSize = 16.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, color = C.text),
         // Password keyboard type also tells IMEs not to learn/suggest (no Compose flag for IME_FLAG_NO_PERSONALIZED_LEARNING).
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
