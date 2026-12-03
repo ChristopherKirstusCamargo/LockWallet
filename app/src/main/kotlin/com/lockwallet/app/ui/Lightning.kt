@@ -73,7 +73,7 @@ private fun LightningFeeSelectorAndBreakdown(
         Modifier
             .fillMaxWidth()
             .then(if (groupTag != null) Modifier.testTag(groupTag) else Modifier)
-            .glass(RoundedCornerShape(18.dp))
+            .surface(RoundedCornerShape(18.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -530,7 +530,7 @@ fun LightningSendScreen(c: AppController) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(Modifier.size(64.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(64.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) {
                         Icon(Ic.BOLT, size = 28.dp)
                     }
                     Text(tr("No trusted addresses yet", "尚未添加可信地址", "कोई विश्वसनीय पता नहीं", "Ninguna dirección confiable", "لا توجد عناوين موثوقة", "Aucune adresse de confiance", "কোনো বিশ্বস্ত ঠিকানা নেই", "Nenhum endereço confiável", "Belum ada alamat tepercaya", "کوئی قابلِ اعتماد ایڈریس نہیں"), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)

@@ -163,8 +163,8 @@ fun Warning(c: AppController) = Screen(S.WARN_TITLE, onBack = { c.go(Screen.Leng
     Steps(1, 4)
     val icons = listOf(Ic.KEY, Ic.EYE_OFF, Ic.PERSON, Ic.FILE)
     S.WARN_POINTS.forEachIndexed { i, t ->
-        Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).glass(CircleShape), contentAlignment = Alignment.Center) { Icon(icons[i % icons.size], size = 20.dp) }
+        Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(20.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(icons[i % icons.size], size = 20.dp) }
             Spacer(Modifier.width(14.dp)); Text(t, color = C.text, fontSize = 15.sp, lineHeight = 21.sp)
         }
     }
@@ -199,7 +199,7 @@ fun Quiz(c: AppController) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(S.quizQuestion(q.position), color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 q.options.forEachIndexed { i, opt ->
-                    Row(Modifier.fillMaxWidth().glass(CircleShape).pressable {
+                    Row(Modifier.fillMaxWidth().surface(CircleShape, hi = true).pressable {
                         if (m.isWordAt(q.position, opt)) { h.value(Haptic.CONFIRM); if (st + 1 < d.quiz.size) step++ else c.quizPassed() }
                         else { step = 0; c.go(Screen.ShowPhrase); c.error = S.QUIZ_WRONG }
                     }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("quiz-opt-$i"), verticalAlignment = Alignment.CenterVertically) {
@@ -566,7 +566,7 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
                 if (bio && c.foreground) c.autoBiometric(purpose)
             }
             Column(
-                Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)).padding(horizontal = 14.dp, vertical = 16.dp),
+                Modifier.fillMaxWidth().surface(RoundedCornerShape(28.dp)).padding(horizontal = 14.dp, vertical = 16.dp),
             ) {
                 PinPad(
                     title,

@@ -35,7 +35,7 @@ import com.lockwallet.data.rpc.TokenHolding
  */
 @Composable
 fun TokenAvatar(label: String, size: Dp = 44.dp, modifier: Modifier = Modifier) =
-    Box(modifier.size(size).clip(CircleShape).background(C.glassStrong).glass(CircleShape), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(CircleShape).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) {
         Text(label.filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { "?" }, color = C.text, fontSize = (size.value * 0.34f).sp, fontWeight = FontWeight.Bold)
     }
 

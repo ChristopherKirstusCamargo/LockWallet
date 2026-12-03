@@ -70,6 +70,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -162,7 +166,7 @@ fun valuationOf(h: com.lockwallet.app.SolHoldings, fiat: Fiat?, price: BigDecima
     return Valuation(h.liquid, fiat, price, value, pc?.ratio, pc?.changeValue, stale, h.staked, h.total, h.lastEpochReward, liquidValue, h.total == null)
 }
 
-/** Main screen: tab content with elastic overscroll + Home pull-to-refresh, bottom pill navigation, side drawer. */
+/** Main screen: tab content with elastic overscroll + Home pull-to-refresh and the floating pill navigation. */
 @Composable
 fun MainScreen(c: AppController, p: Platform) {
     LaunchedEffect(c.foreground, c.priceEnabled) {
@@ -170,17 +174,15 @@ fun MainScreen(c: AppController, p: Platform) {
         while (isActive) { c.pollPrice(); delay(PriceService.POLL_INTERVAL_MS) }
     }
     LaunchedEffect(Unit) { while (isActive) { delay(1000); c.tickPrice() } }
-    var drawer by remember { mutableStateOf(false) }
-    val blur by animateDpAsState(if (drawer) Fx.backdrop else 0.dp, Motion.soft(), label = "blur")
     val gutter = Space.gutter()
     val backdrop = remember { Backdrop() }
     val rtlSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().softBlur(blur).backdropSource(backdrop)) {
+        Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
             AnimatedContent(c.tab, transitionSpec = {
                 val dir = (if (targetState.ordinal > initialState.ordinal) 1 else -1) * rtlSign
-                (slideInHorizontally(Motion.slide) { dir * it / 6 } + fadeIn(Motion.fade(280))) togetherWith
-                    (slideOutHorizontally(Motion.slide) { -dir * it / 6 } + fadeOut(Motion.fade(160)))
+                (slideInHorizontally(Motion.slide) { dir * it / 8 } + fadeIn(Motion.fade(260))) togetherWith
+                    (slideOutHorizontally(Motion.slide) { -dir * it / 8 } + fadeOut(Motion.fade(150)))
             }, label = "tab") { tab ->
                 val refreshAction: (suspend () -> Unit)? = if (tab == Tab.HOME && c.chain.wallet() != null) {
                     {
@@ -191,11 +193,11 @@ fun MainScreen(c: AppController, p: Platform) {
                 ElasticScrollBox(Modifier.fillMaxSize(), onRefresh = refreshAction) {
                     Column(
                         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = gutter)
-                            .padding(top = 8.dp, bottom = BOTTOM_CLEARANCE),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                            .padding(top = 6.dp, bottom = BOTTOM_CLEARANCE),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         when (tab) {
-                            Tab.HOME -> HomeTab(c, p) { drawer = true }
+                            Tab.HOME -> HomeTab(c, p)
                             Tab.STAKE -> StakeTab(c, p)
                             Tab.PRIVACY -> PrivacyTab(c)
                             Tab.SETTINGS -> SettingsTab(c, p)
@@ -205,146 +207,49 @@ fun MainScreen(c: AppController, p: Platform) {
             }
         }
         val fadeTo = C.bg
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(BOTTOM_CLEARANCE - 8.dp)
-            .background(Brush.verticalGradient(listOf(fadeTo.copy(alpha = 0f), fadeTo.copy(alpha = 0.30f), fadeTo.copy(alpha = 0.55f)))))
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 14.dp)) {
-            PillBar(c, Modifier.align(Alignment.BottomCenter).backdropPane(backdrop, "pill", 36.dp))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(BOTTOM_CLEARANCE)
+            .background(Brush.verticalGradient(listOf(fadeTo.copy(alpha = 0f), fadeTo.copy(alpha = 0.55f), fadeTo.copy(alpha = 0.85f)))))
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 12.dp)) {
+            PillBar(c, Modifier.align(Alignment.BottomCenter).backdropPane(backdrop, "pill", 33.dp))
         }
-        Drawer(c, drawer) { drawer = false }
     }
 }
 
 @Composable
 private fun PillBar(c: AppController, modifier: Modifier) {
     val screenW = LocalConfiguration.current.screenWidthDp.dp
-    val itemW = minOf(84.dp, (screenW - 32.dp - 12.dp) / Tab.entries.size)
+    val itemW = minOf(82.dp, (screenW - 32.dp - 12.dp) / Tab.entries.size)
     val idx = c.tab.ordinal
     var last by remember { mutableIntStateOf(idx) }
     val forward = idx >= last
     SideEffect { last = idx }
-    val start by animateDpAsState(itemW * idx, Motion.spring(0.8f, if (forward) 260f else 700f), label = "pillStart")
-    val end by animateDpAsState(itemW * (idx + 1), Motion.spring(0.8f, if (forward) 700f else 260f), label = "pillEnd")
-    Box(modifier.width(itemW * Tab.entries.size + 12.dp).height(72.dp).shadowSoft(RoundedCornerShape(36.dp)).glass(RoundedCornerShape(36.dp), strong = true).padding(6.dp)) {
-        Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(RoundedCornerShape(30.dp)).background(C.text))
+    // Liquid capsule: the leading edge runs ahead and the trailing edge catches up, so the pill stretches as it moves.
+    val start by animateDpAsState(itemW * idx, Motion.spring(0.82f, if (forward) 240f else 720f), label = "pillStart")
+    val end by animateDpAsState(itemW * (idx + 1), Motion.spring(0.82f, if (forward) 720f else 240f), label = "pillEnd")
+    Box(modifier.width(itemW * Tab.entries.size + 10.dp).height(66.dp).shadowSoft(RoundedCornerShape(33.dp)).glass(RoundedCornerShape(33.dp), strong = true).padding(5.dp)) {
+        Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(C.text))
         Row(Modifier.fillMaxSize()) {
             Tab.entries.forEach { t ->
                 val selected = t == c.tab
                 val lbl = tabLabel(t)
-                val color by animateColorAsState(if (selected) C.bg else C.dim, Motion.fade(220), label = "tabc")
-                val iconScale by animateFloatAsState(if (selected) 1.08f else 1f, Motion.bouncy(), label = "tabs")
-                Column(Modifier.width(itemW).fillMaxHeight().clip(RoundedCornerShape(30.dp)).pressable(haptic = Haptic.TICK) { c.tab = t }
+                val color by animateColorAsState(if (selected) C.bg else C.dim, Motion.fade(200), label = "tabc")
+                val iconScale by animateFloatAsState(if (selected) 1.06f else 1f, Motion.bouncy(), label = "tabs")
+                Column(Modifier.width(itemW).fillMaxHeight().clip(RoundedCornerShape(28.dp)).pressable(haptic = Haptic.TICK) { c.tab = t }
                     .semantics { contentDescription = lbl }.testTag("tab-${t.name}"),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                    Icon(TAB_ICONS[t]!!, color, 22.dp, Modifier.scale(iconScale))
-                    FitText(lbl, color, 12.sp, if (selected) FontWeight.Bold else FontWeight.Medium)
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                    Icon(TAB_ICONS[t]!!, color, 23.dp, Modifier.scale(iconScale))
+                    FitText(lbl, color, 11.5.sp, if (selected) FontWeight.Bold else FontWeight.SemiBold, Modifier.padding(horizontal = 6.dp))
                 }
             }
         }
     }
 }
-
-// ======================================================================= drawer (organic hierarchy §16.5)
-
-@Composable
-private fun Drawer(c: AppController, open: Boolean, close: () -> Unit) {
-    val sheets = LocalSheets.current
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val slideSign = if (rtl) 1 else -1
-    val scrim by animateFloatAsState(if (open) 1f else 0f, Motion.fade(320), label = "drawerScrim")
-    if (scrim > 0.01f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrim }.background(C.scrim).clickable(remember { MutableInteractionSource() }, null) { close() })
-    if (open) BackHandler { close() }
-    AnimatedVisibility(
-        open,
-        enter = slideInHorizontally(Motion.sheet) { slideSign * -it } + fadeIn(Motion.fade(220)),
-        exit = slideOutHorizontally(Motion.sheet) { slideSign * -it } + fadeOut(Motion.fade(200)),
-    ) {
-        val w = c.chain.wallet()
-        Column(
-            Modifier.fillMaxHeight().widthIn(max = 334.dp).fillMaxWidth(0.85f)
-                .glass(RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp), strong = true)
-                .safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp).testTag("drawer"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            // 1. Active profile card (tappable directly to open Profile)
-            if (w != null) {
-                Row(
-                    Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).pressable { close(); c.go(Screen.Detail(w.id)) }.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Avatar(w.name, 52.dp, Modifier.shared("avatar-${w.id}"), c.profilePhotoPath(w.id), c.profilePhotoRevision)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(w.name, color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                    }
-                    Icon(Ic.CHEVRON, C.dim, 18.dp)
-                }
-                SpacerH(8.dp)
-                // 2. Accounts switcher + Add wallet
-                Label(tr("Accounts", "账户", "खाते", "Cuentas", "الحسابات", "Comptes", "অ্যাকাউন্ট", "Contas", "Akun", "اکاؤنٹس"))
-                c.wallets.filter { it.state == WalletState.ACTIVE }.forEach { x ->
-                    AccountRow(c, x, x.id == w.id) { c.chain.select(x.id); close() }
-                }
-            } else {
-                Text("Lock Wallet", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable { close(); c.startFlow(FlowMode.CREATE) }.padding(vertical = 8.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(38.dp).clip(CircleShape).border(1.dp, C.glassBorder, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.PLUS, size = 18.dp) }
-                Spacer(Modifier.width(12.dp))
-                Text(tr("Add wallet", "添加钱包", "वॉलेट जोड़ें", "Añadir billetera", "إضافة محفظة", "Ajouter un portefeuille", "ওয়ালেট যোগ করুন", "Adicionar carteira", "Tambah dompet", "والیٹ شامل کریں"), color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            }
-
-            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(C.glassBorder))
-
-            // 3. Identity & Fast Operations
-            if (w != null) {
-                DrawerItem(Ic.PERSON, tr("Profile", "个人资料", "प्रोफ़ाइल", "Perfil", "الملف الشخصي", "Profil", "প্রোফাইল", "Perfil", "Profil", "پروفائل")) {
-                    close(); c.go(Screen.Detail(w.id))
-                }
-                DrawerItem(Ic.BOLT, tr("Lightning Send", "闪电发送", "त्वरित भेजें", "Envío Relámpago", "الإرسال السريع", "Envoi Éclair", "লাইটনিং সেন্ড", "Envio Relâmpago", "Kirim Kilat", "لائٹننگ سینڈ")) {
-                    close(); c.error = null; c.go(Screen.LightningSend)
-                }
-            }
-            DrawerItem(Ic.HISTORY, tr("Activity", "交易记录", "गतिविधि", "Actividad", "النشاط", "Activité", "কার্যকলাপ", "Atividade", "Aktivitas", "سرگرمی")) {
-                close(); c.tab = Tab.HOME; c.homeSegment = 1
-            }
-
-            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(C.glassBorder))
-
-            // 4. Protection, Configuration & Help
-            DrawerItem(Ic.SHIELD, S.SECURITY_CENTER) { close(); c.go(Screen.SecurityCenter) }
-            DrawerItem(Ic.SETTINGS, tabLabel(Tab.SETTINGS)) { close(); c.tab = Tab.SETTINGS }
-            DrawerItem(Ic.HELP, tr("Help", "帮助", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد")) {
-                close(); sheets.show { HelpIndex() }
-            }
-
-            // 5. Separated emergency lock action at bottom
-            if (c.vaultPresent) {
-                SpacerH(4.dp)
-                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(C.glassBorder))
-                DrawerItem(Ic.LOCK, S.LOCK_NOW) { close(); c.lockdown() }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DrawerItem(ic: Ic, label: String, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(vertical = 11.dp, horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(34.dp).glass(RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { Icon(ic, size = 19.dp) }
-        Spacer(Modifier.width(14.dp))
-        Text(label, color = C.text, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-    }
 
 @Composable
 private fun AccountRow(c: AppController, w: WalletInfo, selected: Boolean, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (selected) C.glass else Color.Transparent).pressable { onClick() }
-        .padding(horizontal = 10.dp, vertical = 10.dp).testTag("account-${w.name}"), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(w.name, 36.dp, photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision); Spacer(Modifier.width(12.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (selected) C.surfaceHi else Color.Transparent).pressable { onClick() }
+        .padding(horizontal = 12.dp, vertical = 10.dp).testTag("account-${w.name}"), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(w.name, 40.dp, photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision); Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(w.name, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(shortAddress(w.address.toBase58()), color = C.dim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
@@ -358,7 +263,7 @@ fun ColumnScope.HelpIndex() {
     Text(tr("Help", "帮助", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد"), color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
     Help.INDEX.forEach { (group, topics) ->
         Label(group)
-        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp))) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
             topics.forEachIndexed { idx, t ->
                 if (idx > 0) Divider()
                 ListRow(t.title, onClick = { sheets.show { HelpBody(t) } })
@@ -370,13 +275,13 @@ fun ColumnScope.HelpIndex() {
 // ======================================================================= home tab
 
 @Composable
-private fun HomeTab(c: AppController, p: Platform, openDrawer: () -> Unit) {
+private fun HomeTab(c: AppController, p: Platform) {
     LaunchedEffect(c.foreground, c.chain.wallet()?.id, c.chain.config) {
         if (!c.foreground) return@LaunchedEffect
         while (isActive) { c.chain.safely { c.chain.refreshHome() }; delay(20_000) }
     }
     val w = c.chain.wallet()
-    TopRow(c, p, w, openDrawer)
+    TopRow(c, p, w)
     HomeSecurityAttention(c)
     if (w == null) {
         Card {
@@ -388,7 +293,7 @@ private fun HomeTab(c: AppController, p: Platform, openDrawer: () -> Unit) {
         return
     }
     BalanceHeader(c)
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
         HomeAction(
             tr("Send", "发送", "भेजें", "Enviar", "إرسال", "Envoyer", "পাঠান", "Enviar", "Kirim", "بھیجیں"),
             Ic.SEND, "home-send", Modifier.weight(1f),
@@ -412,13 +317,16 @@ private fun HomeTab(c: AppController, p: Platform, openDrawer: () -> Unit) {
     }
     val segTokens = tr("Tokens", "代币", "टोकन", "Tokens", "الرموز", "Jetons", "টোকেন", "Tokens", "Token", "ٹوکنز")
     val segActivity = tr("Activity", "活动", "गतिविधि", "Actividad", "النشاط", "Activité", "কার্যকলাপ", "Atividade", "Aktivitas", "سرگرمی")
-    Segmented(listOf(segTokens, segActivity), c.homeSegment, segTags = listOf("Tokens", "Atividade")) { c.homeSegment = it }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        ChipTabs(listOf(segTokens, segActivity), c.homeSegment, Modifier.weight(1f), segTags = listOf("Tokens", "Atividade")) { c.homeSegment = it }
+        HelpIcon(if (c.homeSegment == 0) Help.TOKENS else Help.TX_STATUS, 18.dp)
+    }
     val rtlSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     AnimatedContent(c.homeSegment, transitionSpec = {
         val d = (if (targetState > initialState) 1 else -1) * rtlSign
         (slideInHorizontally(Motion.slide) { d * it / 4 } + fadeIn()) togetherWith (slideOutHorizontally(Motion.slide) { -d * it / 4 } + fadeOut()) using SizeTransform(clip = false)
     }, label = "seg") { seg ->
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (seg == 0) Assets(c) else ActivityList(c, p)
         }
     }
@@ -489,24 +397,32 @@ private fun HomeSecurityAttention(c: AppController) {
 }
 
 @Composable
-private fun TopRow(c: AppController, p: Platform, w: WalletInfo?, openDrawer: () -> Unit) {
+private fun TopRow(c: AppController, p: Platform, w: WalletInfo?) {
     val sheets = LocalSheets.current
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.clip(CircleShape).pressable { openDrawer() }.testTag("avatar")) {
-            Avatar(w?.name ?: "L", 40.dp, if (w != null) Modifier.shared("avatar-${w.id}") else Modifier, w?.let { c.profilePhotoPath(it.id) }, c.profilePhotoRevision)
+    // Identity row (X / Phantom profile): avatar opens the profile, the name switches account, the handle copies.
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.clip(CircleShape).pressable { if (w != null) c.go(Screen.Detail(w.id)) else sheets.show { AccountSheet(c) } }.testTag("avatar")
+            .semantics { contentDescription = tr("Profile", "个人资料", "प्रोफ़ाइल", "Perfil", "الملف الشخصي", "Profil", "প্রোফাইল", "Perfil", "Profil", "پروفائل") }) {
+            Avatar(w?.name ?: "L", 44.dp, Modifier, w?.let { c.profilePhotoPath(it.id) }, c.profilePhotoRevision)
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Row(Modifier.clip(CircleShape).pressable { sheets.show { AccountSheet(c) } }.padding(vertical = 2.dp).testTag("account-selector"), verticalAlignment = Alignment.CenterVertically) {
-                Text(w?.name ?: "Lock Wallet", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.clip(RoundedCornerShape(10.dp)).pressable { sheets.show { AccountSheet(c) } }.padding(vertical = 1.dp).testTag("account-selector"), verticalAlignment = Alignment.CenterVertically) {
+                Text(w?.name ?: "Lock Wallet", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp)
             }
-            if (w != null) Row(Modifier.clip(CircleShape).pressable(haptic = Haptic.CONFIRM) { p.copyAddress(w.address.toBase58()) }.testTag("copy-address"), verticalAlignment = Alignment.CenterVertically) {
-                Text(shortAddress(w.address.toBase58()), color = C.dim, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.width(4.dp)); Icon(Ic.COPY, C.dim, 14.dp)
+            if (w != null) Row(Modifier.clip(RoundedCornerShape(10.dp)).pressable(haptic = Haptic.CONFIRM) { p.copyAddress(w.address.toBase58()) }.testTag("copy-address"), verticalAlignment = Alignment.CenterVertically) {
+                Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 13.5.sp, maxLines = 1)
+                Spacer(Modifier.width(5.dp)); Icon(Ic.COPY, C.dim, 13.dp)
             }
         }
+        Spacer(Modifier.width(8.dp))
         CircleButton(Ic.SHIELD, S.SECURITY_CENTER, size = 40.dp, tag = "home-security") { c.go(Screen.SecurityCenter) }
+        if (c.vaultPresent) {
+            Spacer(Modifier.width(8.dp))
+            CircleButton(Ic.LOCK, S.LOCK_NOW, size = 40.dp, tag = "home-lock") { c.lockdown() }
+        }
     }
 }
 
@@ -518,10 +434,23 @@ private fun ColumnScope.AccountSheet(c: AppController) {
         HelpIcon(Help.ACCOUNT, 18.dp)
     }
     val sel = c.chain.wallet()?.id
-    c.wallets.filter { it.state == WalletState.ACTIVE }.forEach { w -> AccountRow(c, w, w.id == sel) { c.chain.select(w.id); sheets.dismiss() } }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        c.wallets.filter { it.state == WalletState.ACTIVE }.forEach { w -> AccountRow(c, w, w.id == sel) { c.chain.select(w.id); sheets.dismiss() } }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PillButton(tr("New", "新建", "नया", "Nueva", "جديدة", "Nouveau", "নতুন", "Nova", "Baru", "نیا"), Modifier.weight(1f), icon = Ic.PLUS) { sheets.dismiss(); c.startFlow(FlowMode.CREATE) }
         PillButton(tr("Import", "导入", "आयात", "Importar", "استيراد", "Importer", "ইমপোর্ট", "Importar", "Impor", "درآمد"), Modifier.weight(1f), icon = Ic.KEY, filled = false) { sheets.dismiss(); c.startFlow(FlowMode.RESTORE) }
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
+        c.chain.wallet()?.let { w ->
+            ListRow(tr("Profile", "个人资料", "प्रोफ़ाइल", "Perfil", "الملف الشخصي", "Profil", "প্রোফাইল", "Perfil", "Profil", "پروفائل"), Ic.PERSON, tag = "sheet-profile") {
+                sheets.dismiss(); c.go(Screen.Detail(w.id))
+            }
+            Divider()
+        }
+        ListRow(tr("Help", "帮助", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد"), Ic.HELP, tag = "sheet-help") {
+            sheets.show { HelpIndex() }
+        }
     }
 }
 
@@ -550,10 +479,12 @@ private fun BalanceHeader(c: AppController) {
     val unavailWord = tr("unavailable", "不可用", "अनुपलब्ध", "no disponible", "غير متاح", "indisponible", "অনুপলব্ধ", "indisponível", "tidak tersedia", "غیر دستیاب")
     val balPrefix = tr("Balance: ", "余额：", "शेष: ", "Saldo: ", "الرصيد: ", "Solde : ", "ব্যালেন্স: ", "Saldo: ", "Saldo: ", "بیلنس: ")
 
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Balance anchored to the page grid (Phantom 2025 / Ave): caption, the number left-aligned on the gutter right under
+    // the identity row, then the 24 h line. It never floats centred in empty space and always fits the width.
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(tr("Total balance", "总余额", "कुल शेष", "Saldo total", "الرصيد الإجمالي", "Solde total", "মোট ব্যালেন্স", "Saldo total", "Saldo total", "کل بیلنس"), color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Box(
-            Modifier.clip(RoundedCornerShape(20.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                 .pointerInput(canToggle, hidden) {
                     var lastUp = 0L
                     var lastToggledUnit = false
@@ -589,9 +520,9 @@ private fun BalanceHeader(c: AppController) {
                         add(CustomAccessibilityAction(hideLabel) { c.setHideBalancePref(!hidden); true })
                     }
                 }
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(vertical = 2.dp)
                 .testTag("price"),
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.CenterStart,
         ) {
             val heroMode = when {
                 loading -> "loading"
@@ -614,16 +545,17 @@ private fun BalanceHeader(c: AppController) {
             AnimatedContent(
                 targetState = heroMode,
                 transitionSpec = {
-                    (fadeIn(Motion.fade(220)) + scaleIn(Motion.smooth(), initialScale = 0.96f)) togetherWith
-                        (fadeOut(Motion.fade(160)) + scaleOut(Motion.smooth(), targetScale = 0.96f))
+                    (fadeIn(Motion.fade(220)) + scaleIn(Motion.smooth(), initialScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f))) togetherWith
+                        (fadeOut(Motion.fade(140)) + scaleOut(Motion.smooth(), targetScale = 0.97f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)))
                 },
+                contentAlignment = Alignment.CenterStart,
                 label = "heroMode",
             ) { mode ->
                 when (mode) {
-                    "loading" -> Skeleton(Modifier.fillMaxWidth(0.66f).height(50.dp), RoundedCornerShape(16.dp))
-                    "hidden" -> Text("••••••", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Black)
-                    "value" -> AnimatedNumber(heroText ?: "—", heroSp)
-                    else -> Text("—", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Black)
+                    "loading" -> Skeleton(Modifier.fillMaxWidth(0.62f).height(48.dp), RoundedCornerShape(14.dp))
+                    "hidden" -> Text("••••••", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    "value" -> AnimatedNumber(heroText ?: "—", heroSp, weight = FontWeight.Bold, align = Alignment.CenterStart)
+                    else -> Text("—", color = C.text, fontSize = HERO_SIZE.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -644,27 +576,28 @@ private fun BalanceHeader(c: AppController) {
             c.chain.balance is Loadable.Failed -> balUnavail
             else -> tr("Loading…", "加载中…", "लोड हो रहा है…", "Cargando…", "جارٍ التحميل…", "Chargement…", "লোড হচ্ছে…", "Carregando…", "Memuat…", "لوڈ ہو رہا ہے…")
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(secondaryLine, color = C.dim, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.testTag("sol-line"))
+        // The 24 h change wraps under the SOL line on narrow phones / big fonts; a huge SOL line shrinks, never cuts.
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            NumberText(secondaryLine, C.dim, 15.sp, FontWeight.Medium, Modifier.testTag("sol-line"), align = TextAlign.Start)
             if (!hidden && v.change != null) {
                 val pctZero = v.change.multiply(BigDecimal(100)).setScale(2, RoundingMode.HALF_EVEN).signum() == 0
                 val col by animateColorAsState(if (pctZero) C.dim else if (v.change.signum() > 0) C.up else C.down, Motion.soft(), label = "chg")
                 val sheets = LocalSheets.current
-                Chip(formatPct(v.change) + " 24 h", Modifier.testTag("price-24h"), color = col) { sheets.show { HelpBody(Help.CHANGE_24H) } }
+                Text(formatPct(v.change) + " 24 h", color = col, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).pressable(haptic = Haptic.TICK) { sheets.show { HelpBody(Help.CHANGE_24H) } }.testTag("price-24h"))
             }
             if (v.stale && !hidden && v.value != null) {
                 Chip(tr("stale quote", "行情延迟", "पुराना भाव", "cotización atrasada", "سعر متأخر", "cours retardé", "বিলম্বিত দর", "cotação atrasada", "harga tertunda", "تاخیر شدہ قیمت"), icon = Ic.CLOCK)
             }
         }
-        if (!hidden && v.lamports != null && ((v.staked ?: 0L) > 0L || (v.staked == null && c.chain.stakes is Loadable.Failed))) BalanceBreakdown(v)
+        if (!hidden && v.lamports != null && ((v.staked ?: 0L) > 0L || (v.staked == null && c.chain.stakes is Loadable.Failed))) {
+            SpacerH(8.dp); BalanceBreakdown(v)
+        }
     }
 }
 
-/**
- * Equal-width quick-action tile under the balance (§3.5, §16.4).
- * Supports clean 2-line wrapping so multi-word actions ("Envio Relâmpago", "Lightning Send")
- * align on the exact same circle grid and baseline without tiny squeezed fonts.
- */
+/** Equal-width quick action under the balance: round surface button + label (wraps to two lines, never squeezed). */
 @Composable
 private fun HomeAction(
     label: String,
@@ -676,21 +609,19 @@ private fun HomeAction(
 ) {
     Column(
         modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .pressable(haptic = Haptic.PRESS, onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 2.dp)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
-            Modifier.size(58.dp)
-                .shadowSoft(CircleShape)
-                .glass(CircleShape, strong = true)
-                .then(if (accented) Modifier.border(1.3.dp, C.text.copy(alpha = 0.42f), CircleShape) else Modifier),
+            Modifier.size(56.dp).clip(CircleShape).background(if (accented) C.text else C.surface)
+                .then(if (accented) Modifier else Modifier.border(1.dp, C.hairline, CircleShape)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(ic, size = 24.dp)
+            Icon(ic, if (accented) C.bg else C.text, 23.dp)
         }
         BasicText(
             label,
@@ -702,9 +633,11 @@ private fun HomeAction(
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             ),
-            maxLines = 2,
+            // A one-word label never wraps mid-word ("Receb/er"); it shrinks instead. Two words may take two lines.
+            maxLines = if (label.trim().contains(' ')) 2 else 1,
+            softWrap = label.trim().contains(' '),
             overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.5.sp, stepSize = 0.5.sp),
+            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.5.sp, stepSize = 0.5.sp),
         )
     }
 }
@@ -720,40 +653,41 @@ private fun formatSolEquivalent(value: BigDecimal): String = Compact.solDecimal(
 @Composable
 private fun BalanceBreakdown(v: Valuation) {
     val unavail = tr("unavailable", "不可用", "अनुपलब्ध", "no disponible", "غير متاح", "indisponible", "অনুপলব্ধ", "indisponível", "tidak tersedia", "غیر دستیاب")
-    Row(Modifier.fillMaxWidth().widthIn(max = 420.dp).glass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 8.dp).testTag("balance-breakdown"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(tr("Available", "可用", "उपलब्ध", "Disponible", "المتاح", "Disponible", "উপলব্ধ", "Disponível", "Tersedia", "دستیاب"), color = C.dim, fontSize = 11.sp)
-            Box(Modifier.testTag("bal-liquid")) { FitText(Compact.sol(v.lamports ?: 0, Compact.enabled), C.text, 13.sp, FontWeight.SemiBold) }
-        }
-        Box(Modifier.width(1.dp).height(26.dp).background(C.glassBorder))
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(tr("Staked", "质押中", "स्टेक में", "En stake", "في الرهن", "En stake", "স্টেকে", "Em stake", "Di stake", "اسٹیک میں"), color = C.dim, fontSize = 11.sp)
-            Box(Modifier.testTag("bal-staked")) { FitText(v.staked?.let { Compact.sol(it, Compact.enabled) } ?: unavail, C.text, 13.sp, FontWeight.SemiBold) }
-        }
-        v.lastEpochReward?.let { r ->
-            Box(Modifier.width(1.dp).height(26.dp).background(C.glassBorder))
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(tr("Last epoch", "上纪元奖励", "पिछला एपोक", "Última época", "آخر حقبة", "Dernière époque", "গত এপোক", "Última época", "Epoch lalu", "پچھلا ایپوک"), color = C.dim, fontSize = 11.sp)
-                Box(Modifier.testTag("bal-reward")) { FitText("+" + Compact.sol(r, Compact.enabled), C.up, 13.sp, FontWeight.SemiBold) }
+    // Position card (Phantom style): label left, value right, one line each. Values shrink a little before they would
+    // ever be cut, and the card works from 320 dp at 200 % font up to tablets.
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).padding(horizontal = 16.dp, vertical = 6.dp).testTag("balance-breakdown")) {
+        @Composable
+        fun line(label: String, value: String, tag: String, color: Color = C.text) =
+            Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, color = C.dim, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(end = 12.dp))
+                Box(Modifier.weight(1f).testTag(tag), contentAlignment = Alignment.CenterEnd) { NumberText(value, color, 14.5.sp, FontWeight.SemiBold) }
             }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Breakdown", "构成", "विवरण", "Desglose", "التفاصيل", "Répartition", "বিভাজন", "Composição", "Rincian", "تفصیل"), color = C.text, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            HelpIcon(Help.TOTAL_BALANCE, 16.dp)
         }
-        HelpIcon(Help.TOTAL_BALANCE, 14.dp)
+        line(tr("Available", "可用", "उपलब्ध", "Disponible", "المتاح", "Disponible", "উপলব্ধ", "Disponível", "Tersedia", "دستیاب"), Compact.sol(v.lamports ?: 0, Compact.enabled), "bal-liquid")
+        Box(Modifier.fillMaxWidth().height(1.dp).background(C.hairline))
+        line(tr("Staked", "质押中", "स्टेक में", "En stake", "في الرهن", "En stake", "স্টেকে", "Em stake", "Di stake", "اسٹیک میں"), v.staked?.let { Compact.sol(it, Compact.enabled) } ?: unavail, "bal-staked")
+        v.lastEpochReward?.let { r ->
+            Box(Modifier.fillMaxWidth().height(1.dp).background(C.hairline))
+            line(tr("Last epoch", "上纪元奖励", "पिछला एपोक", "Última época", "آخر حقبة", "Dernière époque", "গত এপোক", "Última época", "Epoch lalu", "پچھلا ایپوک"), Compact.gainSol(r, Compact.enabled), "bal-reward", C.up)
+        }
     }
 }
 
 @Composable
 private fun BackupCard(c: AppController, w: WalletInfo) =
-    Row(Modifier.fillMaxWidth().glass().pressable { c.exportResult = null; c.go(Screen.Authorize(AuthPurpose.ExportLwrp(w.id))) }.padding(16.dp).testTag("backup-card"),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).border(1.dp, C.text.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+        .pressable { c.exportResult = null; c.go(Screen.Authorize(AuthPurpose.ExportLwrp(w.id))) }.padding(16.dp).testTag("backup-card"),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.bg, 22.dp) }
+        Box(Modifier.size(42.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.bg, 21.dp) }
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Back up wallet", "请立即备份", "बैकअप लें", "Haz el respaldo", "انسخ احتياطياً", "Sauvegarder", "ব্যাকআপ নিন", "Faça o backup", "Buat cadangan", "بیک اپ لیں"), color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(8.dp))
-                Chip(tr("Required", "必需", "अनिवार्य", "Obligatorio", "إلزامي", "Requis", "আবশ্যক", "Obrigatório", "Wajib", "لازمی"), inverted = true)
-            }
+        androidx.compose.foundation.layout.FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Back up wallet", "请立即备份", "बैकअप लें", "Haz el respaldo", "انسخ احتياطياً", "Sauvegarder", "ব্যাকআপ নিন", "Faça o backup", "Buat cadangan", "بیک اپ لیں"), color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Chip(tr("Required", "必需", "अनिवार्य", "Obligatorio", "إلزامي", "Requis", "আবশ্যক", "Obrigatório", "Wajib", "لازمی"), inverted = true)
         }
         HelpIcon(Help.BACKUP_REQUIRED, 16.dp)
     }
@@ -770,15 +704,45 @@ fun Segmented(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val seg = if (options.isEmpty()) 0 else widthPx / options.size
     val rawTarget = if (rtl && options.isNotEmpty()) seg * (options.size - 1 - selected) else seg * selected
-    val x by androidx.compose.animation.core.animateIntAsState(rawTarget, Motion.spring(0.75f, 500f), label = "seg")
-    Box(modifier.fillMaxWidth().height(44.dp).glass(CircleShape).padding(4.dp).onSizeChanged { widthPx = it.width }) {
-        Box(Modifier.offset { IntOffset(x, 0) }.fillMaxHeight().fillMaxWidth(1f / options.size).clip(CircleShape).background(C.text))
-        Row(Modifier.fillMaxSize()) {
+    val x by androidx.compose.animation.core.animateIntAsState(rawTarget, Motion.spring(0.8f, 520f), label = "seg")
+    Box(modifier.fillMaxWidth().heightIn(min = 42.dp).clip(CircleShape).background(C.surface).padding(4.dp).onSizeChanged { widthPx = it.width }) {
+        Box(Modifier.matchParentSize()) {
+            Box(Modifier.offset { IntOffset(x, 0) }.fillMaxHeight().fillMaxWidth(1f / options.size.coerceAtLeast(1)).clip(CircleShape).background(C.text))
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, o ->
-                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fade(220), label = "segc")
+                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fade(200), label = "segc")
                 val tag = segTags?.getOrNull(i) ?: o
-                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).pressable(haptic = Haptic.TICK) { onSelect(i) }.testTag("seg-$tag"), contentAlignment = Alignment.Center) {
-                    FitText(o, col, 14.sp, FontWeight.SemiBold)
+                Box(Modifier.weight(1f).heightIn(min = 34.dp).clip(CircleShape).pressable(haptic = Haptic.TICK) { onSelect(i) }.testTag("seg-$tag"), contentAlignment = Alignment.Center) {
+                    FitText(o, col, 14.sp, FontWeight.SemiBold, Modifier.padding(horizontal = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Phantom-style content tabs: compact chips on the canvas, the selected one filled with ink. The ink pill slides and
+ * stretches between chips.
+ */
+@Composable
+fun ChipTabs(options: List<String>, selected: Int, modifier: Modifier = Modifier, segTags: List<String>? = null, onSelect: (Int) -> Unit) {
+    val bounds = remember(options.size) { androidx.compose.runtime.mutableStateListOf<Pair<Int, Int>>().apply { repeat(options.size) { add(0 to 0) } } }
+    val target = bounds.getOrNull(selected) ?: (0 to 0)
+    val x by androidx.compose.animation.core.animateIntAsState(target.first, Motion.spring(0.82f, 480f), label = "chipX")
+    val w by androidx.compose.animation.core.animateIntAsState(target.second, Motion.spring(0.82f, 480f), label = "chipW")
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(modifier) {
+        if (w > 0) Box(Modifier.offset { IntOffset(x, 0) }.width(with(density) { w.toDp() }).height(36.dp).clip(CircleShape).background(C.text))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            options.forEachIndexed { i, o ->
+                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fade(200), label = "chipc")
+                val tag = segTags?.getOrNull(i) ?: o
+                Box(Modifier.height(36.dp).clip(CircleShape)
+                    .then(if (i == selected) Modifier else Modifier.border(1.dp, C.hairline, CircleShape))
+                    .onGloballyPositioned { lc -> val px = lc.positionInParent().x.toInt(); val e = px to lc.size.width; if (bounds.getOrNull(i) != e && i < bounds.size) bounds[i] = e }
+                    .pressable(haptic = Haptic.TICK) { onSelect(i) }.padding(horizontal = 16.dp).testTag("seg-$tag"), contentAlignment = Alignment.Center) {
+                    Text(o, color = col, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }
@@ -791,15 +755,11 @@ fun Segmented(
 private fun Assets(c: AppController) {
     val v = valuation(c)
     val loading = v.lamports == null && c.chain.balance !is Loadable.Failed
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(tr("Tokens", "代币", "टोकन", "Tokens", "الرموز", "Jetons", "টোকেন", "Tokens", "Token", "ٹوکنز"), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        HelpIcon(Help.TOKENS, 16.dp)
-    }
-    Column(Modifier.fillMaxWidth().glass().animateContentSize(Motion.soft()).padding(vertical = 6.dp, horizontal = 4.dp)) {
-        if (loading) repeat(3) { Box(Modifier.padding(horizontal = 12.dp)) { SkeletonRow() } }
+    Column(Modifier.fillMaxWidth().animateContentSize(Motion.soft())) {
+        if (loading) repeat(3) { SkeletonRow() }
         else {
             AssetRow(
-                logo = { SolLogo(44.dp, Modifier.shared("logo-sol")) },
+                logo = { SolLogo(42.dp) },
                 name = "Solana",
                 sub = if (c.hideBalance) "••••" else (v.lamports?.let { Compact.sol(it, Compact.enabled) } ?: "—"),
                 right = if (c.hideBalance) "••••" else (v.liquidValue?.let { formatFiat(it, v.fiat!!) } ?: ""),
@@ -811,21 +771,30 @@ private fun Assets(c: AppController) {
     }
 }
 
+/**
+ * Flat asset row (Phantom): round logo, name over amount on the left, value over 24 h change on the right. The right
+ * column takes what it needs (up to 55 % of the row) and shrinks its numbers rather than cutting them.
+ */
 @Composable
 fun AssetRow(logo: @Composable () -> Unit, name: String, sub: String, right: String, change: BigDecimal?, tag: String? = null, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp)
-        .then(if (tag != null) Modifier.testTag(tag) else Modifier), verticalAlignment = Alignment.CenterVertically) {
-        logo(); Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, color = C.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.widthIn(max = 168.dp), horizontalAlignment = Alignment.End) {
-            if (right.isNotEmpty()) AnimatedNumber(right, 16, C.text, FontWeight.SemiBold)
-            if (change != null) {
-                val col by animateColorAsState(if (change.signum() >= 0) C.up else C.down, Motion.soft(), label = "rowchg")
-                AnimatedNumber(formatPct(change), 13, col, FontWeight.Medium)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val rightMax = maxWidth * 0.55f
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(vertical = 10.dp)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+            logo(); Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                NumberText(sub, C.dim, 13.5.sp, FontWeight.Normal, align = TextAlign.Start)
+            }
+            if (right.isNotEmpty() || change != null) {
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.widthIn(max = rightMax), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (right.isNotEmpty()) AnimatedNumber(right, 16, C.text, FontWeight.SemiBold, align = Alignment.CenterEnd)
+                    if (change != null) {
+                        val col by animateColorAsState(if (change.signum() >= 0) C.up else C.down, Motion.soft(), label = "rowchg")
+                        NumberText(formatPct(change), col, 13.5.sp, FontWeight.Medium)
+                    }
+                }
             }
         }
     }
@@ -854,12 +823,8 @@ fun SolLogo(size: Dp = 44.dp, modifier: Modifier = Modifier) {
 @Composable
 fun ActivityList(c: AppController, p: Platform) {
     val items = c.chain.activity
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(tr("Activity", "活动", "गतिविधि", "Actividad", "النشاط", "Activité", "কার্যকলাপ", "Atividade", "Aktivitas", "سرگرمی"), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        HelpIcon(Help.TX_STATUS, 16.dp)
-    }
     if (items.isEmpty()) {
-        Column(Modifier.fillMaxWidth().glass().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Ic.HISTORY, C.dim, 28.dp)
             Body(
                 if (c.chain.balance is Loadable.Failed) tr("Offline right now.", "当前无连接。", "अभी ऑफ़लाइन है।", "Sin conexión ahora.", "لا يوجد اتصال الآن.", "Hors ligne pour le moment.", "এখন সংযোগ নেই।", "Sem conexão agora.", "Sedang offline.", "اس وقت کنکشن نہیں ہے۔")
@@ -869,7 +834,7 @@ fun ActivityList(c: AppController, p: Platform) {
         }
         return
     }
-    Column(Modifier.fillMaxWidth().glass().padding(vertical = 6.dp, horizontal = 4.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         items.take(15).forEach { a -> ActivityRow(a) { if (a.local != null) c.go(Screen.TxStatus(a.signature)) else a.url?.let(p.openUrl) } }
     }
 }
@@ -878,9 +843,9 @@ fun ActivityList(c: AppController, p: Platform) {
 private fun ActivityRow(a: Activity, onClick: () -> Unit) {
     val incoming = a.amount?.startsWith("+") == true
     val dateFmt = remember(I18n.lang) { SimpleDateFormat("dd MMM, HH:mm", I18n.lang.locale) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(42.dp).clip(CircleShape).background(C.surface).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
             Icon(when { a.failed -> Ic.X_CIRCLE; incoming -> Ic.ARROW_DOWN; a.amount?.startsWith("−") == true || a.amount?.startsWith("-") == true -> Ic.ARROW_UP; else -> Ic.BOLT }, size = 18.dp)
         }
         Spacer(Modifier.width(12.dp))
@@ -888,7 +853,7 @@ private fun ActivityRow(a: Activity, onClick: () -> Unit) {
             Text(a.title, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(a.status + (a.timeMs?.let { " · " + dateFmt.format(Date(it)) } ?: ""), color = C.dim, fontSize = 12.sp)
         }
-        a.amount?.let { Text(it, color = if (a.failed) C.dim else C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+        a.amount?.let { Spacer(Modifier.width(10.dp)); NumberText(it, if (a.failed) C.dim else C.text, 15.sp, FontWeight.SemiBold, Modifier.widthIn(max = 170.dp)) }
     }
 }
 
@@ -900,7 +865,7 @@ private fun QuarantinedList(c: AppController) {
         Label(tr("Quarantined", "已隔离", "क्वारंटीन में", "En cuarentena", "في الحجر", "En quarantaine", "কোয়ারেন্টাইনে", "Em quarentena", "Karantina", "قرنطینہ میں"))
         HelpIcon(Help.QUARANTINE, 14.dp)
     }
-    Column(Modifier.fillMaxWidth().glass()) { q.forEach { w -> ListRow(w.name, Ic.WARN, shortAddress(w.address.toBase58())) { c.go(Screen.Detail(w.id)) } } }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) { q.forEach { w -> ListRow(w.name, Ic.WARN, shortAddress(w.address.toBase58())) { c.go(Screen.Detail(w.id)) } } }
 }
 
 // ======================================================================= receive (fixes BF-5)
@@ -923,7 +888,7 @@ fun Receive(c: AppController, p: Platform) {
             QRCodeWriter().encode(address, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))
         }
         val appear by animateFloatAsState(1f, Motion.spring(0.6f, 300f), label = "qr")
-        Column(Modifier.fillMaxWidth().glass().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(C.surface).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.size(250.dp).graphicsLayer { scaleX = appear; scaleY = appear }.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(14.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize().testTag("qr")) {
                     val cell = size.width / matrix.width

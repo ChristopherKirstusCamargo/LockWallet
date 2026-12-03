@@ -71,9 +71,9 @@ fun SettingsTab(c: AppController, p: Platform) {
     }
 
     c.chain.wallet()?.let { w ->
-        Row(Modifier.fillMaxWidth().glass().pressable { c.go(Screen.Detail(w.id)) }.padding(16.dp).testTag("profile-card"),
+        Row(Modifier.fillMaxWidth().surface().pressable { c.go(Screen.Detail(w.id)) }.padding(16.dp).testTag("profile-card"),
             verticalAlignment = Alignment.CenterVertically) {
-            Avatar(w.name, 56.dp, Modifier.shared("avatar-${w.id}"), photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision)
+            Avatar(w.name, 52.dp, Modifier, photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(w.name, color = C.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -312,7 +312,7 @@ fun ColumnScope.LanguageSheet(c: AppController) {
                 .heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(38.dp).then(if (autoSelected) Modifier.clip(CircleShape).background(C.text) else Modifier.glass(CircleShape)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(38.dp).then(if (autoSelected) Modifier.clip(CircleShape).background(C.text) else Modifier.surface(CircleShape, hi = true)), contentAlignment = Alignment.Center) {
                 Icon(Ic.GLOBE, if (autoSelected) C.bg else C.text, 19.dp)
             }
             Spacer(Modifier.width(14.dp))
@@ -332,7 +332,7 @@ fun ColumnScope.LanguageSheet(c: AppController) {
                     .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(38.dp).then(if (selected) Modifier.clip(CircleShape).background(C.text) else Modifier.glass(CircleShape)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(38.dp).then(if (selected) Modifier.clip(CircleShape).background(C.text) else Modifier.surface(CircleShape, hi = true)), contentAlignment = Alignment.Center) {
                     Text(lang.tag.take(2).uppercase(), color = if (selected) C.bg else C.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(14.dp))
@@ -354,7 +354,7 @@ fun fiatSymbol(f: Fiat): String = when (f) {
 @Composable
 private fun CurrencyBadge(f: Fiat, selected: Boolean) {
     val sym = fiatSymbol(f)
-    Box(Modifier.size(40.dp).then(if (selected) Modifier.clip(CircleShape).background(C.text) else Modifier.glass(CircleShape)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).then(if (selected) Modifier.clip(CircleShape).background(C.text) else Modifier.surface(CircleShape, hi = true)), contentAlignment = Alignment.Center) {
         Text(sym, color = if (selected) C.bg else C.text, fontSize = if (sym.length > 1) 14.sp else 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
@@ -487,7 +487,7 @@ fun SecurityCenter(c: AppController) {
         else -> tr("All clear", "一切正常", "सब सुरक्षित", "Todo en orden", "كل شيء سليم", "Tout est conforme", "সব ঠিক আছে", "Tudo certo", "Semua aman", "سب درست ہے")
     }
     Screen(S.SC_TITLE, onBack = { c.go(if (c.locked) Screen.Lock else Screen.Home) }, help = Help.SECURITY_CENTER) {
-        Column(Modifier.fillMaxWidth().glass().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().surface().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (risks > 0) Ic.WARN else Ic.SHIELD, size = 40.dp)
             Text(summaryText, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
@@ -530,7 +530,7 @@ fun SecurityCenter(c: AppController) {
                 Ic.WARN, strong = true,
             )
         }
-        Column(Modifier.fillMaxWidth().glass()) {
+        Column(Modifier.fillMaxWidth().surface()) {
             checks.forEachIndexed { i, ch ->
                 if (i > 0) Divider()
                 ListRow(S.checkTitle(ch.id), statusIcon(ch.status), S.checkDetail(ch.id, ch.status, ch.value), chevron = false)
@@ -555,15 +555,49 @@ fun Detail(c: AppController, p: Platform, id: String) {
     val chgPhotoTxt = tr("Change photo", "更换头像", "फ़ोटो बदलें", "Cambiar foto", "تغيير الصورة", "Changer la photo", "ছবি পরিবর্তন করুন", "Alterar fotografia", "Ubah foto", "تصویر تبدیل کریں")
     val delWord = tr("DELETE", "DELETE", "DELETE", "ELIMINAR", "حذف", "SUPPRIMER", "DELETE", "EXCLUIR", "HAPUS", "DELETE")
 
-    Screen("", onBack = { c.home() }, imeAware = true) {
-        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val isSelected = c.chain.wallet()?.id == w.id
+    val v = if (isSelected) valuation(c) else null
+    val originTxt = if (w.isMnemonic) {
+        val idx = w.accountIndex + 1
+        tr("Account $idx of recovery phrase", "助记词第 $idx 个派生账户", "रिकवरी वाक्यांश का खाता $idx", "Cuenta $idx de la frase de recuperación", "الحساب $idx من عبارة الاسترداد", "Compte $idx de la phrase de récupération", "রিকভারি ফ্রেজের অ্যাকাউন্ট $idx", "Conta $idx da frase de recuperação", "Akun $idx dari frasa pemulihan", "ریکوری فریز کا اکاؤنٹ $idx")
+    } else tr("Imported key (no phrase)", "导入私钥（无助记词）", "आयातित कुंजी (बिना वाक्यांश)", "Clave importada (sin frase)", "مفتاح مستورد (بلا عبارة)", "Clé importée (sans phrase)", "ইমপোর্ট করা কী (ফ্রেজ ছাড়া)", "Chave importada (sem frase)", "Kunci impor (tanpa frasa)", "درآمد شدہ کلید (فریز کے بغیر)")
+
+    ProfileScaffold(w.name, onBack = { c.home() }, photoPath = photoPath, photoRevision = c.profilePhotoRevision,
+        avatar = {
             Box(Modifier.clip(CircleShape).pressable(haptic = Haptic.TICK) { p.pickProfilePhoto(w.id) { bytes -> if (bytes != null) c.prepareProfilePhoto(w.id, bytes) } }
                 .semantics { contentDescription = if (photoPath == null) addPhotoTxt else chgPhotoTxt }.testTag("profile-photo-pick")) {
-                Avatar(w.name, 96.dp, Modifier.shared("avatar-${w.id}"), photoPath, c.profilePhotoRevision)
+                Avatar(w.name, 84.dp, Modifier, photoPath, c.profilePhotoRevision)
             }
-            FitText(w.name, C.text, 28.sp, FontWeight.Black, Modifier.fillMaxWidth())
-            Chip(shortAddress(w.address.toBase58()), icon = Ic.COPY) { p.copyAddress(w.address.toBase58()) }
+        },
+        actions = {
+            CircleButton(Ic.COPY, S.COPY_ADDRESS, size = 40.dp, tag = "profile-copy") { p.copyAddress(w.address.toBase58()) }
+            c.chain.config.cluster.explorerAddress(w.address.toBase58())?.let { url ->
+                CircleButton(Ic.LINK, tr("View on explorer", "在区块浏览器查看", "एक्सप्लोरर में देखें", "Ver en el explorador", "عرض في المستكشف", "Voir sur l’explorateur", "এক্সপ্লোরারে দেখুন", "Ver no explorador", "Lihat di explorer", "ایکسپلورر میں دیکھیں"),
+                    size = 40.dp, tag = "profile-explorer") { p.openUrl(url) }
+            }
+        },
+    ) {
+        // Identity block (X profile): name, handle, origin line, inline stats.
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(w.name, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 29.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, letterSpacing = (-0.3).sp)
+            Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 15.sp, maxLines = 1)
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.KEY, C.dim, 15.dp); Spacer(Modifier.width(6.dp))
+            Text(originTxt, color = C.dim, fontSize = 14.sp, lineHeight = 19.sp)
+        }
+        if (v != null && !c.hideBalance) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                @Composable fun stat(value: String, label: String) = Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.width(5.dp)); Text(label, color = C.dim, fontSize = 15.sp, maxLines = 1)
+                }
+                (v.total ?: v.lamports)?.let { stat(Compact.sol(it, Compact.enabled), tr("total", "总计", "कुल", "total", "إجمالي", "total", "মোট", "no total", "total", "کل")) }
+                val nTok = (c.chain.tokens as? com.lockwallet.app.Loadable.Ready)?.value?.size
+                if (nTok != null) stat(nTok.toString(), "tokens")
+            }
+        }
+
         if (photoPreview != null) {
             Card(padding = 14.dp) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -601,10 +635,6 @@ fun Detail(c: AppController, p: Platform, id: String) {
         Group(tr("Address", "公开地址", "पता", "Dirección", "العنوان", "Adresse", "ঠিকানা", "Endereço", "Alamat", "ایڈریس"), Help.ADDRESS) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Mono(groupedAddress(w.address.toBase58()), C.text, 15)
-                val originTxt = if (w.isMnemonic) {
-                    val idx = w.accountIndex + 1
-                    tr("Account $idx of recovery phrase", "助记词第 $idx 个派生账户", "रिकवरी वाक्यांश का खाता $idx", "Cuenta $idx de la frase de recuperación", "الحساب $idx من عبارة الاسترداد", "Compte $idx de la phrase de récupération", "রিকভারি ফ্রেজের অ্যাকাউন্ট $idx", "Conta $idx da frase de recuperação", "Akun $idx dari frasa pemulihan", "ریکوری فریز کا اکاؤنٹ $idx")
-                } else tr("Imported key (no phrase)", "导入私钥（无助记词）", "आयातित कुंजी (बिना वाक्यांश)", "Clave importada (sin frase)", "مفتاح مستورد (بلا عبارة)", "Clé importée (sans phrase)", "ইমপোর্ট করা কী (ফ্রেজ ছাড়া)", "Chave importada (sem frase)", "Kunci impor (tanpa frasa)", "درآمد شدہ کلید (بغیر فریز)")
                 Text(originTxt, color = C.dim, fontSize = 13.sp)
             }
             Divider()

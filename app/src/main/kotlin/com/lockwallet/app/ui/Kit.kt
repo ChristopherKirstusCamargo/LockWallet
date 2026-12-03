@@ -105,6 +105,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -226,13 +227,13 @@ fun HelpIcon(topic: HelpTopic, size: Dp = 20.dp, modifier: Modifier = Modifier) 
 fun ColumnScope.HelpBody(t: HelpTopic) {
     val sheets = LocalSheets.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).glass(CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.HELP, size = 22.dp) }
+        Box(Modifier.size(44.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(Ic.HELP, size = 22.dp) }
         Spacer(Modifier.width(14.dp))
         Text(t.title, color = C.text, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
     }
     HelpPart(tr("What it is", "这是什么", "यह क्या है", "Qué es", "ما هذا", "Ce que c’est", "এটি কী", "O que é", "Apa itu", "یہ کیا ہے"), t.what)
     HelpPart(tr("What it is for", "有什么作用", "यह किसलिए है", "Para qué sirve", "ما فائدته", "À quoi ça sert", "কী কাজে লাগে", "Para que serve", "Fungsinya", "کس کام آتا ہے"), t.why)
-    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.SPARK, C.dim, 16.dp); Spacer(Modifier.width(6.dp))
             Label(tr("Example", "示例", "उदाहरण", "Ejemplo", "مثال", "Exemple", "উদাহরণ", "Exemplo", "Contoh", "مثال"))
@@ -250,7 +251,7 @@ private fun HelpPart(h: String, b: String) = Column(verticalArrangement = Arrang
 // ======================================================================= typography
 
 @Composable fun Label(text: String, color: Color = C.dim, modifier: Modifier = Modifier) =
-    Text(text.uppercase(), color = color, fontSize = Type.label, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, modifier = modifier)
+    Text(text, color = color, fontSize = Type.label, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp, modifier = modifier)
 
 @Composable fun Body(text: String, color: Color = C.dim, modifier: Modifier = Modifier, align: TextAlign? = null) =
     Text(text, color = color, fontSize = Type.bodySmall, lineHeight = 22.sp, modifier = modifier, textAlign = align)
@@ -286,27 +287,21 @@ fun Modifier.pressable(enabled: Boolean = true, haptic: Haptic? = Haptic.PRESS, 
 
 @Composable
 fun PillButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Ic? = null, filled: Boolean = true, tag: String? = null, onClick: () -> Unit) {
-    val bg by animateColorAsState(when { !enabled -> C.glass; filled -> C.text; else -> C.glass }, Motion.soft(), label = "pbg")
+    val bg by animateColorAsState(when { !enabled -> C.surface; filled -> C.text; else -> Color.Transparent }, Motion.soft(), label = "pbg")
     val fg by animateColorAsState(when { !enabled -> C.dim; filled -> C.bg; else -> C.text }, Motion.soft(), label = "pfg")
-    // Filled pill: a whisper of light on top (black pill) or of shade at the bottom (white pill) — depth without gloss.
-    val dark = C.mix > 0.5f
-    Row(modifier.heightIn(min = 56.dp).clip(CircleShape).background(bg)
-        .then(if (filled && enabled) Modifier.drawBehind {
-            drawRect(if (dark) Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.07f)), startY = size.height * 0.4f)
-                     else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.Transparent), endY = size.height * 0.6f))
-        }
-              else Modifier.glass(CircleShape))
-        .pressable(enabled) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(horizontal = 22.dp),
+    // Filled = solid ink pill (X "Follow"); outlined = hairline ring on the canvas (X "Message").
+    Row(modifier.heightIn(min = 52.dp).clip(CircleShape).background(bg)
+        .then(if (!filled && enabled) Modifier.border(1.dp, C.glassBorder, CircleShape) else Modifier)
+        .pressable(enabled) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Icon(icon, fg, 20.dp); Spacer(Modifier.width(8.dp)) }
-        // Shrinks first and only then wraps to a second line, so long CTAs (e.g. “Configurar endereços
-        // confiáveis”) never clip on small phones with large fonts.
+        if (icon != null) { Icon(icon, fg, 19.dp); Spacer(Modifier.width(8.dp)) }
+        // Shrinks first and only then wraps to a second line, so long CTAs never clip on small phones with large fonts.
         androidx.compose.foundation.text.BasicText(
             text,
-            style = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 21.sp),
+            style = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = 20.sp),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 12.5.sp, maxFontSize = 17.sp, stepSize = 0.5.sp),
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
             modifier = Modifier.padding(vertical = 8.dp),
         )
     }
@@ -325,14 +320,14 @@ fun TextAction(text: String, modifier: Modifier = Modifier, color: Color = C.tex
 
 @Composable
 fun CircleButton(ic: Ic, desc: String, modifier: Modifier = Modifier, size: Dp = 44.dp, filled: Boolean = false, tag: String? = null, onClick: () -> Unit) =
-    Box(modifier.size(size).then(if (filled) Modifier.clip(CircleShape).background(C.text) else Modifier.glass(CircleShape))
+    Box(modifier.size(size).then(if (filled) Modifier.clip(CircleShape).background(C.text) else Modifier.glass(CircleShape, strong = true))
         .pressable { onClick() }.semantics { contentDescription = desc }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
         contentAlignment = Alignment.Center) { Icon(ic, if (filled) C.bg else C.text, size * 0.46f) }
 
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, icon: Ic? = null, inverted: Boolean = false, color: Color? = null, onClick: (() -> Unit)? = null) {
     val fg = color ?: if (inverted) C.bg else C.text
-    Row(modifier.clip(CircleShape).background(if (inverted) C.text else (color?.copy(alpha = 0.14f) ?: C.glass))
+    Row(modifier.clip(CircleShape).background(if (inverted) C.text else (color?.copy(alpha = 0.14f) ?: C.surface))
         .then(if (onClick != null) Modifier.pressable { onClick() } else Modifier).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, fg, 14.dp); Spacer(Modifier.width(5.dp)) }
@@ -485,80 +480,84 @@ fun Screen(title: String, onBack: (() -> Unit)? = null, scroll: Boolean = true, 
            imeAware: Boolean = false, onRefresh: (suspend () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     // System back (gesture or button) follows the on-screen back arrow; sheets register their own handler later and win.
     if (onBack != null) BackHandler { onBack() }
+    val scrollState = rememberScrollState()
     Column(Modifier.fillMaxSize().safeDrawingPadding().then(if (imeAware) Modifier.imePadding() else Modifier)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) CircleButton(Ic.BACK, S.BACK, tag = "back", onClick = onBack) else Spacer(Modifier.size(44.dp))
-            Spacer(Modifier.weight(1f)); actions()
-        }
+        // X-style top bar: back, one bold title, actions. A hairline fades in once content scrolls under it.
+        TopBar(title, onBack, help, actions, lifted = scroll && scrollState.value > 4)
         val g = Space.gutter()
         if (scroll) {
             ElasticScrollBox(Modifier.fillMaxWidth().weight(1f), onRefresh = onRefresh) {
-                Column(Modifier.fillMaxSize().padding(horizontal = g).verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (title.isNotEmpty() || help != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Title(title, Modifier.weight(1f, fill = false))
-                            if (help != null) { Spacer(Modifier.width(4.dp)); HelpIcon(help, 22.dp) }
-                        }
-                    }
-                    content()
-                }
+                Column(Modifier.fillMaxSize().padding(horizontal = g).verticalScroll(scrollState).padding(top = 6.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
             }
         } else {
-            Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = g).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (title.isNotEmpty() || help != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Title(title, Modifier.weight(1f, fill = false))
-                        if (help != null) { Spacer(Modifier.width(4.dp)); HelpIcon(help, 22.dp) }
-                    }
-                }
-                content()
-            }
+            Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = g).padding(top = 6.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
         }
         if (bottom != null) Column(Modifier.fillMaxWidth().padding(horizontal = g, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = bottom)
     }
 }
 
+/** Top bar used by every pushed screen: 56 dp, back button, bold title that shrinks before it wraps (max two lines). */
+@Composable
+fun TopBar(title: String, onBack: (() -> Unit)?, help: HelpTopic? = null, actions: @Composable RowScope.() -> Unit = {}, lifted: Boolean = false) {
+    val line by animateFloatAsState(if (lifted) 1f else 0f, Motion.fade(200), label = "barLine")
+    val hair = C.hairline
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).drawBehind { if (line > 0f) drawRect(hair, topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 1.dp.toPx()), alpha = line) }
+        .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) CircleButton(Ic.BACK, S.BACK, size = 40.dp, tag = "back", onClick = onBack) else Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(10.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (title.isNotEmpty()) androidx.compose.foundation.text.BasicText(
+                title, Modifier.weight(1f, fill = false).semantics { heading() },
+                style = TextStyle(color = C.text, fontSize = Type.bar, fontWeight = FontWeight.Bold, lineHeight = 23.sp, letterSpacing = (-0.2).sp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = Type.bar, stepSize = 0.5.sp),
+            )
+            if (help != null) { Spacer(Modifier.width(2.dp)); HelpIcon(help, 20.dp) }
+        }
+        actions()
+    }
+}
+
 @Composable
 fun Card(modifier: Modifier = Modifier, padding: Dp = 18.dp, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().glass().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface).padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 
-/** Grouped list (settings style): rows separated by hairlines inside one glass card. */
+/** Grouped list (settings style): a small caption, then rows separated by hairlines on one flat surface. */
 @Composable
 fun Group(title: String? = null, help: HelpTopic? = null, content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (title != null) Row(Modifier.padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (title != null) Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(title); if (help != null) HelpIcon(help, 16.dp)
     }
-    Column(Modifier.fillMaxWidth().glass(), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface), content = content)
 }
 
 @Composable
 fun ListRow(title: String, icon: Ic? = null, subtitle: String? = null, value: String? = null, help: HelpTopic? = null, chevron: Boolean = true,
             tag: String? = null, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.pressable(enabled, Haptic.TICK) { onClick() } else Modifier)
-        .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Box(Modifier.size(38.dp).glass(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Icon(icon, if (enabled) C.text else C.dim, 20.dp) }; Spacer(Modifier.width(14.dp)) }
-        Column(Modifier.weight(1f)) {
+        if (icon != null) { Icon(icon, if (enabled) C.text else C.dim, 22.dp); Spacer(Modifier.width(16.dp)) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = if (enabled) C.text else C.dim, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2,
+                Text(title, color = if (enabled) C.text else C.dim, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, lineHeight = 21.sp,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (help != null) HelpIcon(help, 16.dp)
             }
-            if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 13.5.sp, lineHeight = 18.sp)
         }
         // The title has priority: a long value shortens with an ellipsis instead of squeezing the title mid-word.
         if (value != null) Text(value, color = C.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp).widthIn(max = 128.dp))
-        trailing?.invoke()
-        if (onClick != null && chevron && trailing == null) { Spacer(Modifier.width(6.dp)); Icon(Ic.CHEVRON, C.dim, 18.dp) }
+            modifier = Modifier.padding(start = 10.dp).widthIn(max = 132.dp))
+        trailing?.let { Spacer(Modifier.width(10.dp)); it() }
+        if (onClick != null && chevron && trailing == null) { Spacer(Modifier.width(6.dp)); Icon(Ic.CHEVRON, C.dim, 16.dp) }
     }
 }
 
 /** Hairline that fades out at the right edge (softer than a hard rule). */
 @Composable fun Divider() {
-    val c = C.glassBorder
-    Box(Modifier.fillMaxWidth().padding(start = 68.dp).height(1.dp).background(Brush.horizontalGradient(listOf(c, c, c.copy(alpha = 0f)))))
+    Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(1.dp).background(C.hairline))
 }
 
 @Composable
@@ -593,10 +592,10 @@ fun ToggleRow(title: String, checked: Boolean, icon: Ic? = null, subtitle: Strin
 @Composable
 fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = false, enabled: Boolean = true, help: HelpTopic? = null, tag: String? = null, onClick: () -> Unit) {
     val ring by animateColorAsState(if (selected) C.text else Color.Transparent, Motion.fade(), label = "ring")
-    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).border(2.dp, ring, RoundedCornerShape(24.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface).border(1.5.dp, ring, RoundedCornerShape(22.dp))
         .pressable(enabled) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-        val bubble by animateColorAsState(if (selected) C.text else C.glass, Motion.fade(), label = "bubble")
-        Box(Modifier.size(48.dp).clip(CircleShape).background(bubble), contentAlignment = Alignment.Center) { Icon(icon, if (selected) C.bg else C.text, 24.dp) }
+        val bubble by animateColorAsState(if (selected) C.text else C.surfaceHi, Motion.fade(), label = "bubble")
+        Box(Modifier.size(46.dp).clip(CircleShape).background(bubble), contentAlignment = Alignment.Center) { Icon(icon, if (selected) C.bg else C.text, 24.dp) }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, color = if (enabled) C.text else C.dim, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -609,8 +608,9 @@ fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = fa
 /** Notice card: icon + text (+ optional help). Monochrome; severity is in the icon and words. */
 @Composable
 fun Notice(text: String, icon: Ic = Ic.INFO, help: HelpTopic? = null, strong: Boolean = false) =
-    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).then(if (strong) Modifier.background(C.text.copy(alpha = 0.08f)).border(1.dp, C.text.copy(alpha = 0.45f), RoundedCornerShape(18.dp)) else Modifier)
-        .padding(14.dp), verticalAlignment = Alignment.Top) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (strong) C.surfaceHi else C.surface)
+        .then(if (strong) Modifier.border(1.dp, C.text.copy(alpha = 0.40f), RoundedCornerShape(18.dp)) else Modifier)
+        .padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.Top) {
         Icon(icon, C.text, 20.dp, Modifier.padding(top = 1.dp)); Spacer(Modifier.width(12.dp))
         Text(text, color = C.text, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
         if (help != null) HelpIcon(help, 16.dp)
@@ -642,7 +642,7 @@ fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Mo
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
         visualTransformation = if (secret && minLines == 1) PasswordVisualTransformation() else VisualTransformation.None, trailingIcon = trailing,
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.text, unfocusedBorderColor = C.glassBorder, focusedLabelColor = C.text,
-            unfocusedLabelColor = C.dim, cursorColor = C.text, focusedContainerColor = C.glass, unfocusedContainerColor = C.glass))
+            unfocusedLabelColor = C.dim, cursorColor = C.text, focusedContainerColor = C.surface, unfocusedContainerColor = C.surface))
 
 // ======================================================================= fitting text + soft shadow
 
@@ -653,6 +653,18 @@ fun FitText(text: String, color: Color, size: androidx.compose.ui.unit.TextUnit,
         maxLines = 1, softWrap = false,
         overflow = TextOverflow.Ellipsis,
         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = size * 0.4f, maxFontSize = size, stepSize = 0.5.sp))
+
+/**
+ * One-line number (amount, balance, percentage): tabular figures, shrinks to fit the width it is given (down to half
+ * size) and is never ellipsized, so a value can not silently lose digits or its unit.
+ */
+@Composable
+fun NumberText(text: String, color: Color, size: androidx.compose.ui.unit.TextUnit, weight: FontWeight = FontWeight.SemiBold, modifier: Modifier = Modifier,
+               align: TextAlign = TextAlign.End, minScale: Float = 0.35f) =
+    androidx.compose.foundation.text.BasicText(text, modifier,
+        style = TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align, fontFeatureSettings = "tnum"),
+        maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = size * minScale, maxFontSize = size, stepSize = 0.25.sp))
 
 /** Soft, wide, low-contrast shadow for floating glass (pill bar). Monochrome; lighter in the light theme. */
 fun Modifier.shadowSoft(shape: androidx.compose.ui.graphics.Shape): Modifier {
@@ -732,7 +744,7 @@ fun WordGrid(words: List<CharArray>, tag: String = "word-grid") {
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().testTag(tag)) {
             val cols = if ((maxWidth - 32.dp) / 2 >= 132.dp * fontScale) 2 else 1
-            Column(Modifier.fillMaxWidth().glass().padding(12.dp).then(if (revealed) Modifier else Modifier.blur(18.dp)),
+            Column(Modifier.fillMaxWidth().surface().padding(12.dp).then(if (revealed) Modifier else Modifier.blur(18.dp)),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val rows = (words.size + cols - 1) / cols
                 for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -865,18 +877,34 @@ internal fun numericRollDirection(previous: String, current: String): Int {
  * screens or large font scales. The whole string is exposed once to accessibility / tests.
  */
 @Composable
-fun AnimatedNumber(text: String, sizeSp: Int = 44, color: Color = C.text, weight: FontWeight = FontWeight.Black, modifier: Modifier = Modifier) =
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+fun AnimatedNumber(text: String, sizeSp: Int = 44, color: Color = C.text, weight: FontWeight = FontWeight.Black, modifier: Modifier = Modifier,
+                   align: Alignment = Alignment.Center) =
+    BoxWithConstraints(modifier, contentAlignment = align) {
     // Fit: big balances on a 320 dp phone with large fonts shrink to the available width instead of clipping.
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
     val maxPx = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
     val spacing = if (sizeSp >= 30) (-0.8).sp else 0.sp
-    val natural = remember(text, sizeSp, weight, density) {
-        measurer.measure(text, TextStyle(fontSize = sizeSp.sp, fontWeight = weight, letterSpacing = spacing, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false).size.width
+    // Each glyph is its own Text (so digits can roll), so the row is as wide as the SUM of the glyphs measured one by
+    // one — kerning and the trailing letter-spacing of every cell included. Measuring the whole string instead (the
+    // old way) under-estimated the row and the tail ("quatri", "SOL") was cut on narrow phones and big fonts.
+    // Glyph widths are whole pixels, so they do not scale linearly: re-measure at the candidate size until it fits.
+    val fit = remember(text, sizeSp, weight, density, maxPx) {
+        fun widthAt(sp: Float): Int {
+            val st = TextStyle(fontSize = sp.sp, fontWeight = weight, letterSpacing = spacing, fontFeatureSettings = "tnum")
+            return text.sumOf { ch -> measurer.measure(ch.toString(), st, maxLines = 1, softWrap = false).size.width }
+        }
+        var f = 1f
+        repeat(6) {
+            val wpx = widthAt(sizeSp * f)
+            if (wpx <= maxPx || wpx == 0 || f <= 0.2f) return@remember f
+            f = (f * maxPx.toFloat() / wpx * 0.98f).coerceAtLeast(0.2f)
+        }
+        f
     }
-    val fit = if (natural > maxPx && natural > 0) (maxPx.toFloat() / natural * 0.97f).coerceAtLeast(0.2f) else 1f
-    val fitted by animateFloatAsState(fit, Motion.smooth(), label = "fit")
+    // Shrinking snaps (a value must never be drawn wider than the screen, even for one frame); growing back animates.
+    val animFit by animateFloatAsState(fit, Motion.smooth(), label = "fit")
+    val fitted = if (fit < animFit) fit else animFit
     val effSp = sizeSp * fitted
     var previous by remember { mutableStateOf(text) }
     val globalDir = remember(text) { numericRollDirection(previous, text) }

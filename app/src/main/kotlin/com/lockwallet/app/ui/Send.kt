@@ -55,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -133,7 +134,7 @@ fun SendSol(c: AppController, p: Platform) {
 @Composable
 fun PrivacyDisclosureCard(review: Boolean = false) {
     if (!review) {
-        Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.GLOBE, C.dim, 16.dp); Spacer(Modifier.width(10.dp))
             Text("Transferência pública: endereços e valor ficam visíveis na rede.", color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
             HelpIcon(Help.PRIVACY_RING, 16.dp)
@@ -142,7 +143,7 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
     }
     Card(padding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(38.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) {
                 Icon(Ic.GLOBE, size = 18.dp)
             }
             Spacer(Modifier.width(10.dp))
@@ -160,25 +161,25 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
 
 @Composable
 fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle: String? = null, logo: @Composable () -> Unit) =
-    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        logo(); Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(asset, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Row(
-                    Modifier.clip(CircleShape).background(C.glass).padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Avatar(name, 16.dp, Modifier.shared("avatar-$id"))
-                    Text(name.take(14), color = C.dim, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            logo(); Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(asset, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Avatar(name, 16.dp, Modifier)
+                    Text(name, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Text(balance ?: "Carregando saldo…", color = C.dim, fontSize = 13.sp, maxLines = 2, lineHeight = 17.sp, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Spacer(Modifier.width(10.dp))
+                NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.widthIn(max = 150.dp))
+            }
         }
-        if (subtitle != null) {
-            Spacer(Modifier.width(8.dp))
-            AnimatedNumber(subtitle, 14, C.text, FontWeight.SemiBold)
+        // Balance on its own full-width line: big or long amounts shrink instead of being cut ("4,20 bi SOL dis…").
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.surfaceHi).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            NumberText(balance ?: "Carregando saldo…", C.dim, 13.sp, FontWeight.Medium, Modifier.weight(1f), align = TextAlign.Start)
         }
     }
 
@@ -195,7 +196,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
     val validAddr = value.length >= 32 && com.lockwallet.core.solana.SolanaPublicKey.fromBase58OrNull(value) != null
     val blockedByAllowlist = value.length >= 32 && match == null && c.chain.policy.allowlistOnly && c.wallets.none { it.address.toBase58() == value }
     Column(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(16.dp),
+        Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -211,13 +212,13 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             trailing = {
                 Row(Modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (value.isNotEmpty()) {
-                        Box(Modifier.size(30.dp).glass(CircleShape).pressable(haptic = Haptic.TICK) { onChange("") }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(30.dp).surface(CircleShape, hi = true).pressable(haptic = Haptic.TICK) { onChange("") }, contentAlignment = Alignment.Center) {
                             Icon(Ic.CLOSE, C.dim, 14.dp)
                         }
                     } else {
                         Chip("Colar", icon = Ic.PASTE) { p.paste()?.let { onChange(it.trim().take(64)) } }
                     }
-                    Box(Modifier.size(34.dp).glass(CircleShape).pressable { c.requestCamera(onScan) }.testTag("scan-qr"), contentAlignment = Alignment.Center) { Icon(Ic.SCAN, size = 18.dp) }
+                    Box(Modifier.size(34.dp).surface(CircleShape, hi = true).pressable { c.requestCamera(onScan) }.testTag("scan-qr"), contentAlignment = Alignment.Center) { Icon(Ic.SCAN, size = 18.dp) }
                 }
             })
         AnimatedVisibility(
@@ -238,7 +239,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
         ) {
             Column(
-                Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().surface(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (match != null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -278,7 +279,7 @@ fun AmountEntry(
     }
     val fontSize by animateFloatAsState(targetFont, Motion.smooth(), label = "amtSize")
     Column(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(horizontal = 16.dp, vertical = 18.dp),
+        Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(horizontal = 16.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -440,7 +441,7 @@ fun Review(c: AppController) {
             }
         }
         val sim = pt.simulation
-        Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(when { sim == null -> Ic.INFO; sim.err == null -> Ic.CHECK; else -> Ic.X_CIRCLE }, size = 20.dp); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(when { sim == null -> "Teste não executado"; sim.err != null -> "O teste falhou"; else -> "Teste na rede: ok" }, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -503,7 +504,7 @@ fun DetailLine(k: String, v: String, help: HelpTopic? = null) =
 fun AckRow(text: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     val s by animateFloatAsState(if (checked) 1f else 0f, Motion.bouncy(), label = "tick")
     val bg by animateColorAsState(if (checked) C.text else androidx.compose.ui.graphics.Color.Transparent, label = "tickbg")
-    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onChange(!checked) }.padding(14.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onChange(!checked) }.padding(14.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(bg).border(1.5.dp, C.text, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
             Icon(Ic.CHECK, C.bg, 18.dp, Modifier.scale(s))
         }

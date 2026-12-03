@@ -69,21 +69,27 @@ class Palette(
     val edgeHi: Color, val edgeLo: Color,
     /** Soft vertical sheen inside glass (top) and the frosted grain strength. */
     val sheen: Color, val grain: Float,
+    /** Solid content surface (grouped lists, cards) and the hairline that separates rows: flat, no rim, no sheen. */
+    val surface: Color = Color(0xFF0F0F11), val hairline: Color = Color(0xFF1E1E21),
+    /** Pressed / selected state of a surface row. */
+    val surfaceHi: Color = Color(0xFF19191C),
 )
 
 // Liquid glass: one shared material (glass()), thin fills, sheets and the pill at ~72% over a real blurred backdrop, crisper rims so the
 // edges still read. Contrast is pinned by GlassContrastTest (text ≥ 7:1 even over the opposite colour behind a sheet).
 internal val Dark = Palette(
-    bg = Color(0xFF040406), text = Color(0xFFFFFFFF), dim = Color(0xFFA6A6AC), faint = Color(0xFF3A3A3C),
-    glass = Color(0x0FFFFFFF), glassStrong = Color(0xB00A0A0C), glassBorder = Color(0x2AFFFFFF), glow = Color(0x4AFFFFFF),
-    scrim = Color(0x78000000), up = Color(0xFF34C759), down = Color(0xFFFF453A),
-    edgeHi = Color(0x66FFFFFF), edgeLo = Color(0x14FFFFFF), sheen = Color(0x16FFFFFF), grain = 0.035f,
+    bg = Color(0xFF000000), text = Color(0xFFFFFFFF), dim = Color(0xFF9A9AA0), faint = Color(0xFF2C2C2E),
+    glass = Color(0x0DFFFFFF), glassStrong = Color(0xB40C0C0E), glassBorder = Color(0x1FFFFFFF), glow = Color(0x2EFFFFFF),
+    scrim = Color(0x8C000000), up = Color(0xFF34C759), down = Color(0xFFFF453A),
+    edgeHi = Color(0x40FFFFFF), edgeLo = Color(0x0FFFFFFF), sheen = Color(0x0FFFFFFF), grain = 0.03f,
+    surface = Color(0xFF0F0F11), hairline = Color(0xFF1E1E21), surfaceHi = Color(0xFF1A1A1D),
 )
 internal val Light = Palette(
-    bg = Color(0xFFFFFFFF), text = Color(0xFF000000), dim = Color(0xFF545458), faint = Color(0xFFD1D1D6),
-    glass = Color(0x07000000), glassStrong = Color(0xB8F7F7F9), glassBorder = Color(0x1C000000), glow = Color(0x24000000),
+    bg = Color(0xFFFFFFFF), text = Color(0xFF000000), dim = Color(0xFF5E5E63), faint = Color(0xFFD1D1D6),
+    glass = Color(0x08000000), glassStrong = Color(0xB8F8F8FA), glassBorder = Color(0x1A000000), glow = Color(0x1C000000),
     scrim = Color(0x5C000000), up = Color(0xFF1C7A35), down = Color(0xFFD70015),
-    edgeHi = Color(0x1A000000), edgeLo = Color(0x24000000), sheen = Color(0x80FFFFFF), grain = 0.03f,
+    edgeHi = Color(0x14000000), edgeLo = Color(0x1F000000), sheen = Color(0x80FFFFFF), grain = 0.025f,
+    surface = Color(0xFFF3F3F5), hairline = Color(0xFFE5E5EA), surfaceHi = Color(0xFFEAEAEE),
 )
 
 object C {
@@ -107,6 +113,9 @@ object C {
     val edgeHi get() = pick { edgeHi }
     val edgeLo get() = pick { edgeLo }
     val sheen get() = pick { sheen }
+    val surface get() = pick { surface }
+    val surfaceHi get() = pick { surfaceHi }
+    val hairline get() = pick { hairline }
     val grain: Float get() = Light.grain + (Dark.grain - Light.grain) * mix
     /** Price change only. */
     val up get() = pick { up }
@@ -116,8 +125,7 @@ object C {
     val ok get() = text
     val warn get() = text
     val risk get() = text
-    val surface get() = glass
-    val line get() = glassBorder
+    val line get() = hairline
 }
 
 /** Shared motion: refined springs for fluid movement, emphasized easing for fades/colour. */
@@ -149,8 +157,10 @@ object Space {
 
 /** Type scale (sp). One place, so every screen uses the same rhythm. */
 object Type {
-    val display = 52.sp; val hero = 44.sp; val title = 30.sp; val titleCompact = 26.sp; val headline = 21.sp
-    val body = 16.sp; val bodySmall = 15.sp; val caption = 13.sp; val label = 12.sp
+    val display = 52.sp; val hero = 44.sp; val title = 28.sp; val titleCompact = 24.sp; val headline = 20.sp
+    val body = 16.sp; val bodySmall = 15.sp; val caption = 13.sp; val label = 13.sp
+    /** Top bar title (X style: bold, one line, next to the back button). */
+    val bar = 19.sp
 }
 
 /** Visual effects capability. RenderEffect blur needs API 31 (our minSdk); otherwise a denser scrim stands in. */
@@ -186,6 +196,10 @@ internal object Wool {
     val brush: ShaderBrush by lazy { ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated)) }
 }
 
+/** Flat content surface: solid, no rim, no sheen (grouped lists, cards, icon bubbles). Glass is for floating chrome only. */
+fun Modifier.surface(shape: Shape = RoundedCornerShape(22.dp), hi: Boolean = false): Modifier =
+    this.clip(shape).background(if (hi) C.surfaceHi else C.surface)
+
 /**
  * Layered glass: translucent fill → soft top sheen → frosted grain → rim light (bright top edge fading to a faint
  * bottom edge). Everything is cached per size with drawWithCache: no allocation per frame.
@@ -209,7 +223,7 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), strong: Boolean = f
         val depth = Brush.verticalGradient(0.6f to Color.Transparent, 1f to lo.copy(alpha = lo.alpha * 0.8f), startY = 0f, endY = size.height)
         onDrawBehind {
             drawOutline(outline, fill)
-            drawOutline(outline, spec)
+            drawOutline(outline, spec, alpha = 0.6f)
             drawOutline(outline, sheenBrush)
             drawOutline(outline, Wool.brush, alpha = grain)
             // Soft depth: the lower edge of the pane is a touch denser, as if the glass had thickness.
@@ -221,19 +235,20 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), strong: Boolean = f
     }
 }
 
-/** Soft monochrome glow behind glass surfaces (blurred with RenderEffect; plain radial gradients as fallback). */
+/**
+ * Canvas: pure black (or white) like X and Phantom, with one faint light pool high on the screen so floating glass
+ * (pill, top bar, sheets) still has something to refract. Content itself sits flat on the canvas.
+ */
 @Composable
 fun AmbientBackground() {
     val glow = C.glow
     val bg = C.bg
     val m = Modifier.fillMaxSize().background(bg)
-    Canvas(if (Fx.blurSupported) m.blur(115.dp) else m) {
+    Canvas(if (Fx.blurSupported) m.blur(120.dp) else m) {
         fun orb(c: Color, r: Float, at: Offset) =
             drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), center = at, radius = r), radius = r, center = at)
-        orb(glow, size.minDimension * 0.66f, Offset(size.width * 0.14f, size.height * 0.06f))
-        orb(glow.copy(alpha = glow.alpha * 0.72f), size.minDimension * 0.48f, Offset(size.width * 0.95f, size.height * 0.36f))
-        orb(glow.copy(alpha = glow.alpha * 0.50f), size.minDimension * 0.54f, Offset(size.width * 0.26f, size.height * 0.94f))
-        orb(glow.copy(alpha = glow.alpha * 0.34f), size.minDimension * 0.38f, Offset(size.width * 0.78f, size.height * 0.12f))
+        orb(glow.copy(alpha = glow.alpha * 0.55f), size.minDimension * 0.70f, Offset(size.width * 0.10f, -size.height * 0.02f))
+        orb(glow.copy(alpha = glow.alpha * 0.22f), size.minDimension * 0.55f, Offset(size.width * 1.0f, size.height * 0.98f))
     }
 }
 

@@ -65,7 +65,7 @@ fun PrivacyTab(c: AppController) {
         HelpIcon(Help.PRIVACY_RING, 20.dp)
     }
 
-    Column(Modifier.fillMaxWidth().glass().padding(22.dp).testTag("privacy-hero"), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxWidth().surface().padding(22.dp).testTag("privacy-hero"), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(64.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) { Icon(Ic.RINGS, C.bg, 30.dp) }
         Text("Saldo confidencial", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -118,7 +118,7 @@ fun PrivacyTab(c: AppController) {
 @Composable
 private fun VisibilityRow(ic: Ic, title: String, sub: String) =
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).glass(CircleShape), contentAlignment = Alignment.Center) { Icon(ic, size = 20.dp) }
+        Box(Modifier.size(40.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(ic, size = 20.dp) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -200,7 +200,7 @@ fun ContactsScreen(c: AppController, p: Platform) {
         if (pol.allowlistOnly) Notice("“Somente contatos” está ativo: um contato novo pode receber 24 h depois de adicionado.", Ic.LIST_CHECK, Help.ALLOWLIST)
         if (list.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(64.dp).glass(CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.CONTACTS, size = 28.dp) }
+                Box(Modifier.size(64.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(Ic.CONTACTS, size = 28.dp) }
                 Text("Nenhum contato", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Body("Salve os endereços que você já conferiu para enviar sem copiar do histórico.", align = TextAlign.Center)
             }

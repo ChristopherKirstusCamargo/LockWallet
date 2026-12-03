@@ -108,6 +108,9 @@ object Compact {
     /** SOL for display: Fmt.sol below one million SOL (or when [compact] is off), compact above. */
     fun sol(lamports: Long, compact: Boolean = true): String = units(lamports, 9, compact) + " SOL"
 
+    /** A reward or gain: "+1,25 SOL", but "< 0,01 SOL" (no "+<") when it is below a cent. */
+    fun gainSol(lamports: Long, compact: Boolean = true): String = sol(lamports, compact).let { if (it.startsWith("<")) it else "+$it" }
+
     /** Display quantity: compact from one million (when [compact]), otherwise two decimals ([display]). */
     fun units(units: Long, decimals: Int, compact: Boolean = true): String {
         val d = Amounts.toDecimal(units, decimals)
