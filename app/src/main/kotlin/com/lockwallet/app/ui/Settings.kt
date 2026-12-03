@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -840,7 +841,7 @@ private fun ColumnScope.UpdateSheet(c: AppController) {
     )
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(46.dp).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(46.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
             val spinning = phase.isRunningInBackground && Motion.enabled
             Icon(
                 when (phase) {

@@ -85,7 +85,7 @@ internal val Dark = Palette(
     surface = Color(0xFF0F0F11), hairline = Color(0xFF1E1E21), surfaceHi = Color(0xFF1A1A1D),
 )
 internal val Light = Palette(
-    bg = Color(0xFFFFFFFF), text = Color(0xFF000000), dim = Color(0xFF5E5E63), faint = Color(0xFFD1D1D6),
+    bg = Color(0xFFFFFFFF), text = Color(0xFF000000), dim = Color(0xFF58585D), faint = Color(0xFFD1D1D6),
     glass = Color(0x08000000), glassStrong = Color(0xB8F8F8FA), glassBorder = Color(0x1A000000), glow = Color(0x1C000000),
     scrim = Color(0x5C000000), up = Color(0xFF1C7A35), down = Color(0xFFD70015),
     edgeHi = Color(0x14000000), edgeLo = Color(0x1F000000), sheen = Color(0x80FFFFFF), grain = 0.025f,

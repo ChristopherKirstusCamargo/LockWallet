@@ -75,3 +75,24 @@ class MonochromeTest(private val theme: String, private val role: String) {
         if (role == "glass") assertTrue("panel glass must stay thin", c.alpha <= 0.06f)
     }
 }
+
+/** R4 flat surfaces (cards, grouped lists, icon bubbles, keypad): text AAA, secondary text AA, hairlines visible but quiet. */
+@RunWith(Parameterized::class)
+class FlatSurfaceContrastTest(private val theme: String, private val which: String) {
+    companion object {
+        @JvmStatic @Parameterized.Parameters(name = "{0} {1}")
+        fun data(): List<Array<Any>> = listOf("dark", "light").flatMap { t -> listOf("bg", "surface", "surfaceHi").map { arrayOf<Any>(t, it) } }
+    }
+
+    @Test fun legible() {
+        val p: Palette = if (theme == "dark") Dark else Light
+        val s = when (which) { "bg" -> p.bg; "surface" -> p.surface; else -> p.surfaceHi }
+        assertTrue("$theme $which text ${ratio(p.text, s)}", ratio(p.text, s) >= 7.0)
+        assertTrue("$theme $which dim ${ratio(p.dim, s)}", ratio(p.dim, s) >= 4.5)
+        assertTrue("$theme $which up ${ratio(p.up, s)}", ratio(p.up, s) >= 3.0)
+        assertTrue("$theme $which down ${ratio(p.down, s)}", ratio(p.down, s) >= 3.0)
+        if (which != "surfaceHi") assertTrue("$theme $which hairline ${ratio(p.hairline, s)}", ratio(p.hairline, s) in 1.08..2.0)
+        // A surface must read as a distinct layer on the canvas, and stay quiet (no heavy blocks).
+        if (which != "bg") assertTrue("$theme $which vs bg ${ratio(s, p.bg)}", ratio(s, p.bg) in 1.04..1.6)
+    }
+}

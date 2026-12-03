@@ -432,7 +432,7 @@ fun BioChoice(c: AppController) {
     val biometricReady = biometric == com.lockwallet.custody.local.BiometricAvailability.AVAILABLE
     Screen("Proteção do cofre", onBack = { c.go(Screen.PinCreate) }, help = Help.BIOMETRIC) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(112.dp).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(112.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(Ic.LOCK, size = 52.dp)
             }
         }
@@ -474,7 +474,7 @@ private fun FingerIllustration() {
                 drawCircle(ring.copy(alpha = (1f - f) * 0.35f), size.minDimension / 2 * (0.4f + 0.6f * f), style = Stroke(1.5.dp.toPx()))
             }
         }
-        Box(Modifier.size(112.dp).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) { Icon(Ic.FINGER, size = 56.dp) }
+        Box(Modifier.size(112.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.FINGER, size = 56.dp) }
     }
 }
 
@@ -541,8 +541,8 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         }
         Spacer(Modifier.weight(0.5f))
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(78.dp).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) {
-                Icon(Ic.LOCK, size = 34.dp)
+            Box(Modifier.size(72.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Ic.LOCK, size = 30.dp)
             }
             Chip(
                 if (purpose == null) "COFRE BLOQUEADO" else "AUTORIZAÇÃO NECESSÁRIA",
@@ -565,9 +565,7 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
             LaunchedEffect(purpose, bio, c.foreground) {
                 if (bio && c.foreground) c.autoBiometric(purpose)
             }
-            Column(
-                Modifier.fillMaxWidth().surface(RoundedCornerShape(28.dp)).padding(horizontal = 14.dp, vertical = 16.dp),
-            ) {
+            Column(Modifier.fillMaxWidth()) {
                 PinPad(
                     title,
                     c.lockMessage ?: c.error,

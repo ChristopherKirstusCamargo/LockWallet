@@ -792,7 +792,7 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
     // Compact keypad (v3): keys sized from the available width (never wider than 280 dp, never taller than 56 dp), so it
     // fits a 320 dp phone with large fonts and the thumb travels less. Digits react on press with a spring.
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(title, color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = 26.sp)
+        Text(title, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = 28.sp)
         if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
         // Fit all 6/8/10/12 indicators into the actual content width. Fixed 16 dp cells can
         // overflow on narrow devices or when the parent applies additional horizontal insets.
@@ -823,14 +823,14 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
         ) {
-            Column(Modifier.widthIn(max = 280.dp).fillMaxWidth().testTag("pinpad"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (row in keys.chunked(3)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.widthIn(max = 290.dp).fillMaxWidth().testTag("pinpad"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (row in keys.chunked(3)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (k in row) {
                         val src = remember { MutableInteractionSource() }
                         val pressed by src.collectIsPressedAsState()
                         val s by animateFloatAsState(if (pressed) 0.9f else 1f, Motion.bouncy(), label = "key")
-                        val bg by animateColorAsState(if (k.isEmpty()) Color.Transparent else if (pressed) C.glow else C.glass, Motion.fade(90), label = "keybg")
-                        Box(Modifier.weight(1f).height(54.dp).scale(s).clip(RoundedCornerShape(16.dp)).background(bg)
+                        val bg by animateColorAsState(if (k.isEmpty()) Color.Transparent else if (pressed) C.surfaceHi else if (k.length > 1) Color.Transparent else C.surface, Motion.fade(90), label = "keybg")
+                        Box(Modifier.weight(1f).height(56.dp).scale(s).clip(RoundedCornerShape(28.dp)).background(bg)
                             .clickable(src, indication = null, enabled = enabled && k.isNotEmpty()) {
                                 h(Haptic.TICK)
                                 when (k) {
@@ -846,7 +846,7 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
                             when (k) {
                                 "del" -> Icon(Ic.BACK, size = 22.dp)
                                 "bio" -> Icon(Ic.FINGER, size = 24.dp)
-                                else -> Text(k, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+                                else -> Text(k, color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Normal, style = TextStyle(fontFeatureSettings = "tnum"))
                             }
                         }
                     }
