@@ -164,7 +164,7 @@ class MainUiTest {
         rule.onNodeWithTag("price").performClick()
         rule.waitForIdle()
         assertFalse(c.balanceInSol)
-        rule.onAllNodesWithText("+5,00% 24 h").onFirst().assertExists()   // 24 h change chip (70 → 73.5)
+        rule.onAllNodesWithText("+5,00%").onFirst().assertExists()   // 24 h change pill (70 → 73.5); "24 h" is its own run
         rule.onNodeWithText("Conta 1").assertExists()
         rule.onNodeWithTag("home-send").assertExists()
         rule.onNodeWithTag("home-receive").assertExists()

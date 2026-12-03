@@ -96,7 +96,7 @@ class FinalPassUiTest {
         start()
         // 24 h price move is labelled as SOL market data, next to the balance.
         rule.onNodeWithTag("price-24h").assertExists()
-        rule.onAllNodesWithText("+3,00% 24 h").fetchSemanticsNodes().isNotEmpty().let(::assertTrue)
+        rule.onAllNodesWithText("+3,00%").fetchSemanticsNodes().isNotEmpty().let(::assertTrue) // R4 hero: change and period are separate runs
         rule.onNodeWithText("Saldo total").assertExists()
         shot("home-price-dark")
         rule.runOnUiThread { C.dark = false }; rule.mainClock.advanceTimeBy(1_000)

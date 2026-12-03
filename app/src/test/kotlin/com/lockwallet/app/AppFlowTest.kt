@@ -297,9 +297,12 @@ class AppFlowTest {
 @RunWith(RobolectricTestRunner::class)
 class FiatFormatTest {
     @Test fun formatsExactDecimalsInPtBr() {
+        // Display rule: two decimals, TRUNCATED — never shows more than is held (R4: was half-even, "436,24").
         val usd = com.lockwallet.app.ui.formatFiat(java.math.BigDecimal("73.965"), com.lockwallet.data.price.Fiat.USD)
-        assertTrue(usd, usd.contains("73,96") || usd.contains("73,97"))
+        assertTrue(usd, usd.contains("73,96"))
         val brl = com.lockwallet.app.ui.formatFiat(java.math.BigDecimal("436.2381734999999038455"), com.lockwallet.data.price.Fiat.BRL)
-        assertTrue(brl, brl.startsWith("R$") && brl.contains("436,24"))
+        assertTrue(brl, brl.startsWith("R$") && brl.contains("436,23"))
+        val almost = com.lockwallet.app.ui.formatFiat(java.math.BigDecimal("10.999"), com.lockwallet.data.price.Fiat.BRL)
+        assertTrue(almost, almost.contains("10,99"))
     }
 }

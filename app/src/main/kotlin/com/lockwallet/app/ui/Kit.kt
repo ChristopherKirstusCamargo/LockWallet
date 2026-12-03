@@ -577,31 +577,39 @@ fun ListRow(title: String, icon: Ic? = null, subtitle: String? = null, value: St
  */
 @Composable
 fun WordSafeText(text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Ellipsis) =
-    BoxWithConstraints(modifier) {
-        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-        val maxPx = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
-        val scale = remember(text, style, maxPx) {
-            val words = text.split(' ', '\n').filter { it.isNotEmpty() }
-            fun longestAt(f: Float): Int {
-                val st = if (f >= 1f) style else style.copy(fontSize = style.fontSize * f)
-                return words.maxOfOrNull { w -> measurer.measure(w, st, maxLines = 1, softWrap = false).size.width } ?: 0
+    // A plain BasicText with a custom auto-size policy: works everywhere (FlowRow, intrinsic measurement), unlike a
+    // BoxWithConstraints wrapper.
+    androidx.compose.foundation.text.BasicText(text, modifier, style = style, maxLines = maxLines, overflow = overflow,
+        autoSize = remember(style.fontSize) { WordSafeAutoSize(style.fontSize) })
+
+/** Largest size (down to 45 %) at which no line breaks inside a word and nothing overflows. */
+private class WordSafeAutoSize(private val max: androidx.compose.ui.unit.TextUnit) : androidx.compose.foundation.text.TextAutoSize {
+    override fun androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope.getFontSize(
+        constraints: androidx.compose.ui.unit.Constraints, text: androidx.compose.ui.text.AnnotatedString,
+    ): androidx.compose.ui.unit.TextUnit {
+        if (!max.isSpecified) return max
+        val str = text.text
+        var f = 1f
+        while (f > 0.45f) {
+            val size = max * f
+            val r = performLayout(constraints, text, size)
+            val split = (0 until r.lineCount - 1).any { i ->
+                val e = r.getLineEnd(i)
+                e in 1 until str.length && str[e - 1].isLetterOrDigit() && str[e].isLetterOrDigit() && !cjk(str[e - 1]) && !cjk(str[e])
             }
-            // Glyph widths do not scale linearly (pixel rounding), so re-measure at the candidate size until it fits.
-            var f = 1f
-            repeat(6) {
-                val wpx = longestAt(f)
-                if (wpx <= maxPx || wpx == 0 || f <= 0.45f) return@remember f
-                f = (f * maxPx.toFloat() / wpx * 0.97f).coerceAtLeast(0.45f)
-            }
-            f
+            val wide = (0 until r.lineCount).any { r.getLineRight(it) - r.getLineLeft(it) > r.size.width + 1f }
+            if (!split && !wide && !r.didOverflowHeight) return size
+            f -= 0.05f
         }
-        val st = if (scale >= 1f) style else style.copy(
-            fontSize = style.fontSize * scale,
-            lineHeight = if (style.lineHeight.isSpecified) style.lineHeight * scale else style.lineHeight,
-        )
-        // BasicText: exactly the measured style (Material Text would merge LocalTextStyle letter-spacing and draw wider).
-        androidx.compose.foundation.text.BasicText(text, style = st, maxLines = maxLines, overflow = overflow)
+        return max * 0.45f
     }
+    // Chinese / Japanese break between any two characters by design: that is not a split word.
+    private fun cjk(c: Char) = Character.UnicodeScript.of(c.code).let {
+        it == Character.UnicodeScript.HAN || it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA
+    }
+    override fun equals(other: Any?) = other is WordSafeAutoSize && other.max == max
+    override fun hashCode() = max.hashCode()
+}
 
 /** Hairline that fades out at the right edge (softer than a hard rule). */
 @Composable fun Divider() {
