@@ -111,4 +111,19 @@ class R4SecuritySweepTest {
         c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
         assertEquals(1, rpc.sent.distinct().size)
     }
+
+    /** R4-S3: only a strictly newer dotted version is offered as an update. */
+    @Test fun updaterOffersOnlyStrictlyNewerTags() {
+        val u = com.lockwallet.app.update.AppUpdater
+        assertEquals(true, u.isNewerTag("v5.9.1", "5.9.0"))
+        assertEquals(true, u.isNewerTag("v5.10.0", "5.9.0"))
+        assertEquals(true, u.isNewerTag("6", "5.9.0"))
+        assertEquals(false, u.isNewerTag("v5.9.0", "5.9.0"))
+        assertEquals(false, u.isNewerTag("v5.9", "5.9.0"))
+        assertEquals(false, u.isNewerTag("v5.8.9", "5.9.0"))
+        assertEquals(false, u.isNewerTag("v4.99.99", "5.9.0"))
+        assertEquals(null, u.isNewerTag("lock-wallet", "5.9.0"))
+        assertEquals(null, u.isNewerTag("v5.9.0-rc1", "5.9.0"))
+        assertEquals(null, u.isNewerTag("v99999999999.0", "5.9.0"))
+    }
 }
