@@ -280,7 +280,7 @@ fun StakeAccountScreen(c: AppController, p: Platform, address: String) {
     Screen("", onBack = { c.home(); c.tab = Tab.STAKE }, help = Help.STAKE_STATES) {
         if (v == null || me == null) { Body(S.STAKE_GONE); return@Screen }
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(64.dp).clip(CircleShape).background(C.text).shared("stake-$address"), contentAlignment = Alignment.Center) { Icon(Ic.STAKE, C.bg, 28.dp) }
+            Box(Modifier.size(64.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape).shared("stake-$address"), contentAlignment = Alignment.Center) { Icon(Ic.STAKE, C.text, 28.dp) }
             AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(v.lamports, Compact.enabled), 36)
             Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() }, color = C.dim, fontSize = 14.sp)
         }

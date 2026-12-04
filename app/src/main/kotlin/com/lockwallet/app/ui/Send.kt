@@ -391,7 +391,7 @@ fun Review(c: AppController) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val icon = when (pt.intent.kind) { TxKind.SEND_SOL, TxKind.SEND_TOKEN -> Ic.SEND; TxKind.STAKE_CREATE -> Ic.STAKE; else -> Ic.BOLT }
             if (pt.intent.kind == TxKind.SEND_SOL) SolLogo(56.dp, Modifier.shared("logo-sol")) else
-                Box(Modifier.size(56.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) { Icon(icon, C.bg, 26.dp) }
+                Box(Modifier.size(56.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(icon, C.text, 26.dp) }
             val amt = pt.intent.amountUnits?.let { u -> pt.intent.decimals?.let { d -> Fmt.units(u, d) } }
             val mint = pt.intent.mint
             val nativeSol = mint == null
@@ -594,8 +594,8 @@ private fun StatusOrb(ok: Boolean, bad: Boolean) {
             drawCircle(faint, style = Stroke(3.dp.toPx()))
             if (!ok && !bad) drawArc(ring, spin, 90f, false, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
         }
-        if (ok || bad) Box(Modifier.size(96.dp).scale(pop.value).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) {
-            Icon(if (ok) Ic.CHECK else Ic.CLOSE, C.bg, 44.dp)
+        if (ok || bad) Box(Modifier.size(96.dp).scale(pop.value).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(if (ok) Ic.CHECK else Ic.CLOSE, if (ok) C.up else C.text, 44.dp)
         }
     }
 }

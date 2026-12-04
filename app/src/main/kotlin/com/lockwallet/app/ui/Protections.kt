@@ -1,6 +1,7 @@
 package com.lockwallet.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +68,7 @@ fun PrivacyTab(c: AppController) {
 
     Column(Modifier.fillMaxWidth().surface().padding(22.dp).testTag("privacy-hero"), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(64.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) { Icon(Ic.RINGS, C.bg, 30.dp) }
+        Box(Modifier.size(64.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.RINGS, C.text, 30.dp) }
         Text("Saldo confidencial", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text("Valores e ativos das transferências ficam cifrados na rede. Endereços, depósitos e retiradas continuam públicos.",
             color = C.dim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)

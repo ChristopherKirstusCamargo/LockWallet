@@ -307,7 +307,7 @@ private fun HomeTab(c: AppController, p: Platform) {
         HomeAction(
             // One word like its neighbours, so the four labels share one baseline (the screen title keeps the full name).
             tr("Lightning", "闪电", "त्वरित", "Relámpago", "سريع", "Éclair", "লাইটনিং", "Relâmpago", "Kilat", "لائٹننگ"),
-            Ic.BOLT, "home-lightning", Modifier.weight(1f), accented = true,
+            Ic.BOLT, "home-lightning", Modifier.weight(1f),
         ) { c.error = null; c.go(Screen.LightningSend) }
     }
     if (c.needsBackup(w)) BackupCard(c, w)
@@ -585,12 +585,12 @@ private fun BackupCard(c: AppController, w: WalletInfo) =
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).border(1.dp, C.text.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
         .pressable { c.exportResult = null; c.go(Screen.Authorize(AuthPurpose.ExportLwrp(w.id))) }.padding(16.dp).testTag("backup-card"),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.bg, 21.dp) }
+        Box(Modifier.size(42.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.text, 21.dp) }
         Spacer(Modifier.width(14.dp))
         androidx.compose.foundation.layout.FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
             Text(tr("Back up wallet", "请立即备份", "बैकअप लें", "Haz el respaldo", "انسخ احتياطياً", "Sauvegarder", "ব্যাকআপ নিন", "Faça o backup", "Buat cadangan", "بیک اپ لیں"), color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Chip(tr("Required", "必需", "अनिवार्य", "Obligatorio", "إلزامي", "Requis", "আবশ্যক", "Obrigatório", "Wajib", "لازمی"), inverted = true)
+            Chip(tr("Required", "必需", "अनिवार्य", "Obligatorio", "إلزامي", "Requis", "আবশ্যক", "Obrigatório", "Wajib", "لازمی"))
         }
         HelpIcon(Help.BACKUP_REQUIRED, 16.dp)
     }

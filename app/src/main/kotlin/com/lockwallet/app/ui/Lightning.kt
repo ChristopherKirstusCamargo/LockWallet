@@ -497,8 +497,8 @@ fun LightningSendScreen(c: AppController) {
                 availLine,
                 subtitle = if (!c.hideBalance && v.liquidValue != null && v.fiat != null) formatFiat(v.liquidValue, v.fiat) else null,
             ) {
-                Box(Modifier.size(42.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) {
-                    Icon(Ic.BOLT, C.bg, 22.dp)
+                Box(Modifier.size(42.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Ic.BOLT, C.text, 22.dp)
                 }
             }
         }
