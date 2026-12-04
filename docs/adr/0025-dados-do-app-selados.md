@@ -25,6 +25,10 @@
 - Quem tem root e escreve nas preferências ainda pode **remover** uma chave (que volta ao padrão, por exemplo modo somente
   contatos desligado) ou restaurar um arquivo selado antigo; o ganho é confidencialidade e
   detecção de forja/edição parcial, não um contador monotônico de hardware.
+- Depois da migração, blocos antigos em texto claro podem permanecer na memória flash até serem sobrescritos pelo
+  sistema de arquivos (a regravação do XML não garante apagamento físico); o mesmo vale para a cópia `.lwle.prev`, que
+  é sobrescrita com zeros antes de ser removida, mas está sujeita ao nivelamento de desgaste da flash. Ela contém apenas
+  texto cifrado.
 - Preferências de interface (tema, idioma, carteira selecionada, itens ocultos) continuam em texto claro: não são
   segredo e não alteram o que é assinado.
 
