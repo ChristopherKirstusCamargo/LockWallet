@@ -167,23 +167,19 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
         Row(verticalAlignment = Alignment.CenterVertically) {
             logo(); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(asset, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                WordSafeText(asset, TextStyle(color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold), maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Avatar(name, 16.dp, Modifier)
                     Text(name, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-            if (subtitle != null && subtitle.length <= 14) {
-                Spacer(Modifier.width(10.dp))
-                NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.widthIn(max = 150.dp))
             }
         }
         // Balance on its own full-width line: big or long amounts shrink instead of being cut ("4,20 bi SOL dis…").
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.surfaceHi).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // A long fiat value (billions) gets its own full-width line instead of squeezing the account name.
-                if (subtitle != null && subtitle.length > 14) NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.fillMaxWidth(), align = TextAlign.Start)
+                // The fiat value leads the balance block: it never squeezes the asset title or the account name.
+                if (subtitle != null) NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.fillMaxWidth(), align = TextAlign.Start)
                 NumberText(balance ?: "Carregando saldo…", C.dim, 13.sp, FontWeight.Medium, Modifier.fillMaxWidth(), align = TextAlign.Start)
             }
         }

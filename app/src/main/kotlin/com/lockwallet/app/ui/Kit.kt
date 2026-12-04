@@ -488,7 +488,21 @@ fun Screen(title: String, onBack: (() -> Unit)? = null, scroll: Boolean = true, 
         TopBar(title, onBack, help, actions, lifted = scroll && scrollState.value > 4)
         val g = Space.gutter()
         if (scroll) {
-            ElasticScrollBox(Modifier.fillMaxWidth().weight(1f), onRefresh = onRefresh) {
+            // Content scrolling under a pinned bottom action bar dissolves into it (no hard cut through a row), and a
+            // hairline marks the bar while there is more to read below.
+            val more = bottom != null && scrollState.canScrollForward
+            val fade by animateFloatAsState(if (more) 1f else 0f, Motion.fade(200), label = "bottomFade")
+            ElasticScrollBox(Modifier.fillMaxWidth().weight(1f)
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    if (fade > 0f) {
+                        val h = 36.dp.toPx()
+                        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = fade)), startY = size.height - h, endY = size.height),
+                            topLeft = Offset(0f, size.height - h), blendMode = androidx.compose.ui.graphics.BlendMode.DstOut)
+                        drawRect(C.hairline.copy(alpha = C.hairline.alpha * fade), topLeft = Offset(0f, size.height - 1.dp.toPx()))
+                    }
+                }, onRefresh = onRefresh) {
                 Column(Modifier.fillMaxSize().padding(horizontal = g).verticalScroll(scrollState).padding(top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
             }

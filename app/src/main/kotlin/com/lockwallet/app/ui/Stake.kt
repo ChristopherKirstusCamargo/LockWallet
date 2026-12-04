@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -172,7 +174,12 @@ fun StakeNew(c: AppController) {
                 val visible = curated.filterNot { it.hidden }
                 Column(Modifier.fillMaxWidth().surface().padding(vertical = 6.dp, horizontal = 4.dp).animateContentSize(Motion.soft()).testTag("curated-block")) {
                     visible.forEachIndexed { i, v -> key(v.entry.vote) { CuratedRow(v, i, picked == v.entry.vote) { picked = v.entry.vote } } }
-                    if (visible.isEmpty()) Body(S.curatedHidden(curated.size), modifier = Modifier.padding(14.dp))
+                    if (visible.isEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp).testTag("curated-empty"),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(C.surfaceHi), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.dim, 20.dp) }
+                        WordSafeText(S.curatedHidden(curated.size), TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 3)
+                        Text(S.CURATED_ALL_HIDDEN_WHY, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+                    }
                 }
                 val hidden = curated.count { it.hidden }
                 if (hidden in 1 until curated.size) Notice(S.curatedHidden(hidden), Ic.INFO, Help.CURATED)

@@ -206,7 +206,7 @@ fun Modifier.surface(shape: Shape = RoundedCornerShape(22.dp), hi: Boolean = fal
  */
 fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), strong: Boolean = false): Modifier {
     // Strong glass (sheets/menus) is see-through only where the content behind is really blurred; otherwise near-opaque.
-    val fill = if (strong) C.glassStrong.let { if (Fx.blurSupported) it else it.copy(alpha = maxOf(it.alpha, 0.94f)) } else C.glass
+    val fill = if (strong) C.glassStrong.let { if (Fx.blurSupported) it else it.copy(alpha = maxOf(it.alpha, 0.985f)) } else C.glass
     val sheen = C.sheen; val hi = C.edgeHi; val lo = C.edgeLo; val grain = C.grain
     return this.clip(shape).drawWithCache {
         val outline: Outline = shape.createOutline(size, layoutDirection, this)
