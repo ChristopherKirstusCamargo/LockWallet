@@ -57,6 +57,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.lockwallet.app.ui.foundation.HeroDisc
+import com.lockwallet.app.ui.foundation.LwMotion
+import com.lockwallet.app.ui.foundation.SectionCaption
+import com.lockwallet.app.ui.foundation.QuietEmpty
+import com.lockwallet.app.ui.foundation.AvatarDivider
+import com.lockwallet.app.ui.foundation.Stat
+import com.lockwallet.app.ui.foundation.StatGrid
 import com.lockwallet.app.AppController
 import com.lockwallet.app.Loadable
 import com.lockwallet.app.Screen
@@ -75,64 +85,84 @@ fun StakeTab(c: AppController, p: Platform) {
         if (!c.foreground) return@LaunchedEffect
         while (isActive) { c.chain.safely { c.chain.refreshStakes() }; delay(30_000) }
     }
-    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { Title("Stake"); HelpIcon(Help.STAKE, 22.dp) }
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { Title("Stake", Modifier.weight(1f)); HelpIcon(Help.STAKE, 20.dp) }
     val w = c.chain.wallet()
     if (w == null) { Card { Body(S.NO_WALLET, C.text) }; return }
     val st = c.chain.stakes
     val data = st.valueOrNull()
     val list = data?.first.orEmpty()
     val v = valuation(c)
-    Column(Modifier.fillMaxWidth().surface().padding(20.dp), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label("Total em stake")
+    // Hero: flat on the canvas and left-aligned like the Home balance (caption → figure → fiat), no boxed card.
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("stake-hero"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Total em stake", color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (data == null && st !is Loadable.Failed) Skeleton(Modifier.size(180.dp, 44.dp))
         else if (data == null) {
-            Text("—", color = C.text, fontSize = 36.sp, fontWeight = FontWeight.Black)
+            Text("—", color = C.text, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text("Sem conexão", color = C.dim, fontSize = 15.sp)
         } else {
             val total = list.sumOf { it.lamports }
-            AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(total, Compact.enabled), 36, weight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), align = Alignment.CenterStart)
+            AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(total, Compact.enabled), 40, weight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), align = Alignment.CenterStart)
             if (!c.hideBalance) v.price?.let { pr -> AnimatedNumber(formatFiat(Amounts.toDecimal(total, 9).multiply(pr), v.fiat!!), 15, C.dim, FontWeight.Normal, Modifier.fillMaxWidth(), Alignment.CenterStart) }
         }
-        data?.second?.let { ep ->
-            val frac = if (ep.slotsInEpoch > 0) (ep.slotIndex.toBigDecimal().divide(ep.slotsInEpoch.toBigDecimal(), 4, java.math.RoundingMode.DOWN)).toFloat() else 0f
-            val anim by animateFloatAsState(frac, Motion.soft(), label = "epoch")
-            SpacerH(6.dp)
+    }
+    if (st is Loadable.Failed && data != null) Text("Sem conexão · valores da última leitura", color = C.dim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+    // Epoch: one quiet strip (label · progress · percent), thin bar, no second card.
+    data?.second?.let { ep ->
+        val frac = if (ep.slotsInEpoch > 0) (ep.slotIndex.toBigDecimal().divide(ep.slotsInEpoch.toBigDecimal(), 4, java.math.RoundingMode.DOWN)).toFloat() else 0f
+        val anim by animateFloatAsState(frac, LwMotion.settle(), label = "epoch")
+        Column(Modifier.fillMaxWidth().surface().padding(horizontal = 16.dp, vertical = 14.dp).testTag("stake-epoch"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Época ${ep.epoch}", color = C.dim, fontSize = 13.sp); HelpIcon(Help.EPOCH, 14.dp)
-                Spacer(Modifier.weight(1f)); Text("${(frac * 100).toInt()}%", color = C.dim, fontSize = 13.sp)
+                Text("Época ${ep.epoch}", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); HelpIcon(Help.EPOCH, 14.dp)
+                Spacer(Modifier.weight(1f))
+                WordSafeText("${(frac * 100).toInt()}%\u00A0concluída", TextStyle(color = C.dim, fontSize = 13.sp, fontFeatureSettings = "tnum", textAlign = TextAlign.End),
+                    Modifier.padding(start = 8.dp), maxLines = 1)
             }
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(C.faint)) {
-                Box(Modifier.fillMaxWidth(anim).fillMaxHeight().clip(CircleShape).background(C.text))
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(C.surfaceHi)) {
+                Box(Modifier.fillMaxWidth(anim).fillMaxHeight().clip(CircleShape).background(C.text.copy(alpha = 0.85f)))
             }
         }
-        if (st is Loadable.Failed) Text("Sem conexão", color = C.dim, fontSize = 12.sp)
     }
     Primary("Novo stake", icon = Ic.PLUS, tag = "stake-new") { c.error = null; c.go(Screen.StakeNew) }
     if (data == null && st !is Loadable.Failed) Column(Modifier.fillMaxWidth().surface().padding(12.dp)) { repeat(2) { SkeletonRow() } }
-    else if (data == null) EmptyState(Ic.GLOBE, "Saldo de stake indisponível sem conexão", "Os valores voltam assim que a rede responder.", Modifier.surface())
-    else if (list.isEmpty()) EmptyState(Ic.STAKE, "Nenhum stake ainda", "Coloque SOL para render com um validador recomendado. Você pode sacar depois.", Modifier.surface())
-    else Column(Modifier.fillMaxWidth().surface().animateContentSize(Motion.soft()).padding(vertical = 4.dp)) {
-        list.forEach { s -> StakeRow(c, s) { c.error = null; c.go(Screen.StakeAccount(s.address.toBase58())) } }
+    else if (data == null) QuietEmpty(Ic.GLOBE, "Saldo de stake indisponível sem conexão", "Os valores voltam assim que a rede responder.", Modifier.surface())
+    else if (list.isEmpty()) QuietEmpty(Ic.STAKE, "Nenhum stake ainda", "Coloque SOL para render com um validador recomendado. Você pode sacar depois.", Modifier.surface())
+    else {
+        SectionCaption(if (list.size == 1) "Sua conta de stake" else "Suas contas de stake", trailing = list.size.takeIf { it > 1 }?.toString())
+        Column(Modifier.fillMaxWidth().surface().animateContentSize(LwMotion.content())) {
+            list.forEachIndexed { i, s ->
+                if (i > 0) AvatarDivider()
+                StakeRow(c, s) { c.error = null; c.go(Screen.StakeAccount(s.address.toBase58())) }
+            }
+        }
     }
 }
 
+/** Display name of the validator a stake is delegated to (curated name, else the short vote account). */
+internal fun stakeValidatorName(v: StakeView): String =
+    v.state.voter?.let { vo -> Curated.LIST.firstOrNull { it.vote == vo.toBase58() }?.name ?: ("Validador " + TxText.short(vo)) } ?: "Sem delegação"
+
+/**
+ * Asset-row rhythm (Phantom): validator initials · name / status on the left, amount / last reward on the right.
+ * The reward sits under the amount it belongs to, so no line has to say "na última época" in tiny type.
+ */
 @Composable
 private fun StakeRow(c: AppController, v: StakeView, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(horizontal = 12.dp, vertical = 12.dp),
+    val name = stakeValidatorName(v)
+    Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK) { onClick() }.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp).testTag("stake-row"),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(Ic.STAKE, size = 20.dp) }
+        TokenAvatar(nameInitials(name), 40.dp)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(v.state.voter?.let { vo -> com.lockwallet.app.Curated.LIST.firstOrNull { it.vote == vo.toBase58() }?.name ?: ("Validador " + TxText.short(vo)) } ?: "Sem delegação",
-                color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() }, color = C.dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() }, color = C.dim, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Column(Modifier.padding(start = 10.dp).widthIn(max = 150.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            NumberText(if (c.hideBalance) "••••" else Compact.sol(v.lamports, Compact.enabled), C.text, 15.sp, FontWeight.SemiBold)
             v.lastReward?.let {
-                // Wraps between words at large fonts (the amount itself is one non-breaking token).
-                WordSafeText(if (c.hideBalance) "••••" else "${Compact.gainSol(it.amount, Compact.enabled).replace(' ', '\u00A0')} na última época",
-                    androidx.compose.ui.text.TextStyle(color = C.dim, fontSize = 12.sp))
+                NumberText(if (c.hideBalance) "••••" else Compact.gainSol(it.amount, Compact.enabled), C.dim, 13.sp, FontWeight.Normal,
+                    Modifier.semantics { contentDescription = "Última época" })
             }
         }
-        NumberText(if (c.hideBalance) "••••" else Compact.sol(v.lamports, Compact.enabled), C.text, 15.sp, FontWeight.SemiBold,
-            Modifier.padding(start = 8.dp).widthIn(max = 128.dp))
     }
 }
 
@@ -158,19 +188,16 @@ fun StakeNew(c: AppController) {
             fiatHint = if (c.hideBalance) "•••• SOL disponíveis" else bal?.let { "${Compact.sol(it, Compact.enabled)} disponíveis" },
             onMax = null,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("Mínimo", modifier = Modifier.weight(1f))
-            c.chain.stakeMinimumLamports?.let { Text("${Fmt.sol(it)} SOL", color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-            HelpIcon(Help.MIN_STAKE, 16.dp)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) { Label("Recomendados", modifier = Modifier.weight(1f)); HelpIcon(Help.CURATED_ORDER, 16.dp) }
+        // Same number format as "disponíveis" above (two decimals); tiny minimums keep their exact digits.
+        SectionCaption("Mínimo", Help.MIN_STAKE, trailing = c.chain.stakeMinimumLamports?.let { if (it >= 10_000_000L) Compact.sol(it, Compact.enabled) else "${Fmt.sol(it)} SOL" })
+        SectionCaption("Recomendados", Help.CURATED_ORDER)
         val vs = c.chain.validators
         when {
             curated.isNotEmpty() -> {
                 val visible = curated.filterNot { it.hidden }
                 Column(Modifier.fillMaxWidth().surface().padding(vertical = 6.dp, horizontal = 4.dp).animateContentSize(Motion.soft()).testTag("curated-block")) {
                     visible.forEachIndexed { i, v -> key(v.entry.vote) { CuratedRow(v, i, picked == v.entry.vote) { picked = v.entry.vote } } }
-                    if (visible.isEmpty()) EmptyState(Ic.SHIELD, S.curatedHidden(curated.size), S.CURATED_ALL_HIDDEN_WHY, Modifier.testTag("curated-empty"))
+                    if (visible.isEmpty()) QuietEmpty(Ic.SHIELD, S.curatedHidden(curated.size), S.CURATED_ALL_HIDDEN_WHY, Modifier.testTag("curated-empty"))
                 }
                 val hidden = curated.count { it.hidden }
                 if (hidden in 1 until curated.size) Notice(S.curatedHidden(hidden), Ic.INFO, Help.CURATED)
@@ -277,30 +304,45 @@ fun StakeAccountScreen(c: AppController, p: Platform, address: String) {
     var split by remember { mutableStateOf("") }
     var showSplit by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { c.chain.safely { c.chain.loadValidators() } }
-    Screen("", onBack = { c.home(); c.tab = Tab.STAKE }, help = Help.STAKE_STATES) {
+    fun hide(x: String) = if (c.hideBalance) "••••" else x
+    Screen("Conta de stake", onBack = { c.home(); c.tab = Tab.STAKE }, help = Help.STAKE_STATES) {
         if (v == null || me == null) { Body(S.STAKE_GONE); return@Screen }
+        val name = stakeValidatorName(v)
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(64.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape).shared("stake-$address"), contentAlignment = Alignment.Center) { Icon(Ic.STAKE, C.text, 28.dp) }
-            AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(v.lamports, Compact.enabled), 36)
-            Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() }, color = C.dim, fontSize = 14.sp)
+            HeroDisc(Ic.STAKE, 64.dp, Modifier.shared("stake-$address"))
+            SpacerH(4.dp)
+            AnimatedNumber(hide(Compact.sol(v.lamports, Compact.enabled)), 40, weight = FontWeight.Bold)
+            Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() } + " · " + name, color = C.dim, fontSize = 14.sp,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
         StakeTimeline(v.lifecycle)
+        val info = v.state.voter?.let { c.chain.validator(it) }
+        StatGrid(buildList {
+            add(Stat("Delegado", hide(Compact.sol(v.state.delegatedStake, Compact.enabled))))
+            add(Stat("Última recompensa", v.lastReward?.let { hide(Compact.gainSol(it.amount, Compact.enabled)) } ?: "—"))
+            add(Stat("Depósito da conta", hide(Compact.sol(v.state.rentExemptReserve, Compact.enabled)), Help.RENT))
+            add(Stat("Comissão", info?.let { "${it.commission}%" } ?: "—", Help.COMMISSION))
+        }, Modifier.testTag("stake-stats"))
         Group {
-            DetailLine("Delegado", if (c.hideBalance) "••••" else Compact.sol(v.state.delegatedStake, Compact.enabled))
-            DetailLine("Depósito da conta", if (c.hideBalance) "••••" else Compact.sol(v.state.rentExemptReserve, Compact.enabled), Help.RENT)
             v.state.voter?.let { vote ->
-                val info = c.chain.validator(vote)
-                DetailLine("Validador", TxText.short(vote), Help.VALIDATOR)
-                info?.let { DetailLine("Comissão", "${it.commission}%" + if (it.delinquent) " · fora do ar" else "", Help.COMMISSION) }
+                ListRow(name, Ic.STAKE, "Conta de voto " + TxText.short(vote) + if (info?.delinquent == true) " · fora do ar" else "", help = Help.VALIDATOR, chevron = false)
+                Divider()
             }
-            v.lastReward?.let { DetailLine("Última recompensa", if (c.hideBalance) "••••" else Compact.gainSol(it.amount, Compact.enabled)) }
-            DetailLine("Controle", if (v.controlledBy(me)) "você" else "outra conta")
+            ListRow("Controle", Ic.KEY, value = if (v.controlledBy(me)) "Você" else "Outra conta", chevron = false)
         }
         if (!v.controlledBy(me)) Notice(S.STAKE_NOT_CONTROLLED, Ic.LOCK)
+        val merge = c.chain.mergeCandidates(v, me)
+        if (merge.isNotEmpty()) {
+            SectionCaption("Juntar outra conta nesta", Help.MERGE)
+            merge.forEach { m ->
+                Secondary("Juntar ${TxText.short(m.address)} · ${hide(Compact.sol(m.lamports, Compact.enabled))}", icon = Ic.MERGE) { c.chain.reviewMerge(address, m.address.toBase58()) }
+            }
+        }
         ErrorText(c.error)
         if (c.busy) { Busy(); return@Screen }
-        if (!v.controlledBy(me) || v.state.hasLockup) return@Screen
-        when (v.lifecycle) {
+        val explorer = c.chain.config.cluster.explorerAddress(address)
+        val canAct = v.controlledBy(me) && !v.state.hasLockup
+        if (canAct) when (v.lifecycle) {
             StakeLifecycle.ACTIVE, StakeLifecycle.ACTIVATING -> Primary("Desativar", tag = "deactivate") { c.chain.reviewDeactivate(address) }
             StakeLifecycle.INACTIVE, StakeLifecycle.INITIALIZED -> Primary(
                 if (c.hideBalance) "Sacar stake" else "Sacar ${Compact.sol(v.lamports, Compact.enabled)}",
@@ -308,24 +350,19 @@ fun StakeAccountScreen(c: AppController, p: Platform, address: String) {
             ) { c.chain.reviewWithdraw(address) }
             StakeLifecycle.DEACTIVATING -> Notice("Desativando", Ic.CLOCK, Help.EPOCH)
         }
-        if (showSplit) {
+        if (canAct && showSplit) {
+            SectionCaption("Dividir em duas contas", Help.SPLIT)
             AmountEntry(split, { split = it }, "SOL", "split-amount", onMax = null)
             Primary("Revisar divisão", enabled = split.isNotBlank()) { c.chain.reviewSplit(address, split) }
             Secondary(S.CANCEL, tag = "cancel-split") { showSplit = false; split = "" }
-        } else if (v.lifecycle != StakeLifecycle.DEACTIVATING) Row(verticalAlignment = Alignment.CenterVertically) {
-            PillButton("Dividir", Modifier.weight(1f), icon = Ic.SPLIT, filled = false) { showSplit = true }; HelpIcon(Help.SPLIT, 18.dp)
-        }
-        val merge = c.chain.mergeCandidates(v, me)
-        if (merge.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Label("Juntar outra conta nesta"); HelpIcon(Help.MERGE, 14.dp) }
-            merge.forEach { m ->
-                Secondary(
-                    "Juntar ${TxText.short(m.address)} · ${if (c.hideBalance) "••••" else Compact.sol(m.lamports, Compact.enabled)}",
-                    icon = Ic.MERGE,
-                ) { c.chain.reviewMerge(address, m.address.toBase58()) }
+        } else {
+            // Secondary actions share one row with equal weight (no orphan help icon pushing one pill off-centre).
+            val splitOk = canAct && v.lifecycle != StakeLifecycle.DEACTIVATING
+            if (splitOk || explorer != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (splitOk) PillButton("Dividir", Modifier.weight(1f), icon = Ic.SPLIT, filled = false) { showSplit = true }
+                explorer?.let { url -> PillButton("Explorador", Modifier.weight(1f), icon = Ic.GLOBE, filled = false) { p.openUrl(url) } }
             }
         }
-        c.chain.config.cluster.explorerAddress(address)?.let { url -> Secondary("Ver no explorador", icon = Ic.GLOBE) { p.openUrl(url) } }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.SectionCaption
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
@@ -407,7 +408,8 @@ fun ColumnScope.CurrencySheet(c: AppController) {
 fun NetworkScreen(c: AppController) {
     val cfg = c.chain.config
     val d = com.lockwallet.data.rpc.NetworkConfig.MAINNET_DEFAULT
-    var primary by remember(cfg) { mutableStateOf(if (cfg.primaryUrl == d.primaryUrl) "" else cfg.primaryUrl) }
+    val current = if (cfg.primaryUrl == d.primaryUrl) "" else cfg.primaryUrl
+    var primary by remember(cfg) { mutableStateOf(current) }
     Screen(
         tr("Network server", "网络服务器", "नेटवर्क सर्वर", "Servidor de red", "خادم الشبكة", "Serveur réseau", "নেটওয়ার্ক সার্ভার", "Servidor da rede", "Server jaringan", "نیٹ ورک سرور"),
         onBack = { c.chain.notice = null; c.home(); c.tab = Tab.SETTINGS },
@@ -417,17 +419,21 @@ fun NetworkScreen(c: AppController) {
             c.chain.notice?.let { Notice(it, Ic.INFO) }
             ErrorText(c.error)
             if (c.busy) Busy(tr("Checking server…", "正在验证节点…", "सर्वर की जाँच हो रही है…", "Comprobando servidor…", "جارٍ فحص الخادم…", "Vérification du serveur…", "সার্ভার যাচাই হচ্ছে…", "Conferindo o servidor…", "Memeriksa server…", "سرور چیک ہو رہا ہے…")) else {
-                Primary(tr("Test and save", "测试并保存", "जांचें और सहेजें", "Probar y guardar", "اختبار وحفظ", "Tester et enregistrer", "পরীক্ষা ও সংরক্ষণ", "Testar e salvar", "Uji dan simpan", "ٹیسٹ اور محفوظ کریں"), tag = "rpc-save") { c.chain.saveEndpoints(primary) }
+                // Dark until there is something to save: the white CTA never sits lit over an unchanged form.
+                Primary(enabled = primary.trim() != current, text = tr("Test and save", "测试并保存", "जांचें और सहेजें", "Probar y guardar", "اختبار وحفظ", "Tester et enregistrer", "পরীক্ষা ও সংরক্ষণ", "Testar e salvar", "Uji dan simpan", "ٹیسٹ اور محفوظ کریں"), tag = "rpc-save") { c.chain.saveEndpoints(primary) }
                 if (c.prefs.customRpc) Secondary(tr("Restore default", "恢复默认", "डिफ़ॉल्ट पर लौटें", "Volver al predeterminado", "العودة للافتراضي", "Revenir par défaut", "ডিফল্টে ফিরুন", "Voltar ao padrão", "Kembali ke bawaan", "ڈیفالٹ پر واپس جائیں")) { c.chain.resetEndpoints() }
             }
         },
     ) {
-        Group {
+        Group(tr("In use", "使用中", "उपयोग में", "En uso", "قيد الاستخدام", "En service", "ব্যবহৃত", "Em uso", "Digunakan", "زیر استعمال")) {
             ListRow(tr("Network", "网络", "नेटवर्क", "Red", "الشبكة", "Réseau", "নেটওয়ার্ক", "Rede", "Jaringan", "نیٹ ورک"), Ic.GLOBE, value = "Solana", help = Help.GENESIS, chevron = false)
             Divider()
-            ListRow(tr("Primary", "主节点", "प्राथमिक", "Principal", "الرئيسي", "Principal", "প্রধান", "Principal", "Utama", "بنیادی"), Ic.LINK, hostLabel(cfg.primaryUrl), chevron = false)
+            ListRow(tr("Primary", "主节点", "प्राथमिक", "Principal", "الرئيسي", "Principal", "প্রধান", "Principal", "Utama", "بنیادی"), Ic.LINK, hostLabel(cfg.primaryUrl),
+                value = if (current.isEmpty()) tr("Default", "默认", "डिफ़ॉल्ट", "Predeterminado", "افتراضي", "Par défaut", "ডিফল্ট", "Padrão", "Bawaan", "ڈیفالٹ")
+                    else tr("Custom", "自定义", "कस्टम", "Propio", "مخصص", "Personnalisé", "কাস্টম", "Próprio", "Kustom", "کسٹم"), chevron = false)
             Divider()
-            ListRow(tr("Fallback", "备用校验节点", "बैकअप", "Reserva", "الاحتياطي", "Secours", "ব্যাকআপ", "Reserva", "Cadangan", "بیک اپ"), Ic.LINK, hostLabel(cfg.secondaryUrl), chevron = false)
+            ListRow(tr("Fallback", "备用校验节点", "बैकअप", "Reserva", "الاحتياطي", "Secours", "ব্যাকআপ", "Reserva", "Cadangan", "بیک اپ"), Ic.SHIELD, hostLabel(cfg.secondaryUrl),
+                value = tr("Fixed", "固定", "स्थिर", "Fijo", "ثابت", "Fixe", "স্থির", "Fixo", "Tetap", "مستقل"), chevron = false)
         }
         // V-16 NTPR: the fallback is only useful as a second, independent opinion. When the custom primary
         // lives on the same registrable domain it is silently ignored — say so, never leave the wallet
@@ -448,9 +454,9 @@ fun NetworkScreen(c: AppController) {
             Ic.WARN,
             strong = true,
         )
-        Label(tr("Custom primary (optional)", "自定义主节点（可选）", "कस्टम सर्वर (वैकल्पिक)", "Servidor propio (opcional)", "خادم مخصص (اختياري)", "Serveur personnalisé (optionnel)", "কাস্টম সার্ভার (ঐচ্ছিক)", "Servidor próprio (opcional)", "Server kustom (opsional)", "کسٹم سرور (اختیاری)"))
-        Field(primary, { primary = it.trim().take(512) }, tr("Primary — blank = default", "主节点 — 留空使用默认", "प्राथमिक — खाली = डिफ़ॉल्ट", "Principal — vacío = predeterminado", "الرئيسي — فارغ = افتراضي", "Principal — vide = défaut", "প্রধান — খালি = ডিফল্ট", "Principal — vazio = padrão", "Utama — kosong = bawaan", "بنیادی — خالی = ڈیفالٹ"), keyboard = KeyboardType.Uri, mono = true)
-        Body(tr(
+        SectionCaption(tr("Custom primary (optional)", "自定义主节点（可选）", "कस्टम सर्वर (वैकल्पिक)", "Servidor propio (opcional)", "خادم مخصص (اختياري)", "Serveur personnalisé (optionnel)", "কাস্টম সার্ভার (ঐচ্ছিক)", "Servidor próprio (opcional)", "Server kustom (opsional)", "کسٹم سرور (اختیاری)"), modifier = Modifier.padding(top = 8.dp))
+        Field(primary, { primary = it.trim().take(512) }, tr("Server URL (blank = default)", "主节点 — 留空使用默认", "प्राथमिक — खाली = डिफ़ॉल्ट", "Principal — vacío = predeterminado", "الرئيسي — فارغ = افتراضي", "Principal — vide = défaut", "প্রধান — খালি = ডিফল্ট", "URL do servidor (vazio = padrão)", "Utama — kosong = bawaan", "بنیادی — خالی = ڈیفالٹ"), keyboard = KeyboardType.Uri, mono = true)
+        Text(color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp), text = tr(
             "The independent fallback server is pinned by the app and cannot be replaced by a custom URL.",
             "备用独立校验节点由应用固定，不可被自定义 URL 替换。",
             "स्वतंत्र बैकअप सर्वर ऐप द्वारा स्थिर है और बदला नहीं जा सकता।",
