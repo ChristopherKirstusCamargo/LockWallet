@@ -55,7 +55,7 @@ Comece sempre com valores pequenos.
   descartados nas telas sensíveis; janela marcada como dado sensível para acessibilidade (Android 14+); `allowBackup=false`,
   regras de extração vazias e zero tráfego em texto claro.
 - **Custódia local:** semente cifrada (`Argon2id` 64 MiB + `AES-256-GCM`) encapsulada por KEK não exportável do Android
-  Keystore (TEE / StrongBox); no código `5.11.0` (ainda não publicada) o envelope é o LWLE v2, com custo do KDF autenticado
+  Keystore (TEE / StrongBox); na `5.11.0` o envelope é o LWLE v2, com custo do KDF autenticado
   e chave de PIN por arquivo via HKDF (ADR 0024), e as proteções de envio ficam seladas por chave do Keystore (ADR 0025); PIN com atraso progressivo autenticado por HMAC que **nunca apaga** a carteira; alias do Keystore
   jamais recriado silenciosamente.
 - **Papéis estritos da biometria (`BIOMETRIC_STRONG` + `CryptoObject`):**

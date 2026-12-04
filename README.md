@@ -2,12 +2,12 @@
 
 **Carteira Solana Mainnet de autocustódia para Android, construída com foco em verificação local de transações, transparência de código e interface monocromática Liquid Glass.**
 
-[Download Oficial (`v5.10.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
+[Download Oficial (`v5.11.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão no código (`main`)** | `5.11.0` (`versionCode 32`) — preparada, **ainda não publicada** |
-| **Release oficial publicada** | [Lock Wallet `v5.10.0` (`versionCode 31`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `e4e8a085346d3acf72c22321013312b066c18eeb97a47e565846e50e90cde91d` |
+| **Versão no código (`main`)** | `5.11.0` (`versionCode 32`) |
+| **Release oficial publicada** | [Lock Wallet `v5.11.0` (`versionCode 32`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `35e9adb2895c9441cc776c65aca9fb50b8b46b17595841ea1baac4d2f3654f00` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
@@ -60,7 +60,7 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 ---
 
-## Em preparação (`5.11.0`, não publicada): criptografia do próprio aplicativo
+## Destaques da `v5.11.0`: criptografia do próprio aplicativo
 
 - **Envelope local LWLE v2 + atualização automática reversível:** custo do Argon2id autenticado no cabeçalho, chaves AES-GCM separadas por HKDF e cópia anterior mantida até a primeira abertura confirmada ([ADR 0024](docs/adr/0024-envelope-lwle-v2-e-atualizacao.md)).
 - **Dados do app selados:** proteções de envio e histórico de destinatários cifrados com chave não exportável do Keystore, com leitura que falha fechada ([ADR 0025](docs/adr/0025-dados-do-app-selados.md)).
@@ -115,7 +115,7 @@ Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRI
 
 ## Instalação, verificação e atualizações
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.10.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.11.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
 2. Confira o hash SHA-256 do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256
@@ -149,7 +149,7 @@ python3 -m pip install --user -r tools/requirements-security.txt
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 ./gradlew ciCheck
-./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.10.0 --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.10.0.cdx.json
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.11.0 --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.10.0.cdx.json
 ```
 
 - **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.10.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
@@ -158,7 +158,7 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 
 ## English
 
-**Lock Wallet** (`v5.10.0`, `versionCode 31`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
+**Lock Wallet** (`v5.11.0`, `versionCode 32`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
 
 - **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). Since `v5.5.0` and hardened through `v5.9.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning against both the installed key and compile-time `OFFICIAL_SIGNING_CERT_SHA256`, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
 - **Hardened security architecture (`v5.9.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK with `vaultLock` concurrency guard), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory` + bounded 8 KiB incremental body reads), monotonic `LWTXJ2` journal epoch anti-rollback, `MAX_REBROADCASTS = 45` divergence cap, official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).

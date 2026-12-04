@@ -2,9 +2,9 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
-## [5.11.0] — Não publicada (em `main`) — criptografia do próprio aplicativo: envelope LWLE v2 e dados do app selados (versionCode 32)
+## [5.11.0] — 2026-12-04 — criptografia do próprio aplicativo: envelope LWLE v2 e dados do app selados (versionCode 32)
 
-> **Estado:** versão preparada no código; **ainda não foi assinada nem publicada**. A última release oficial continua sendo a `v5.10.0`. Esta versão trata a proteção do **próprio aplicativo** (armazenamento local); nenhuma criptografia de moedas/cadeia (BIP-39, SLIP-0010, Ed25519, transações) foi alterada. Revisão interna, sem auditoria externa — veja `docs/adr/0024-envelope-lwle-v2-e-atualizacao.md` e `docs/adr/0025-dados-do-app-selados.md`.
+> **Release oficial:** APK SHA-256 `35e9adb2895c9441cc776c65aca9fb50b8b46b17595841ea1baac4d2f3654f00` · certificado `1705dd89…fbab6a` (mesmo da v5.10.0) · commit compilado `26e6122` · CI run 47316976015. Esta versão trata a proteção do **próprio aplicativo** (armazenamento local); nenhuma criptografia de moedas/cadeia (BIP-39, SLIP-0010, Ed25519, transações) foi alterada. Revisão interna, sem auditoria externa — veja `docs/adr/0024-envelope-lwle-v2-e-atualizacao.md` e `docs/adr/0025-dados-do-app-selados.md`.
 
 ### Segurança
 - **Envelope local LWLE v2 (ADR 0024):** o custo do Argon2id (`m`, `t`, `p`) passa a constar no cabeçalho autenticado, com limites nos dois lados; a chave da camada do PIN deriva por HKDF-SHA-256 (RFC 5869) da saída do Argon2id com `wrap_salt` aleatório e o hash do cabeçalho, de modo que cada chave AES-256-GCM do arquivo cifra exatamente uma mensagem; novo campo `kek_gen` reservado para rotação da KEK; domínios de AAD `-v2` impedem reaproveitar ciphertext entre versões. Custo mantido (64 MiB, t = 3, p = 1): o tempo de desbloqueio não muda.
