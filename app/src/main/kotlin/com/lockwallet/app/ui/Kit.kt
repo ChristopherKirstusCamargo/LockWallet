@@ -1066,13 +1066,15 @@ fun Avatar(
 ) {
     val photo = rememberProfilePicture(photoPath, null, photoRevision, size)
     Box(
-        modifier.size(size).clip(CircleShape).background(if (photo == null) C.text else Color.Transparent),
+        // Monogram avatar is a dark disc with a hairline and a light letter (no white blob on a black app).
+        modifier.size(size).clip(CircleShape).background(if (photo == null) C.surfaceHi else Color.Transparent)
+            .then(if (photo == null) Modifier.border(1.dp, C.hairline, CircleShape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (photo != null) {
             ProfilePictureView(photo)
         } else {
-            Text(name.trim().take(1).uppercase().ifEmpty { "L" }, color = C.bg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
+            Text(name.trim().take(1).uppercase().ifEmpty { "L" }, color = C.text, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
         }
     }
 }

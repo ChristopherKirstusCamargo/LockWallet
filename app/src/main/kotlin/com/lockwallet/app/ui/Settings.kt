@@ -255,7 +255,7 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                 val darkWord = tr("Dark Glass", "深色液态玻璃", "डार्क", "Oscuro", "داكن", "Sombre", "ডার্ক", "Escuro", "Gelap", "ڈارک")
                 val lightWord = tr("Light", "浅色", "लाइट", "Claro", "فاتح", "Clair", "লাইট", "Claro", "Terang", "لائٹ")
                 val langValue = if (c.languageTag == null) {
-                    tr("Auto", "自动", "ऑटो", "Auto", "تلقائي", "Auto", "অটো", "Auto", "Otomatis", "خودکار") + " · " + I18n.lang.nativeName
+                    tr("Auto", "自动", "ऑटो", "Auto", "تلقائي", "Auto", "অটো", "Auto", "Otomatis", "خودکار") + " · " + I18n.lang.nativeName.substringBefore(" (") // short: never "Auto · Português (…"
                 } else {
                     I18n.lang.nativeName
                 }
@@ -587,9 +587,10 @@ fun Detail(c: AppController, p: Platform, id: String) {
             }
             if (v != null && !c.hideBalance) {
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    @Composable fun stat(value: String, label: String) = Row(verticalAlignment = Alignment.Bottom) {
-                        NumberText(value, C.text, 15.sp, FontWeight.Bold, Modifier.widthIn(max = 220.dp), align = TextAlign.Start)
-                        Spacer(Modifier.width(5.dp)); Text(label, color = C.dim, fontSize = 15.sp, maxLines = 1)
+                    // Value and label share one text baseline (X profile stats).
+                    @Composable fun stat(value: String, label: String) = Row {
+                        NumberText(value, C.text, 15.sp, FontWeight.Bold, Modifier.alignByBaseline().widthIn(max = 220.dp), align = TextAlign.Start)
+                        Spacer(Modifier.width(5.dp)); Text(label, color = C.dim, fontSize = 15.sp, maxLines = 1, modifier = Modifier.alignByBaseline())
                     }
                     (v.total ?: v.lamports)?.let { stat(Compact.sol(it, Compact.enabled), tr("total", "总计", "कुल", "total", "إجمالي", "total", "মোট", "no total", "total", "کل")) }
                     val nTok = (c.chain.tokens as? com.lockwallet.app.Loadable.Ready)?.value?.size
