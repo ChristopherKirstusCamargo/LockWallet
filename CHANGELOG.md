@@ -4,6 +4,8 @@ Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no forma
 
 ## [5.10.0] — 2026-12-03 — redesign visual completo (R4) e correções de segurança R4-S1, R4-S2 e R4-S3 (versionCode 31)
 
+> **Release oficial:** APK SHA-256 `e4e8a085346d3acf72c22321013312b066c18eeb97a47e565846e50e90cde91d` · certificado `1705dd89…fbab6a` (mesmo da v5.9.0) · commit compilado `8716690` · CI run 47242792873.
+
 ### Segurança — revisão interna R4 (sem auditoria externa)
 - **`R4-S1` (alta, dentro do modelo de ameaça do app) — Envio Relâmpago ignorava o modo somente contatos:** `sendLightningSol` e `signLightningAndSubmit` verificavam apenas o limite diário. Ambos passam a aplicar a mesma política de um envio comum (`policy.check`: somente contatos + limite diário), o segundo sob `spendMutex` imediatamente antes da assinatura. Testes de regressão em `R4SecuritySweepTest`.
 - **`R4-S2` (baixa) — corrida *check-then-launch* no `AppUpdater`:** dois toques rápidos (ou a verificação automática somada a um toque) podiam iniciar dois downloads, e a limpeza do segundo podia apagar o APK do primeiro durante a verificação. Falhava fechado, mas interrompia a atualização. Agora há uma guarda *single-flight* (`AtomicBoolean` com `compareAndSet` antes do lançamento, liberada em `finally`).
