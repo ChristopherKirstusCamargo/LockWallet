@@ -85,7 +85,7 @@ open class MainActivity : FragmentActivity() {
         // Local data of features that are no longer part of the app is removed, never read.
         for (retired in listOf("connect", "seedvault")) java.io.File(noBackupFilesDir, retired).takeIf { it.exists() }?.deleteRecursively()
         val docs = RecoveryDocumentIo(contentResolver, provider)
-        val prefs = Prefs(this)
+        val prefs = Prefs(this, com.lockwallet.custody.local.keystore.SealedRecords(com.lockwallet.custody.local.keystore.AndroidAppDataKeys()))
         com.lockwallet.app.ui.I18n.syncFromContext(this, prefs.languageTag)
         com.lockwallet.app.ui.C.dark = prefs.dark
         com.lockwallet.app.ui.Motion.enabled = prefs.animations

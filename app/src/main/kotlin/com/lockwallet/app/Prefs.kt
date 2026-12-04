@@ -1,13 +1,17 @@
 package com.lockwallet.app
 
 import android.content.Context
+import com.lockwallet.custody.local.keystore.SealedRecords
 import com.lockwallet.data.price.Fiat
 import com.lockwallet.data.rpc.Cluster
 import com.lockwallet.data.rpc.NetworkConfig
 import java.io.File
 
-/** Non-secret preferences only (theme, price, network, selection, confirmed recipients). Excluded from backup. */
-class Prefs(context: Context) {
+/**
+ * Non-secret preferences (theme, price, network, selection). Send-policy settings and the recipient history are
+ * additionally sealed with a hardware-backed key when [records] is given (ADR 0025). Excluded from backup.
+ */
+class Prefs(context: Context, private val records: SealedRecords? = null) {
     private val sp = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
     var dark: Boolean
         get() = sp.getBoolean("dark", true)
@@ -78,8 +82,15 @@ class Prefs(context: Context) {
 
     /** Destinations the user already sent to (public addresses; new-address and address-poisoning checks). */
     var recipients: Set<String>
-        get() = sp.getStringSet("recipients", emptySet())!!.toSet()
-        set(v) { sp.edit().putStringSet("recipients", v.take(500).toSet()).apply() }
+        get() = if (records == null) sp.getStringSet("recipients", emptySet())!!.toSet() else {
+            // A damaged or forged sealed history reads as empty: every destination is then treated as new (stricter).
+            sealedGet(RECIPIENTS_SEALED)?.takeIf { !it.startsWith("\u0000") }?.split('\n')?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+        }
+        set(v) {
+            val capped = v.take(500).toSet()
+            if (records == null) sp.edit().putStringSet("recipients", capped).apply()
+            else sealedPut(RECIPIENTS_SEALED, capped.sorted().joinToString("\n"), alsoRemove = "recipients", async = true)
+        }
 
     /** Token accounts the user chose to hide (never deleted; spec §13.6 "nunca descartar silenciosamente"). */
     var hiddenTokens: Set<String>
@@ -112,14 +123,67 @@ class Prefs(context: Context) {
     /** Optional send protections (address book, allowlist mode, daily limit, new-address confirmation). */
     val sendPolicy = com.lockwallet.app.policy.SendPolicy(object : com.lockwallet.app.policy.SendPolicy.Store {
         // A value of the wrong type (tampered file) reads as damaged, never as absent: the policy then fails closed.
-        override fun get(key: String): String? = runCatching { sp.getString(key, null) }.getOrElse { "\u0000damaged" }
-        override fun put(key: String, value: String?) { sp.edit().apply { if (value == null) remove(key) else putString(key, value) }.commit() }
+        override fun get(key: String): String? = sealedGet(key)
+        override fun put(key: String, value: String?) = sealedPut(key, value)
     })
+
+    /** True once this installation's records are sealed: plaintext found afterwards is a forgery, not legacy data. */
+    private var sealedMode = false
+
+    private fun sealedGet(key: String): String? {
+        val raw = runCatching { sp.getString(key, null) }.getOrElse { return DAMAGED } ?: return null
+        val r = records ?: return raw
+        if (!r.isSealed(raw)) return if (sealedMode) DAMAGED else raw
+        return runCatching { r.open(key, raw) }.getOrElse { DAMAGED }
+    }
+
+    private fun sealedPut(key: String, value: String?, alsoRemove: String? = null, async: Boolean = false) {
+        val e = sp.edit()
+        if (value == null) e.remove(key) else e.putString(key, encode(key, value))
+        if (alsoRemove != null) e.remove(alsoRemove)
+        if (async) e.apply() else e.commit()
+    }
+
+    private fun encode(key: String, value: String): String {
+        val r = records ?: return value
+        return try { r.seal(key, value) } catch (_: Exception) {
+            // Before migration the 5.10.0 behaviour is kept; after it, a record that cannot be sealed is stored
+            // unreadable so the policy fails closed instead of silently reverting to plaintext.
+            if (sealedMode) SealedRecords.UNREADABLE else value
+        }
+    }
+
+    /** One preference commit seals every existing plaintext record; only afterwards is the hardware marker created. */
+    private fun migrateToSealed() {
+        val r = records ?: return
+        try {
+            if (r.migrated) { sealedMode = true; return }
+            val all = sp.all
+            val e = sp.edit()
+            for ((k, v) in all) if (k.startsWith("sp.") && v is String && !r.isSealed(v)) e.putString(k, r.seal(k, v))
+            @Suppress("UNCHECKED_CAST")
+            (all["recipients"] as? Set<String>)?.let { old ->
+                e.putString(RECIPIENTS_SEALED, r.seal(RECIPIENTS_SEALED, old.take(500).sorted().joinToString("\n")))
+                e.remove("recipients")
+            }
+            if (!e.commit()) return
+            r.markMigrated()
+            sealedMode = true
+        } catch (_: Exception) {
+            // Stay on the previous format; the next start retries.
+        }
+    }
 
     init {
         // Local records of features no longer in the app are removed on first start, never read.
         val retired = sp.all.keys.filter { it.startsWith("pnl.") || it.startsWith("vh.") || it.startsWith("connect.") || it.startsWith("sv.") }
         if (retired.isNotEmpty()) sp.edit().apply { retired.forEach { remove(it) } }.apply()
+        migrateToSealed()
+    }
+
+    private companion object {
+        const val RECIPIENTS_SEALED = "recipients.s"
+        const val DAMAGED = "\u0000damaged"
     }
 }
 
