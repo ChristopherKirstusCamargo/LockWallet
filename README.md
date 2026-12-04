@@ -2,12 +2,12 @@
 
 **Carteira Solana Mainnet de autocustódia para Android, construída com foco em verificação local de transações, transparência de código e interface monocromática Liquid Glass.**
 
-[Download Oficial (`v5.9.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
+[Download Oficial (`v5.10.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Funcionalidades](#funcionalidades) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [English](#english)
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão no código (`main`)** | `5.9.0` (`versionCode 30`) |
-| **Release oficial publicada** | [Lock Wallet `v5.9.0` (`versionCode 30`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `031ee251e05668a0c51ae1a90dbb862878c22a5eb1f22f21a703cfd41e440fa1` |
+| **Versão no código (`main`)** | `5.10.0` (`versionCode 31`) |
+| **Release oficial publicada** | [Lock Wallet `v5.10.0` (`versionCode 31`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 a registrar após a publicação |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
@@ -60,7 +60,15 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 ---
 
-## Funcionalidades e destaques da `v5.9.0`
+## Funcionalidades e destaques da `v5.10.0`
+
+- **Redesign visual completo (R4):** identidade monocromática escura e minimalista em todas as telas, com vidro apenas em elementos flutuantes.
+  - *Saldo e perfil:* saldo ancorado com número que se ajusta sem quebrar ou truncar, abreviação consistente (`mi`, `bi`, `tri`) com valor exato por toque longo, cabeçalho de perfil compacto que recolhe ao rolar e ações rápidas idênticas.
+  - *Componentes:* chaves, avatares, estados vazios e ícones de destaque escuros e consistentes; texto sem quebra no meio de palavras em qualquer largura (320–411 dp) e escala de fonte (1,0×–2,0×).
+  - *Verificação visual:* suíte de layout (320/360/411 dp, fontes 1,0×/1,3×/2,0×, saldos normais e na casa dos bilhões) sem sobreposição, corte ou truncamento.
+- **Correções de segurança (R4-S1, R4-S2, R4-S3):** o Envio Relâmpago passa a respeitar o modo somente contatos e o limite diário; o atualizador ganha proteção contra execução concorrente; versões antigas deixam de ser oferecidas como atualização. Revisão interna, sem auditoria externa.
+
+### Destaques da `v5.9.0`
 
 - **Atualizador interno estilo Play Store em segundo plano (`Ajustes → Sobre`):**
   - Download assíncrono em escopo de aplicação (continua baixando com barra animada e progresso em MB mesmo ao fechar a folha), verificação SHA-256 em *streaming* direto na `PackageInstaller.Session` (zero TOCTOU), anti-downgrade estrito (`longVersionCode`), rejeição de múltiplos signatários e pinning em tempo constante do certificado RSA-4096.
@@ -102,7 +110,7 @@ Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRI
 
 ## Instalação, verificação e atualizações
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.9.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.10.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
 2. Confira o hash SHA-256 do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256
@@ -136,16 +144,16 @@ python3 -m pip install --user -r tools/requirements-security.txt
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 ./gradlew ciCheck
-./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.9.0 --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.9.0.cdx.json
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.10.0 --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.10.0.cdx.json
 ```
 
-- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.9.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
+- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.10.0.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
 ---
 
 ## English
 
-**Lock Wallet** (`v5.9.0`, `versionCode 30`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
+**Lock Wallet** (`v5.10.0`, `versionCode 31`) is a self-custody Solana Mainnet wallet for Android (`minSdk 31`, `targetSdk 36`), focused on deterministic local transaction inspection, 10-language support (with automatic `LocaleList` detection, English fallback, and native RTL layout for Arabic and Urdu), and a translucent monochrome Liquid Glass interface. It intentionally excludes embedded dApp browsers, Mobile Wallet Adapter (MWA), bridges, and built-in swaps.
 
 - **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). Since `v5.5.0` and hardened through `v5.9.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning against both the installed key and compile-time `OFFICIAL_SIGNING_CERT_SHA256`, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
 - **Hardened security architecture (`v5.9.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK with `vaultLock` concurrency guard), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory` + bounded 8 KiB incremental body reads), monotonic `LWTXJ2` journal epoch anti-rollback, `MAX_REBROADCASTS = 45` divergence cap, official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).

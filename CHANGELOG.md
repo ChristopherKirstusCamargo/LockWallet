@@ -2,6 +2,23 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.10.0] — 2026-12-03 — redesign visual completo (R4) e correções de segurança R4-S1, R4-S2 e R4-S3 (versionCode 31)
+
+### Segurança — revisão interna R4 (sem auditoria externa)
+- **`R4-S1` (alta, dentro do modelo de ameaça do app) — Envio Relâmpago ignorava o modo somente contatos:** `sendLightningSol` e `signLightningAndSubmit` verificavam apenas o limite diário. Ambos passam a aplicar a mesma política de um envio comum (`policy.check`: somente contatos + limite diário), o segundo sob `spendMutex` imediatamente antes da assinatura. Testes de regressão em `R4SecuritySweepTest`.
+- **`R4-S2` (baixa) — corrida *check-then-launch* no `AppUpdater`:** dois toques rápidos (ou a verificação automática somada a um toque) podiam iniciar dois downloads, e a limpeza do segundo podia apagar o APK do primeiro durante a verificação. Falhava fechado, mas interrompia a atualização. Agora há uma guarda *single-flight* (`AtomicBoolean` com `compareAndSet` antes do lançamento, liberada em `finally`).
+- **`R4-S3` (baixa) — tag mais antiga oferecida como atualização:** qualquer tag diferente de `v<versionName>` aparecia como “Disponível”, e o download era rejeitado depois pelo anti-downgrade. `AppUpdater.isNewerTag` (comparação numérica pontuada) passa a oferecer apenas tags estritamente mais novas; tags fora do padrão mantêm o comportamento anterior e seguem pela verificação completa.
+
+### Interface — redesign visual completo (R4)
+- **Linguagem visual:** preto e branco minimalista, superfícies planas com fio de contorno e vidro apenas em elementos flutuantes (barra inferior e folhas). Ações rápidas idênticas, chaves, avatares, estados vazios e ícones de destaque escuros; preenchimento claro apenas para seleção e para o botão primário único de cada tela.
+- **Saldo (`BalanceHero`):** ancorado sob a identidade, linha numérica reservada (nada pula), número que se ajusta sem quebrar nem cortar, alternância BRL/SOL por toque, ocultar por toque duplo e valor exato por toque longo.
+- **Perfil:** cabeçalho compacto estilo X que recolhe ao rolar (`CollapsingHeaderScaffold`), sem conteúdo fantasma sob a barra translúcida.
+- **Números grandes:** abreviação consistente em `mi`, `bi` e `tri` (acima de 999 tri a mantissa cresce com separador de milhar; a partir de 10^18 usa potência de dez), truncada em duas casas sem superestimar; saldos exatos agrupados nas telas de revisão.
+- **Texto e layout:** `WordSafeText` reduz a fonte em vez de quebrar palavras no meio; linhas de detalhe adaptativas; campo de valor com a unidade exibida uma vez e centralizado; transição suave de conteúdo sob barras de ação fixadas.
+- **Todas as telas:** boas-vindas, criação/restauração, PIN, recebimento, Central de Segurança (resumo + “Precisa de atenção / Em ordem / Informações”), início, envio, revisão/autorização, Envio Relâmpago, stake, token, privacidade, contatos, rede, ajustes e bloqueio.
+- **Movimento:** especificações únicas (`LwMotion`) para conteúdo, abas, modo e elementos de cromo.
+- **Qualidade:** suíte de layout em 320/360/411 dp com fontes 1,0×/1,3×/2,0× (saldos normais e na casa dos bilhões), contraste WCAG para superfícies planas e linha de base de problemas de layout em zero.
+
 ## [5.9.0] — 2026-12-02 — remediação Red Team v5.8.0 (P1–P5) e redesign do seletor Envio Relâmpago (versionCode 30)
 
 ### Segurança — correções P1–P5 (campanha Red Team Z.ai v5.8.0)
