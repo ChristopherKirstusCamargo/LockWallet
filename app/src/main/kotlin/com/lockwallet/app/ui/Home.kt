@@ -225,12 +225,13 @@ private fun PillBar(c: AppController, modifier: Modifier) {
     val start by animateDpAsState(itemW * idx, Motion.spring(0.82f, if (forward) 240f else 720f), label = "pillStart")
     val end by animateDpAsState(itemW * (idx + 1), Motion.spring(0.82f, if (forward) 720f else 240f), label = "pillEnd")
     Box(modifier.width(itemW * Tab.entries.size + 10.dp).height(66.dp).shadowSoft(RoundedCornerShape(33.dp)).glass(RoundedCornerShape(33.dp), strong = true).padding(5.dp)) {
-        Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(C.text))
+        // Selected tab: a lifted dark capsule with a hairline (no white pill); the selected icon/label go full ink.
+        Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(C.text.copy(alpha = 0.12f)).border(1.dp, C.text.copy(alpha = 0.16f), RoundedCornerShape(28.dp)))
         Row(Modifier.fillMaxSize()) {
             Tab.entries.forEach { t ->
                 val selected = t == c.tab
                 val lbl = tabLabel(t)
-                val color by animateColorAsState(if (selected) C.bg else C.dim, Motion.fade(200), label = "tabc")
+                val color by animateColorAsState(if (selected) C.text else C.dim, Motion.fade(200), label = "tabc")
                 val iconScale by animateFloatAsState(if (selected) 1.06f else 1f, Motion.bouncy(), label = "tabs")
                 Column(Modifier.width(itemW).fillMaxHeight().clip(RoundedCornerShape(28.dp)).pressable(haptic = Haptic.TICK) { c.tab = t }
                     .semantics { contentDescription = lbl }.testTag("tab-${t.name}"),

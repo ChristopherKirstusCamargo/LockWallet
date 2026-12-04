@@ -644,28 +644,9 @@ fun EmptyState(icon: Ic, title: String, body: String? = null, modifier: Modifier
 }
 
 @Composable
-fun Toggle(checked: Boolean, tag: String? = null, onChange: (Boolean) -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    // Knob stretches while held (iOS-like squish) and springs across; track colour cross-fades.
-    val knobW by animateDpAsState(if (pressed) 34.dp else 28.dp, Motion.snappy(), label = "knobW")
-    val x by animateDpAsState(if (checked) 52.dp - 2.dp - knobW else 2.dp, Motion.bouncy(), label = "knob")
-    val track by animateColorAsState(if (checked) C.text else C.faint, Motion.fade(), label = "track")
-    val knob by animateColorAsState(if (checked) C.bg else Color.White, Motion.fade(), label = "knobC")
-    val h = LocalHaptics.current
-    val onText = tr("on", "已开启", "चालू", "activado", "مفعل", "activé", "চালু", "ligado", "aktif", "آن")
-    val offText = tr("off", "已关闭", "बंद", "desactivado", "متوقف", "désactivé", "বন্ধ", "desligado", "mati", "بند")
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
-    ) {
-        Box(Modifier.size(52.dp, 32.dp).clip(CircleShape).background(track)
-            .clickable(src, indication = null, role = Role.Switch) { h(if (!checked) Haptic.CONFIRM else Haptic.TICK); onChange(!checked) }
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-            .semantics { contentDescription = if (checked) onText else offText }) {
-            Box(Modifier.offset(x = x, y = 2.dp).size(knobW, 28.dp).clip(CircleShape).background(knob))
-        }
-    }
-}
+/** App-wide switch = the dark QuietSwitch (no white knob when off; ink knob only when on). */
+fun Toggle(checked: Boolean, tag: String? = null, onChange: (Boolean) -> Unit) =
+    com.lockwallet.app.ui.foundation.QuietSwitch(checked, tag, onChange)
 
 @Composable
 fun ToggleRow(title: String, checked: Boolean, icon: Ic? = null, subtitle: String? = null, help: HelpTopic? = null, tag: String? = null, onChange: (Boolean) -> Unit) =

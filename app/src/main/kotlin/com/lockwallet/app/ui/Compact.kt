@@ -19,31 +19,18 @@ object Compact {
     /** Mirrors the "Valores grandes" preference (set by the controller, like Motion.enabled). */
     @Volatile var enabled: Boolean = true
     val THRESHOLD: BigDecimal = BigDecimal(1_000_000)
+    /**
+     * Only three short-scale words per language (million / billion / trillion). Past 999,99 tri the trillion mantissa
+     * simply grows with grouping ("3.830,00 tri") instead of switching to rarer words such as "quatri", so a screen never
+     * mixes "quatri" with "bi". From 10^18 up a power of ten is used.
+     */
     private fun scalesFor(lang: AppLanguage): List<Pair<BigDecimal, String>> = when (lang) {
-        AppLanguage.PT_BR -> listOf(
-            BigDecimal.TEN.pow(18) to "quint", BigDecimal.TEN.pow(15) to "quatri", BigDecimal.TEN.pow(12) to "tri",
-            BigDecimal.TEN.pow(9) to "bi", BigDecimal.TEN.pow(6) to "mi",
-        )
-        AppLanguage.ES -> listOf(
-            BigDecimal.TEN.pow(18) to "tril", BigDecimal.TEN.pow(15) to "mil B", BigDecimal.TEN.pow(12) to "B",
-            BigDecimal.TEN.pow(9) to "mil M", BigDecimal.TEN.pow(6) to "M",
-        )
-        AppLanguage.FR -> listOf(
-            BigDecimal.TEN.pow(18) to "Tr", BigDecimal.TEN.pow(15) to "Md·k", BigDecimal.TEN.pow(12) to "Bn",
-            BigDecimal.TEN.pow(9) to "Md", BigDecimal.TEN.pow(6) to "M",
-        )
-        AppLanguage.ZH_HANS -> listOf(
-            BigDecimal.TEN.pow(18) to "百京", BigDecimal.TEN.pow(15) to "千兆", BigDecimal.TEN.pow(12) to "兆",
-            BigDecimal.TEN.pow(9) to "十亿", BigDecimal.TEN.pow(6) to "百万",
-        )
-        AppLanguage.ID_ID -> listOf(
-            BigDecimal.TEN.pow(18) to "kuin", BigDecimal.TEN.pow(15) to "kuad", BigDecimal.TEN.pow(12) to "T",
-            BigDecimal.TEN.pow(9) to "M", BigDecimal.TEN.pow(6) to "jt",
-        )
-        else -> listOf(
-            BigDecimal.TEN.pow(18) to "Qi", BigDecimal.TEN.pow(15) to "Qa", BigDecimal.TEN.pow(12) to "T",
-            BigDecimal.TEN.pow(9) to "B", BigDecimal.TEN.pow(6) to "M",
-        )
+        AppLanguage.PT_BR -> listOf(BigDecimal.TEN.pow(12) to "tri", BigDecimal.TEN.pow(9) to "bi", BigDecimal.TEN.pow(6) to "mi")
+        AppLanguage.ES -> listOf(BigDecimal.TEN.pow(12) to "B", BigDecimal.TEN.pow(9) to "mil M", BigDecimal.TEN.pow(6) to "M")
+        AppLanguage.FR -> listOf(BigDecimal.TEN.pow(12) to "Bn", BigDecimal.TEN.pow(9) to "Md", BigDecimal.TEN.pow(6) to "M")
+        AppLanguage.ZH_HANS -> listOf(BigDecimal.TEN.pow(12) to "兆", BigDecimal.TEN.pow(9) to "十亿", BigDecimal.TEN.pow(6) to "百万")
+        AppLanguage.ID_ID -> listOf(BigDecimal.TEN.pow(12) to "T", BigDecimal.TEN.pow(9) to "M", BigDecimal.TEN.pow(6) to "jt")
+        else -> listOf(BigDecimal.TEN.pow(12) to "T", BigDecimal.TEN.pow(9) to "B", BigDecimal.TEN.pow(6) to "M")
     }
     private val numLocale: Locale get() = I18n.lang.numberLocale
     private const val NBSP = '\u00A0'
@@ -56,8 +43,8 @@ object Compact {
         val sign = if (v.signum() < 0) "−" else ""
         val scales = scalesFor(I18n.lang)
         val top = scales.first().first
-        if (abs >= top.multiply(BigDecimal(1000))) {
-            // 10^21 and up: mantissa × 10^n, mantissa in [1, 10).
+        if (abs >= top.multiply(BigDecimal(1_000_000))) {
+            // 10^18 and up: mantissa × 10^n, mantissa in [1, 10).
             val exp = abs.precision() - abs.scale() - 1
             val mant = abs.movePointLeft(exp).setScale(2, RoundingMode.DOWN)
             return sign + decimal(mant) + "${NBSP}×${NBSP}10^" + exp
