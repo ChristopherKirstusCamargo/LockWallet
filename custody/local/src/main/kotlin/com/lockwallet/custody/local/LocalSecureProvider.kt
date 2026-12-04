@@ -1,5 +1,6 @@
 package com.lockwallet.custody.local
 
+import com.lockwallet.core.crypto.Argon2Params
 import com.lockwallet.core.crypto.SecretBytes
 import com.lockwallet.core.crypto.lwrp.LwrpCipher
 import com.lockwallet.core.crypto.lwrp.LwrpFormatException
@@ -18,11 +19,14 @@ import com.lockwallet.custody.local.api.ProviderCapabilities
 import com.lockwallet.custody.local.api.RecoveryException
 import com.lockwallet.custody.local.api.WalletInfo
 import com.lockwallet.custody.local.envelope.EnvelopeAuthException
+import com.lockwallet.custody.local.envelope.EnvelopeCodec
 import com.lockwallet.custody.local.envelope.EnvelopeCrypto
 import com.lockwallet.custody.local.envelope.EnvelopeError
 import com.lockwallet.custody.local.envelope.EnvelopeFormatException
 import com.lockwallet.custody.local.envelope.LocalEnvelope
-import com.lockwallet.custody.local.envelope.SealRandomness
+import com.lockwallet.custody.local.envelope.LocalEnvelopeV2
+import com.lockwallet.custody.local.envelope.SealRandomnessV2
+import com.lockwallet.custody.local.envelope.StoredEnvelope
 import com.lockwallet.custody.local.keystore.AuthMode
 import com.lockwallet.custody.local.keystore.KekException
 import com.lockwallet.custody.local.keystore.KekOperation
@@ -68,25 +72,30 @@ class BioTicket internal constructor(internal val op: com.lockwallet.custody.loc
     val cipher: Cipher get() = op.cipher
 }
 
-/** One-shot v1→v2 KDF migration. Secrets remain in custody and are wiped whether migration succeeds or is deferred. */
+/**
+ * One-shot upgrade of a legacy LWLE v1 envelope to the current LWLE v2 format (ADR 0024). Issued by a successful PIN
+ * unlock; the secrets it holds are wiped whether the upgrade commits, fails or is deferred to the next unlock.
+ * (The class keeps its historical name: the UI flow that confirms it with the Keystore is unchanged.)
+ */
 class KdfMigrationTicket internal constructor(
     internal val walletId: String,
     internal val originalEnvelope: ByteArray,
-    internal val envelope: LocalEnvelope,
-    internal val dek: SecretBytes,
+    internal val envelope: StoredEnvelope,
     internal val material: SecretBytes,
-    internal val strongPinKey: SecretBytes,
+    internal val master: SecretBytes,
     internal val op: KekOperation,
 ) : AutoCloseable {
     val needsUserAuth: Boolean get() = op.requiresUserAuth
     val cipher: Cipher? get() = op.cipher
     override fun close() {
-        originalEnvelope.wipe(); dek.close(); material.close(); strongPinKey.close()
+        originalEnvelope.wipe(); material.close(); master.close()
     }
 }
 
 /** Single-use proof that the vault PIN was just verified: the derived pin_key for the vault salt. */
-class PinVerification internal constructor(internal val pinKey: SecretBytes, internal val pinSalt: ByteArray) : AutoCloseable {
+class PinVerification internal constructor(
+    internal val pinKey: SecretBytes, internal val pinSalt: ByteArray, internal val kdfParams: Argon2Params = Argon2Params.STRONG,
+) : AutoCloseable {
     override fun close() = pinKey.close()
     override fun toString() = "PinVerification(REDACTED)"
 }
@@ -106,6 +115,7 @@ class UnlockedWallet internal constructor(
     private val pinKey: SecretBytes?,
     private val pinSalt: ByteArray,
     header: ByteArray = ByteArray(0),
+    private val kdfParams: Argon2Params = Argon2Params.STRONG,
 ) : AutoCloseable {
     internal var header: ByteArray = header
         private set
@@ -221,7 +231,7 @@ class UnlockedWallet internal constructor(
         if (!info.isMnemonic || info.profile == AccountProfile.NONE) {
             throw CustodyException(CustodyException.Reason.BAD_ACCOUNT)
         }
-        if (header.size != LocalEnvelope.HEADER_LEN ||
+        if ((header.size != LocalEnvelope.HEADER_LEN && header.size != LocalEnvelopeV2.HEADER_LEN) ||
             (header[38].toInt() and 0xff) != LocalEnvelope.KIND_BIP39 ||
             material.size !in LocalEnvelope.BIP39_LENGTHS
         ) {
@@ -242,7 +252,7 @@ class UnlockedWallet internal constructor(
 
     /** Single-use proof for sealing another wallet into this vault without asking the PIN twice. */
     fun pinVerification(): PinVerification =
-        PinVerification((pinKey ?: throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)).copy(), pinSalt.copyOf())
+        PinVerification((pinKey ?: throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)).copy(), pinSalt.copyOf(), kdfParams)
 
     internal fun materialCopy(): SecretBytes = material.copy()
     internal fun replaceHeader(value: ByteArray) { header = value.copyOf() }
@@ -320,6 +330,9 @@ class UnlockedWallet internal constructor(
     override fun toString() = "UnlockedWallet(${info.id}, REDACTED)"
 }
 
+/** Durable steps of an envelope upgrade, exposed so tests can interrupt the process at each one. */
+enum class UpgradeStep { PREVIOUS_SAVED, PROMOTED, HARDWARE_VERIFIED, PREVIOUS_DISCARDED }
+
 /**
  * Local secure custody (ADR 0001/0002/0009/0015). Blocking API: call off the main thread.
  * Layout under [dir]: `registry.lwreg`, `envelopes/<id>.lwle`, `attempts.bin`, `attempts.mirror`.
@@ -333,6 +346,8 @@ class LocalSecureProvider(
     private val now: () -> Long = System::currentTimeMillis,
     /** Biometric unlock key store (ADR 0021). Null = feature unavailable. */
     bioKeys: com.lockwallet.custody.local.keystore.BioKeyStore? = null,
+    /** Test seam: called after each durable step of an envelope upgrade; a throw simulates a crash at that point. */
+    private val upgradeHook: (UpgradeStep) -> Unit = {},
 ) : KeyCustodyProvider {
     private val envDir = File(dir, "envelopes")
     private val registry = WalletRegistry(File(dir, "registry.lwreg"), atomic)
@@ -349,6 +364,7 @@ class LocalSecureProvider(
 
     init {
         if (dir.exists()) { atomic.cleanup(dir); if (envDir.exists()) atomic.cleanup(envDir) }
+        runCatching { recoverInterruptedUpgrades() }
     }
 
     override val id = CustodyProviderId.LOCAL_SECURE
@@ -370,9 +386,9 @@ class LocalSecureProvider(
 
     fun keySecurityLevel(): KeySecurityLevel? = snapshot().vault?.let { kek.securityLevel(hex(it.aliasIdHex)) }
 
-    /** Number of active local envelopes still using the legacy KDF; derived from authenticated headers on disk. */
+    /** Number of active local envelopes not yet in the current LWLE format (v1 files); read from the headers on disk. */
     fun legacyKdfWalletCount(): Int = snapshot().wallets.count {
-        it.state == WalletState.ACTIVE && loadEnvelope(it).kdfProfile != LocalEnvelope.KDF_STRONG_V2
+        it.state == WalletState.ACTIVE && !loadEnvelope(it).isCurrent
     }
 
     fun attemptClock(): AttemptClock = clock
@@ -476,6 +492,7 @@ class LocalSecureProvider(
 
         val vault: VaultConfig
         val pinKey: SecretBytes
+        val kdfParams: Argon2Params
         val salt: ByteArray
         val nv = ticket.newVault
         if (nv != null) {
@@ -484,25 +501,28 @@ class LocalSecureProvider(
             if (Pin.isTrivial(pin)) throw CustodyException(CustodyException.Reason.WEAK_PIN)
             vault = VaultConfig(hexOf(nv.vaultId), hexOf(nv.aliasId), nv.mode.id, pin.size)
             salt = rand(16)
-            pinKey = Pin.encode(pin).use { EnvelopeCrypto.derivePinKey(it, salt) }
+            kdfParams = Argon2Params.STRONG
+            pinKey = Pin.encode(pin).use { EnvelopeCrypto.derivePinMaster(it, salt, kdfParams) }
         } else {
             val ver = verification ?: throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)
             vault = snap.vault ?: throw CustodyException(CustodyException.Reason.NO_VAULT)
             salt = ver.pinSalt.copyOf()
+            kdfParams = ver.kdfParams
             pinKey = ver.pinKey.copy()
             ver.close()
         }
         val materialId = rand(16)
         val idHex = hexOf(materialId)
-        val rnd = SealRandomness(rand(32), rand(12), rand(12))
+        val rnd = SealRandomnessV2(rand(32), rand(12), rand(12), rand(16))
         try {
             val env = material.copySecret().use { secret ->
-                EnvelopeCrypto.seal(hex(vault.vaultIdHex), materialId, material.kind, account.profile.id, account.index,
-                    pub.toByteArray(), salt, hex(vault.aliasIdHex), vault.authModeId, secret, pinKey, rnd, ticket.op)
+                EnvelopeCrypto.sealV2(hex(vault.vaultIdHex), materialId, material.kind, account.profile.id, account.index,
+                    pub.toByteArray(), kdfParams, salt, hex(vault.aliasIdHex), vault.authModeId, secret, pinKey, rnd, ticket.op)
             }
             val bytes = env.encode()
             atomic.write(envFile(idHex), bytes) { b ->
-                val back = LocalEnvelope.parse(b)
+                val back = EnvelopeCodec.parse(b)
+                check(back.version == LocalEnvelopeV2.VERSION)
                 check(back.expectedPubkey().contentEquals(pub.toByteArray()))
                 // Full read-back verification of the PIN + material layers (the KEK layer is checked by the tag at open).
             }
@@ -548,6 +568,10 @@ class LocalSecureProvider(
     /**
      * Write-ahead attempt accounting, then hardware unwrap (already biometric-authorised if required),
      * Argon2id(PIN), DEK, material, pubkey check. Any cryptographic failure ⇒ [UnlockResult.Failed].
+     *
+     * A legacy (v1) envelope opens with its own recorded KDF cost and yields an upgrade ticket. A v2 envelope whose
+     * previous-format copy is still on disk (upgrade not yet confirmed) either confirms it on success or, on any
+     * failure, reverts to the old ciphertext for the next attempt (never a lock-out caused by the upgrade).
      */
     fun completeUnlock(ticket: KekTicket, pin: CharArray): UnlockResult {
         val walletId = ticket.walletId ?: throw CustodyException(CustodyException.Reason.UNKNOWN_WALLET)
@@ -561,56 +585,56 @@ class LocalSecureProvider(
         val dekPin = try {
             EnvelopeCrypto.unwrapHardware(env, ticket.op)
         } catch (x: KekException) {
-            if (x.kind == KekException.Kind.BAD_TAG) return failed
+            if (x.kind == KekException.Kind.BAD_TAG) { revertUnconfirmedUpgrade(walletId, env); return failed }
             if (x.kind == KekException.Kind.INVALIDATED || x.kind == KekException.Kind.NOT_FOUND) quarantineAll()
             throw mapKek(x) // auth missing / keystore error: not a PIN failure — the counted attempt stays (fail closed)
         }
         try {
-            // Existing LWLE v1 files keep using their recorded KDF profile. A successful legacy unlock
-            // upgrades the in-memory PIN key immediately, so any newly sealed account is written as v2.
-            val unlockPinKey = Pin.encode(pin).use {
-                EnvelopeCrypto.derivePinKey(it, env.pinSalt(), env.kdfProfile)
-            }
+            // The envelope's own KDF cost (header for v2, recorded profile for v1) derives the Argon2id master key.
+            val unlockMaster = Pin.encode(pin).use { EnvelopeCrypto.deriveMasterFor(env, it) }
             val material = try {
-                EnvelopeCrypto.openWithPinKey(env, dekPin, unlockPinKey)
+                EnvelopeCrypto.openWithPinKey(env, dekPin, unlockMaster)
             } catch (_: EnvelopeAuthException) {
-                unlockPinKey.close()
+                unlockMaster.close()
+                // A wrong PIN is indistinguishable from a damaged PIN layer unless the previous copy accepts this PIN.
+                if (pinOpensPreviousCopy(walletId, env, ticket.op.requiresUserAuth, pin)) revertUnconfirmedUpgrade(walletId, env)
                 return failed
             }
             try {
                 attempts.recordSuccess()
             } catch (_: Exception) {
                 material.close()
-                unlockPinKey.close()
+                unlockMaster.close()
                 throw CustodyException(CustodyException.Reason.STORAGE)
             }
-            // Extract the DEK while the legacy PIN key is still available. The one-shot ticket will rewrap
-            // the current envelope only after any required second Keystore authorization succeeds.
-            val migrationDek = if (env.kdfProfile == LocalEnvelope.KDF_STRONG_V2) null else
-                runCatching { EnvelopeCrypto.unwrapDek(env, dekPin, unlockPinKey) }.getOrNull()
-            val sessionPinKey = try {
-                if (env.kdfProfile == LocalEnvelope.KDF_STRONG_V2) unlockPinKey
-                else Pin.encode(pin).use { EnvelopeCrypto.derivePinKey(it, env.pinSalt(), LocalEnvelope.KDF_STRONG_V2) }
-            } catch (e: Exception) {
+            // The session always carries a master at the current write cost, so a newly sealed wallet is written
+            // in the current format even when this envelope is a legacy one.
+            val sessionMaster = try {
+                if (env.kdfParams == Argon2Params.STRONG) unlockMaster
+                else Pin.encode(pin).use { EnvelopeCrypto.derivePinMaster(it, env.pinSalt(), Argon2Params.STRONG) }
+            } catch (x: Exception) {
                 material.close()
-                migrationDek?.close()
-                throw e
+                throw x
             } finally {
-                if (env.kdfProfile != LocalEnvelope.KDF_STRONG_V2) unlockPinKey.close()
+                if (env.kdfParams != Argon2Params.STRONG) unlockMaster.close()
             }
+            // The full path (hardware layer, PIN layer, seed layer, public key) just succeeded on a v2 file:
+            // the previous-format copy has served its purpose.
+            if (env.version == LocalEnvelopeV2.VERSION) confirmUpgrade(walletId)
             bio?.let { b -> runCatching { b.notePin(); if (b.enabled() && !b.has(walletId)) b.write(env.materialId(), env.header(), material) } }
-            val session = UnlockedWallet(e.toInfo(), material, sessionPinKey, env.pinSalt(), env.header())
-            val migration = migrationDek?.let { dek ->
-                var copiedPinKey: SecretBytes? = null
+            val session = UnlockedWallet(e.toInfo(), material, sessionMaster, env.pinSalt(), env.header(), Argon2Params.STRONG)
+            val migration = if (env.isCurrent || upgradeBlocked()) null else {
+                var copiedMaster: SecretBytes? = null
+                var copiedMaterial: SecretBytes? = null
                 try {
-                    copiedPinKey = sessionPinKey.copy()
+                    copiedMaster = sessionMaster.copy()
+                    copiedMaterial = material.copy()
                     val migrationOp = kek.encryptor(env.aliasId())
-                    KdfMigrationTicket(walletId, env.encode(), env, dek, material.copy(), copiedPinKey, migrationOp)
-                        .also { copiedPinKey = null }
+                    KdfMigrationTicket(walletId, env.encode(), env, copiedMaterial, copiedMaster, migrationOp)
+                        .also { copiedMaster = null; copiedMaterial = null }
                 } catch (_: Exception) {
-                    dek.close()
-                    copiedPinKey?.close()
-                    null // The PIN unlock remains valid; a failed optional migration is retried next time.
+                    copiedMaster?.close(); copiedMaterial?.close()
+                    null // The PIN unlock remains valid; a failed optional upgrade is retried next time.
                 }
             }
             return UnlockResult.Success(session, migration)
@@ -620,39 +644,60 @@ class LocalSecureProvider(
     }
 
     /**
-     * Upgrade one legacy LWLE envelope after the PIN has already been verified. The previous file remains intact
-     * unless the complete v2 envelope passes validation and AtomicFiles successfully renames it into place.
-     * Failure/cancellation is non-destructive; the next PIN unlock can retry.
+     * Upgrade one legacy LWLE v1 envelope to v2 after the PIN has already been verified (ADR 0024).
+     * Order of durable steps (a crash between any two leaves a readable vault; see [recoverInterruptedUpgrades]):
+     *  1. the complete v2 envelope is built and software-verified in memory (PIN layer, seed layer, public key);
+     *  2. the previous ciphertext is saved next to it (`<id>.lwle.prev`), atomically;
+     *  3. the v2 file replaces the active file (temp → fsync → read-back → validate → atomic rename);
+     *  4. if the hardware layer needs no user authentication it is verified immediately and the old copy is
+     *     discarded; otherwise the old copy stays until the next successful PIN unlock proves the whole path
+     *     (a real Keystore authorization cannot be spent twice without a second prompt).
+     * Failure or cancellation is non-destructive; the next PIN unlock retries.
      */
     fun completeKdfMigration(ticket: KdfMigrationTicket, session: UnlockedWallet): Boolean {
         try {
             if (session.info.id != ticket.walletId || !session.viaPin) return false
-            val current = entry(ticket.walletId)
-            if (current.state != WalletState.ACTIVE) return false
-            val target = envFile(ticket.walletId)
-            if (!target.isFile || !target.readBytes().contentEquals(ticket.originalEnvelope)) return false
+            synchronized(vaultLock) {
+                val current = entry(ticket.walletId)
+                if (current.state != WalletState.ACTIVE) return false
+                val target = envFile(ticket.walletId)
+                if (!target.isFile || !target.readBytes().contentEquals(ticket.originalEnvelope)) return false
+                val old = ticket.envelope
 
-            val migrated = EnvelopeCrypto.migrateToStrong(
-                ticket.envelope, ticket.dek, ticket.material, ticket.strongPinKey, ticket.op, random,
-            )
-            val bytes = migrated.encode()
-            atomic.write(target, bytes) { readBack ->
-                val parsed = LocalEnvelope.parse(readBack)
-                check(parsed.kdfProfile == LocalEnvelope.KDF_STRONG_V2)
-                check(parsed.materialId().contentEquals(ticket.envelope.materialId()))
-                check(parsed.expectedPubkey().contentEquals(ticket.envelope.expectedPubkey()))
-                check(parsed.aliasId().contentEquals(ticket.envelope.aliasId()))
-                check(parsed.authMode == ticket.envelope.authMode)
-                check(parsed.header().contentEquals(migrated.header()))
-            }
-            session.replaceHeader(migrated.header())
-            // A biometric view record is bound to the envelope header. Recreate it for the new AAD;
-            // if that optional write fails, the wallet remains usable by PIN.
-            bio?.let { b ->
-                runCatching {
-                    // AtomicFiles replaces the stale header-bound record in place. Do not delete the old
-                    // record first: a failed rewrite must leave the prior on-disk state untouched.
-                    if (b.enabled()) b.write(hex(ticket.walletId), migrated.header(), ticket.material)
+                val upgraded = EnvelopeCrypto.upgradeToV2(old, ticket.material, ticket.master, ticket.op, random)
+                val bytes = upgraded.encode()
+                val prev = prevFile(ticket.walletId)
+                atomic.write(prev, ticket.originalEnvelope) { b ->
+                    check(EnvelopeCodec.parse(b).materialId().contentEquals(old.materialId()))
+                }
+                upgradeHook(UpgradeStep.PREVIOUS_SAVED)
+                atomic.write(target, bytes) { readBack ->
+                    val parsed = EnvelopeCodec.parse(readBack)
+                    check(parsed.version == LocalEnvelopeV2.VERSION)
+                    check(parsed.materialId().contentEquals(old.materialId()))
+                    check(parsed.expectedPubkey().contentEquals(old.expectedPubkey()))
+                    check(parsed.aliasId().contentEquals(old.aliasId()))
+                    check(parsed.vaultId().contentEquals(old.vaultId()))
+                    check(parsed.authMode == old.authMode)
+                    check(parsed.header().contentEquals(upgraded.header()))
+                }
+                upgradeHook(UpgradeStep.PROMOTED)
+                session.replaceHeader(upgraded.header())
+                // A biometric view record is bound to the envelope header: recreate it for the new AAD; if that
+                // optional write fails the wallet remains usable by PIN.
+                bio?.let { b -> runCatching { if (b.enabled()) b.write(hex(ticket.walletId), upgraded.header(), ticket.material) } }
+                if (!ticket.needsUserAuth) {
+                    // No second authorization needed: prove the hardware layer now, then drop the old copy.
+                    val proven = runCatching {
+                        val op = kek.decryptor(upgraded.aliasId(), upgraded.hwIv())
+                        val dekPin = EnvelopeCrypto.unwrapHardware(upgraded, op)
+                        try { EnvelopeCrypto.openWithPinKey(upgraded, dekPin, ticket.master).use { m ->
+                            m.withBytes { got -> ticket.material.withBytes { want -> java.security.MessageDigest.isEqual(got, want) } }
+                        } } finally { dekPin.wipe() }
+                    }.getOrDefault(false)
+                    upgradeHook(UpgradeStep.HARDWARE_VERIFIED)
+                    if (proven) confirmUpgrade(ticket.walletId)
+                    else { revertToPrevious(ticket.walletId); session.replaceHeader(old.header()); return false }
                 }
             }
             return true
@@ -660,6 +705,113 @@ class LocalSecureProvider(
             return false
         } finally {
             ticket.close()
+        }
+    }
+
+    // ------------------------------------------------------------------ envelope upgrade: previous copy, recovery
+
+    private fun prevFile(idHex: String) = File(envDir, "$idHex.lwle.prev")
+    private fun blockFile() = File(envDir, "upgrade.blocked")
+
+    /** Upgrades are paused after repeated reverts so a hypothetical defect can never turn into a prompt loop. */
+    private fun upgradeBlocked(): Boolean = runCatching {
+        val f = blockFile()
+        f.isFile && (f.readText().trim().toIntOrNull() ?: MAX_REVERTS) >= MAX_REVERTS
+    }.getOrDefault(true)
+
+    private fun noteRevert() {
+        runCatching {
+            val f = blockFile()
+            val n = (if (f.isFile) f.readText().trim().toIntOrNull() ?: MAX_REVERTS else 0) + 1
+            atomic.write(f, n.toString().toByteArray(Charsets.US_ASCII)) { }
+        }
+    }
+
+    /** Overwrites with zeros, syncs and deletes (best effort; flash wear levelling can keep old blocks). */
+    private fun shred(f: File) {
+        if (!f.exists()) return
+        runCatching { java.io.RandomAccessFile(f, "rws").use { r -> r.write(ByteArray(r.length().toInt())) } }
+        f.delete()
+    }
+
+    /** The upgraded file just passed a full open: the previous-format copy is no longer needed. */
+    private fun confirmUpgrade(idHex: String) {
+        val prev = prevFile(idHex)
+        if (!prev.exists()) return
+        shred(prev)
+        upgradeHook(UpgradeStep.PREVIOUS_DISCARDED)
+    }
+
+    /**
+     * Restores the previous-format ciphertext as the active file (atomically) when the v2 file is not confirmed good.
+     * Returns true when the active file now is the old, readable envelope.
+     */
+    private fun revertToPrevious(idHex: String): Boolean = synchronized(vaultLock) {
+        val prev = prevFile(idHex)
+        if (!prev.isFile) return false
+        val old = runCatching { EnvelopeCodec.parse(prev.readBytes()) }.getOrNull() ?: return false
+        if (hexOf(old.materialId()) != idHex) return false
+        return try {
+            atomic.write(envFile(idHex), prev.readBytes()) { b -> check(EnvelopeCodec.parse(b).materialId().contentEquals(old.materialId())) }
+            runCatching { bio?.remove(idHex) } // header-bound record would not match the restored file; rewritten at the next PIN unlock
+            shred(prev)
+            noteRevert()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * True only when an unconfirmed v2 file exists, its previous copy can be opened without another user
+     * authorization, and that copy accepts [pin]: then the PIN is right and the v2 file is the damaged side.
+     */
+    private fun pinOpensPreviousCopy(idHex: String, env: StoredEnvelope, needsUserAuth: Boolean, pin: CharArray): Boolean {
+        if (needsUserAuth || env.version != LocalEnvelopeV2.VERSION) return false
+        val prev = prevFile(idHex)
+        if (!prev.isFile) return false
+        return try {
+            val old = EnvelopeCodec.parse(prev.readBytes())
+            if (hexOf(old.materialId()) != idHex) return false
+            val dekPin = EnvelopeCrypto.unwrapHardware(old, kek.decryptor(old.aliasId(), old.hwIv()))
+            try {
+                Pin.encode(pin).use { enc ->
+                    EnvelopeCrypto.deriveMasterFor(old, enc).use { m -> EnvelopeCrypto.openWithPinKey(old, dekPin, m).close() }
+                }
+                true
+            } finally { dekPin.fill(0) }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** A failure on a not-yet-confirmed v2 file reverts to the old ciphertext; a confirmed file is never touched. */
+    private fun revertUnconfirmedUpgrade(idHex: String, env: StoredEnvelope) {
+        if (env.version == LocalEnvelopeV2.VERSION && prevFile(idHex).exists()) revertToPrevious(idHex)
+    }
+
+    /**
+     * Startup reconciliation after a crash or kill during an upgrade. For every `<id>.lwle.prev`:
+     *  - active file unreadable but the old copy is valid ⇒ restore the old copy (the vault stays readable);
+     *  - active file is still the legacy envelope ⇒ the copy is stale (crash before promotion) ⇒ remove it;
+     *  - active file is a valid v2 file ⇒ upgrade awaiting confirmation ⇒ keep the copy;
+     *  - old copy unreadable, or no registry entry references it ⇒ remove it.
+     * Idempotent: running it again changes nothing.
+     */
+    internal fun recoverInterruptedUpgrades() = synchronized(vaultLock) {
+        val prevs = envDir.listFiles { f -> f.name.endsWith(".lwle.prev") } ?: return@synchronized
+        val known = runCatching { snapshot().wallets.map { it.walletIdHex }.toSet() }.getOrNull()
+        for (prev in prevs) {
+            val id = prev.name.removeSuffix(".lwle.prev")
+            if (known != null && id !in known) { shred(prev); continue }
+            val old = runCatching { EnvelopeCodec.parse(prev.readBytes()) }.getOrNull()
+            if (old == null || hexOf(old.materialId()) != id) { shred(prev); continue }
+            val active = runCatching { EnvelopeCodec.parse(envFile(id).readBytes()) }.getOrNull()
+            when {
+                active == null -> revertToPrevious(id)
+                active.version == LocalEnvelope.VERSION -> shred(prev)
+                else -> Unit // valid v2: pending confirmation at the next PIN unlock
+            }
         }
     }
 
@@ -797,8 +949,7 @@ class LocalSecureProvider(
         val s = snapshot()
         val e = s.wallets.firstOrNull { it.walletIdHex == id } ?: throw CustodyException(CustodyException.Reason.UNKNOWN_WALLET)
         registry.save(s.copy(wallets = s.wallets - e))
-        val f = envFile(id)
-        if (f.exists()) { runCatching { java.io.RandomAccessFile(f, "rws").use { r -> r.write(ByteArray(r.length().toInt())) } }; f.delete() }
+        shred(envFile(id)); shred(prevFile(id))
         runCatching { bio?.remove(id) }
         if (snapshot().wallets.none { it.state == WalletState.ACTIVE }) runCatching { bio?.disable() }
     }
@@ -809,7 +960,7 @@ class LocalSecureProvider(
         val e = s.wallets.firstOrNull { it.walletIdHex == walletId } ?: throw CustodyException(CustodyException.Reason.UNKNOWN_WALLET)
         if (e.state != WalletState.QUARANTINED) throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)
         registry.save(s.copy(wallets = s.wallets - e))
-        envFile(walletId).delete()
+        shred(envFile(walletId)); shred(prevFile(walletId))
         bio?.remove(walletId)
     }
 
@@ -823,11 +974,11 @@ class LocalSecureProvider(
 
     private fun entry(id: String) = snapshot().wallets.firstOrNull { it.walletIdHex == id } ?: throw CustodyException(CustodyException.Reason.UNKNOWN_WALLET)
 
-    private fun loadEnvelope(e: WalletEntry): LocalEnvelope {
+    private fun loadEnvelope(e: WalletEntry): StoredEnvelope {
         val f = envFile(e.walletIdHex)
         if (!f.exists()) throw CustodyException(CustodyException.Reason.CORRUPTED)
         val env = try {
-            LocalEnvelope.parse(f.readBytes())
+            EnvelopeCodec.parse(f.readBytes())
         } catch (x: EnvelopeFormatException) {
             // A newer envelope version is refused without touching the file (no downgrade rewrite).
             throw CustodyException(if (x.error == EnvelopeError.UNSUPPORTED_VERSION) CustodyException.Reason.UNSUPPORTED_VERSION else CustodyException.Reason.CORRUPTED)
@@ -875,6 +1026,8 @@ class LocalSecureProvider(
         /** Reserved 16-byte alias ID, independent of random per-vault aliases. */
         private val TX_JOURNAL_KEY_ID = "lw.tx.journal.v1".toByteArray(Charsets.US_ASCII)
         private val TX_JOURNAL_MAC_DOMAIN = "LockWallet/TxJournal/v1\u0000".toByteArray(Charsets.US_ASCII)
+        /** After this many reverts the upgrade is paused (the legacy envelope keeps working). */
+        private const val MAX_REVERTS = 2
         private val LIGHTNING_POLICY_KEY_ID = "lw.lightning.v1!".toByteArray(Charsets.US_ASCII)
         private val LIGHTNING_POLICY_MAC_DOMAIN = "LockWallet/LightningPolicy/v1\u0000".toByteArray(Charsets.US_ASCII)
 

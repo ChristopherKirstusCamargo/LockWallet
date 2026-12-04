@@ -1,5 +1,7 @@
 package com.lockwallet.custody.local.envelope
 
+import com.lockwallet.core.crypto.Argon2Params
+
 /**
  * LWLE v1 — the local envelope binary contract (ADR 0001). Pure codec: no keys, no I/O.
  * All integers big-endian, no optional fields; total size = material_length + 236, validated exactly.
@@ -7,7 +9,7 @@ package com.lockwallet.custody.local.envelope
  * without the KEK — correction E-23 to the Phase A table).
  */
 enum class EnvelopeError {
-    BAD_SIZE, BAD_MAGIC, UNSUPPORTED_VERSION, BAD_SUITE, BAD_MATERIAL_KIND, BAD_SCHEMA, BAD_DERIVATION_PROFILE,
+    BAD_KEK_GENERATION, BAD_SIZE, BAD_MAGIC, UNSUPPORTED_VERSION, BAD_SUITE, BAD_MATERIAL_KIND, BAD_SCHEMA, BAD_DERIVATION_PROFILE,
     BAD_ACCOUNT_INDEX, BAD_KDF_PROFILE, BAD_AUTH_MODE, UNKNOWN_FLAGS, BAD_MATERIAL_LENGTH, LENGTH_MISMATCH,
 }
 
@@ -19,21 +21,21 @@ private fun fail(e: EnvelopeError): Nothing = throw EnvelopeFormatException(e)
 class LocalEnvelope(
     vaultId: ByteArray,
     materialId: ByteArray,
-    val materialKind: Int,
-    val derivationProfile: Int,
-    val accountIndex: Int,
+    override val materialKind: Int,
+    override val derivationProfile: Int,
+    override val accountIndex: Int,
     expectedPubkey: ByteArray,
     val kdfProfile: Int,
     pinSalt: ByteArray,
     aliasId: ByteArray,
-    val authMode: Int,
-    val materialLength: Int,
+    override val authMode: Int,
+    override val materialLength: Int,
     seedNonce: ByteArray,
     seedCt: ByteArray,
     dekPinNonce: ByteArray,
     hwIv: ByteArray,
     hwCt: ByteArray,
-) {
+) : StoredEnvelope {
     private val vid = vaultId.copyOf(); private val mid = materialId.copyOf(); private val pub = expectedPubkey.copyOf()
     private val salt = pinSalt.copyOf(); private val alias = aliasId.copyOf()
     private val sN = seedNonce.copyOf(); private val sCt = seedCt.copyOf(); private val dN = dekPinNonce.copyOf()
@@ -46,15 +48,23 @@ class LocalEnvelope(
         validateHeaderFields(materialKind, derivationProfile, accountIndex.toLong() and 0xffffffffL, kdfProfile, authMode, 0, materialLength)
     }
 
-    fun vaultId() = vid.copyOf(); fun materialId() = mid.copyOf(); fun expectedPubkey() = pub.copyOf()
-    fun pinSalt() = salt.copyOf(); fun aliasId() = alias.copyOf()
-    fun seedNonce() = sN.copyOf(); fun seedCt() = sCt.copyOf(); fun dekPinNonce() = dN.copyOf()
-    fun hwIv() = hIv.copyOf(); fun hwCt() = hCt.copyOf()
+    override val version: Int get() = VERSION
+    override val isCurrent: Boolean get() = false
+    override val kdfParams: Argon2Params get() = if (kdfProfile == KDF_STRONG_V2) Argon2Params.STRONG else Argon2Params(19456, 2, 1)
+    override fun vaultId() = vid.copyOf(); override fun materialId() = mid.copyOf(); override fun expectedPubkey() = pub.copyOf()
+    override fun pinSalt() = salt.copyOf(); override fun aliasId() = alias.copyOf()
+    override fun seedNonce() = sN.copyOf(); override fun seedCt() = sCt.copyOf(); override fun dekPinNonce() = dN.copyOf()
+    override fun hwIv() = hIv.copyOf(); override fun hwCt() = hCt.copyOf()
+
+    override fun aad(purpose: EnvelopePurpose): ByteArray = aad(
+        when (purpose) { EnvelopePurpose.SEED -> DOMAIN_SEED; EnvelopePurpose.PIN -> DOMAIN_PIN; EnvelopePurpose.HW -> DOMAIN_HW },
+        header(),
+    )
 
     /** H = bytes [0, 114) — bound into every AAD domain. */
-    fun header(): ByteArray = headerOf(vid, mid, materialKind, derivationProfile, accountIndex, pub, kdfProfile, salt, alias, authMode, materialLength)
+    override fun header(): ByteArray = headerOf(vid, mid, materialKind, derivationProfile, accountIndex, pub, kdfProfile, salt, alias, authMode, materialLength)
 
-    fun encode(): ByteArray {
+    override fun encode(): ByteArray {
         val out = ByteArray(totalSize(materialLength))
         var o = 0
         fun put(b: ByteArray) { b.copyInto(out, o); o += b.size }

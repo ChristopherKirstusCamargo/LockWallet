@@ -94,7 +94,7 @@ class LocalEnvelopeTest {
         for (legacy in pos) assertEquals(LocalEnvelope.KDF_OWASP_V1, LocalEnvelope.parse(legacy["envelope_hex"].asString.hex()).kdfProfile)
     }
 
-    @Test fun legacyEnvelopeMigrationReencryptsBothInnerLayersWithStrongKdf() {
+    @Test fun legacyEnvelopeUpgradeRebuildsEveryLayerAsLwleV2() {
         val o = pos[0]
         val old = LocalEnvelope.parse(o["envelope_hex"].asString.hex())
         val kek = kekFor(o)
@@ -102,34 +102,34 @@ class LocalEnvelopeTest {
         val oldPinKey = Pin.encode(o["pin"].asString.toCharArray()).use {
             EnvelopeCrypto.derivePinKey(it, old.pinSalt(), old.kdfProfile)
         }
-        val oldDek = EnvelopeCrypto.unwrapDek(old, oldDekPin, oldPinKey)
         val material = EnvelopeCrypto.openWithPinKey(old, oldDekPin, oldPinKey)
-        val strongPinKey = Pin.encode(o["pin"].asString.toCharArray()).use {
-            EnvelopeCrypto.derivePinKey(it, old.pinSalt(), LocalEnvelope.KDF_STRONG_V2)
+        val master = Pin.encode(o["pin"].asString.toCharArray()).use {
+            EnvelopeCrypto.derivePinMaster(it, old.pinSalt(), com.lockwallet.core.crypto.Argon2Params.STRONG)
         }
-
         try {
-            val migrated = EnvelopeCrypto.migrateToStrong(
-                old, oldDek, material, strongPinKey, kek.encryptor(old.aliasId()), java.security.SecureRandom(),
-            )
-            val parsed = LocalEnvelope.parse(migrated.encode())
-            assertEquals(LocalEnvelope.KDF_STRONG_V2, parsed.kdfProfile)
+            val migrated = EnvelopeCrypto.upgradeToV2(old, material, master, kek.encryptor(old.aliasId()), java.security.SecureRandom())
+            val parsed = com.lockwallet.custody.local.envelope.EnvelopeCodec.parse(migrated.encode())
+            assertEquals(2, parsed.version)
+            assertTrue(parsed.isCurrent)
+            assertEquals(com.lockwallet.core.crypto.Argon2Params.STRONG, parsed.kdfParams)
             assertEquals(old.vaultId().toList(), parsed.vaultId().toList())
             assertEquals(old.materialId().toList(), parsed.materialId().toList())
             assertEquals(old.expectedPubkey().toList(), parsed.expectedPubkey().toList())
+            assertEquals(old.pinSalt().toList(), parsed.pinSalt().toList())
             assertEquals(old.authMode, parsed.authMode)
+            // Nothing is carried over from the old ciphertext.
+            assertFalse(old.seedNonce().contentEquals(parsed.seedNonce()))
             val newDekPin = EnvelopeCrypto.unwrapHardware(parsed, kek.decryptor(parsed.aliasId(), parsed.hwIv()))
             try {
-                EnvelopeCrypto.openWithPinKey(parsed, newDekPin, strongPinKey).use { opened ->
+                EnvelopeCrypto.openWithPinKey(parsed, newDekPin, master).use { opened ->
                     assertArrayEquals(o["material"].asString.hex(), opened.withBytes { it.copyOf() })
                     assertTrue(EnvelopeCrypto.pubkeyMatches(parsed, opened))
                 }
             } finally { newDekPin.fill(0) }
         } finally {
             oldDekPin.fill(0)
-            oldDek.close()
             oldPinKey.close()
-            strongPinKey.close()
+            master.close()
             material.close()
         }
     }
