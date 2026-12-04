@@ -874,7 +874,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             listOf(SystemIx.transfer(me, to, amount)), autoBudget = true, budget = budget)
         val info = ReviewInfo("Enviar SOL", contactLine(to.toBase58()) + listOf(
             "Valor" to "${Fmt.sol(amount)} SOL" + if (max) " (máximo: saldo final 0)" else "",
-            "Saldo depois" to "${Fmt.sol(remaining)} SOL",
+            "Saldo depois" to "${Fmt.solGrouped(remaining)} SOL",
         ), warnings, if (isNew) S.ACK_NEW_RECIPIENT else null, confirmSuffixFor(to.toBase58(), isNew))
         return intent to info
     }
@@ -1489,7 +1489,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 "Validador" to "${curatedView?.entry?.name?.let { "$it · " } ?: ""}${TxText.short(voteKey)} · comissão ${v.commission}%",
                 "Conta de stake" to "${TxText.short(addr)} (semente \"$seed\")",
                 "Autoridades" to "stake e saque = você · sem lockup",
-                "Saldo depois" to "${Fmt.sol(remaining)} SOL",
+                "Saldo depois" to "${Fmt.solGrouped(remaining)} SOL",
             ), warnings, null)
         }
         prepare(intent, info) { doStakeCreate(amountText, vote) }

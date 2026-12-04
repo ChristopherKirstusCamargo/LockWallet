@@ -272,3 +272,7 @@ class DesignTour320LargeFontTest : DesignTourBase("w320-f130-huge", huge = true)
 @RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h740dp", fontScale = 2.0f)
 class DesignTour360MaxFontFullDigitsTest : DesignTourBase("w360-f200-huge-full", huge = true, compact = false)
+
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w360dp-h780dp")
+class DesignTour360HugeTest : DesignTourBase("w360-f100-huge", huge = true)

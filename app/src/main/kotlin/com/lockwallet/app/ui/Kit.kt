@@ -625,6 +625,19 @@ private class WordSafeAutoSize(private val max: androidx.compose.ui.unit.TextUni
     override fun hashCode() = max.hashCode()
 }
 
+/** Empty / offline state: icon in a hairline disc, one clear title, one calm line of what happens next. */
+@Composable
+fun EmptyState(icon: Ic, title: String, body: String? = null, modifier: Modifier = Modifier) =
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(52.dp).clip(CircleShape).background(C.surfaceHi).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, C.text, 22.dp)
+        }
+        Spacer(Modifier.height(4.dp))
+        WordSafeText(title, TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 3)
+        if (body != null) Text(body, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+    }
+
 /** Hairline that fades out at the right edge (softer than a hard rule). */
 @Composable fun Divider() {
     Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(1.dp).background(C.hairline))

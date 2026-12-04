@@ -305,7 +305,8 @@ private fun HomeTab(c: AppController, p: Platform) {
             Ic.STAKE, "home-stake", Modifier.weight(1f),
         ) { c.error = null; c.go(Screen.StakeNew) }
         HomeAction(
-            tr("Lightning Send", "闪电发送", "त्वरित भेजें", "Envío Relámpago", "الإرسال السريع", "Envoi Éclair", "লাইটনিং সেন্ড", "Envio Relâmpago", "Kirim Kilat", "لائٹننگ سینڈ"),
+            // One word like its neighbours, so the four labels share one baseline (the screen title keeps the full name).
+            tr("Lightning", "闪电", "त्वरित", "Relámpago", "سريع", "Éclair", "লাইটনিং", "Relâmpago", "Kilat", "لائٹننگ"),
             Ic.BOLT, "home-lightning", Modifier.weight(1f), accented = true,
         ) { c.error = null; c.go(Screen.LightningSend) }
     }
@@ -404,8 +405,10 @@ private fun TopRow(c: AppController, p: Platform, w: WalletInfo?) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(Modifier.clip(RoundedCornerShape(10.dp)).pressable { sheets.show { AccountSheet(c) } }.padding(vertical = 1.dp).testTag("account-selector"), verticalAlignment = Alignment.CenterVertically) {
-                Text(w?.name ?: "Lock Wallet", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false))
+                // A long name steps down a little (17 → 14 sp) before it is ever cut with an ellipsis.
+                androidx.compose.foundation.text.BasicText(w?.name ?: "Lock Wallet", Modifier.weight(1f, fill = false),
+                    style = TextStyle(color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 17.sp, stepSize = 0.5.sp))
                 Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp)
             }
             if (w != null) Row(Modifier.clip(RoundedCornerShape(10.dp)).pressable(haptic = Haptic.CONFIRM) { p.copyAddress(w.address.toBase58()) }.testTag("copy-address"), verticalAlignment = Alignment.CenterVertically) {
@@ -727,14 +730,13 @@ fun SolLogo(size: Dp = 44.dp, modifier: Modifier = Modifier) {
 fun ActivityList(c: AppController, p: Platform) {
     val items = c.chain.activity
     if (items.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Ic.HISTORY, C.dim, 28.dp)
-            Body(
-                if (c.chain.balance is Loadable.Failed) tr("Offline right now.", "当前无连接。", "अभी ऑफ़लाइन है।", "Sin conexión ahora.", "لا يوجد اتصال الآن.", "Hors ligne pour le moment.", "এখন সংযোগ নেই।", "Sem conexão agora.", "Sedang offline.", "اس وقت کنکشن نہیں ہے۔")
-                else tr("No transactions yet.", "暂无交易记录。", "अभी कोई ट्रांज़ैक्शन नहीं।", "Aún no hay transacciones.", "لا توجد معاملات بعد.", "Aucune transaction pour l’instant.", "এখনো কোনো লেনদেন নেই।", "Nenhuma transação ainda.", "Belum ada transaksi.", "ابھی کوئی ٹرانزیکشن نہیں۔"),
-                align = TextAlign.Center,
-            )
-        }
+        val offline = c.chain.balance is Loadable.Failed
+        EmptyState(Ic.HISTORY,
+                if (offline) tr("Offline right now", "当前无连接。", "अभी ऑफ़लाइन है।", "Sin conexión ahora", "لا يوجد اتصال الآن.", "Hors ligne pour le moment", "এখন সংযোগ নেই।", "Sem conexão agora", "Sedang offline", "اس وقت کنکشن نہیں ہے۔")
+                else tr("No transactions yet", "暂无交易记录。", "अभी कोई ट्रांज़ैक्शन नहीं।", "Aún no hay transacciones", "لا توجد معاملات بعد.", "Aucune transaction pour l’instant", "এখনো কোনো লেনদেন নেই।", "Nenhuma transação ainda", "Belum ada transaksi", "ابھی کوئی ٹرانزیکشن نہیں۔"),
+                if (offline) tr("Activity shows up again once the network answers.", "网络恢复后会再次显示记录。", "नेटवर्क जवाब देते ही गतिविधि दिखेगी।", "La actividad vuelve cuando la red responda.", "يظهر النشاط مجدداً عند استجابة الشبكة.", "L’activité réapparaît dès que le réseau répond.", "নেটওয়ার্ক সাড়া দিলে কার্যকলাপ আবার দেখাবে।", "O histórico volta assim que a rede responder.", "Aktivitas muncul lagi saat jaringan merespons.", "نیٹ ورک کے جواب دیتے ہی سرگرمی دوبارہ نظر آئے گی۔")
+                else tr("Sends, receipts and stakes will appear here.", "发送、收款和质押记录会显示在这里。", "भेजना, पाना और स्टेक यहाँ दिखेंगे।", "Envíos, recibos y stakes aparecerán aquí.", "ستظهر هنا عمليات الإرسال والاستلام والرهن.", "Envois, réceptions et stakes apparaîtront ici.", "পাঠানো, গ্রহণ ও স্টেক এখানে দেখাবে।", "Envios, recebimentos e stakes aparecem aqui.", "Kiriman, penerimaan, dan stake akan muncul di sini.", "بھیجنا، وصول کرنا اور اسٹیک یہاں نظر آئیں گے۔"),
+            Modifier.testTag("activity-empty"))
         return
     }
     Column(Modifier.fillMaxWidth()) {

@@ -8,6 +8,15 @@ object Fmt {
     private fun groupSep(): String = if (I18n.lang.usesCommaDecimal) "." else ","
 
     fun sol(lamports: Long): String = sep(Amounts.sol(lamports))
+    /** Display only (never fed back into an input): exact SOL with regional thousands grouping, 4199999999.87 → "4.199.999.999,87". */
+    fun solGrouped(lamports: Long): String {
+        val raw = Amounts.sol(lamports)
+        val neg = raw.startsWith("-")
+        val body = raw.removePrefix("-")
+        val int = body.substringBefore('.'); val frac = body.substringAfter('.', "")
+        val grouped = int.reversed().chunked(3).joinToString(groupSep()).reversed()
+        return (if (neg) "-" else "") + grouped + if (frac.isEmpty()) "" else (if (I18n.lang.usesCommaDecimal) "," else ".") + frac
+    }
     /** Whole SOL with regional thousands separator (validator stake): 1381585123456789 → "1.381.585" or "1,381,585". */
     fun solWhole(lamports: Long): String =
         (lamports / 1_000_000_000L).toString().reversed().chunked(3).joinToString(groupSep()).reversed()

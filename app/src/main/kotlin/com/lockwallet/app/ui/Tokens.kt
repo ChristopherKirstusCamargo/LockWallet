@@ -75,7 +75,7 @@ fun TokenRows(c: AppController) {
 @Composable
 fun TokenScreen(c: AppController, p: Platform, account: String) {
     val h = c.chain.holding(account)
-    Screen("", onBack = { c.home() }, bottom = {
+    Screen("Token", onBack = { c.home() }, bottom = {
         if (h != null) {
             ErrorText(c.error)
             if (c.busy) Busy() else {
@@ -91,7 +91,9 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
             TokenAvatar(name, 72.dp, Modifier.shared("logo-$account"))
             AnimatedNumber(if (c.hideBalance) "••••" else shownAmountOf(h), 40)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name, color = C.dim, fontSize = 15.sp, textAlign = TextAlign.Center)
+                // An unnamed token would echo its address here and again under Detalhes: say what it is instead.
+                val unnamed = h.name == null && h.symbol == null
+                Text(if (unnamed) "Token sem nome" else name, color = C.dim, fontSize = 15.sp, textAlign = TextAlign.Center)
                 if (h.name != null || h.symbol != null) HelpIcon(Help.UNVERIFIED_NAME, 16.dp)
             }
         }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.text
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -251,7 +252,15 @@ fun BalanceHero(
             AnimatedContent(mode, transitionSpec = { LwMotion.mode() }, contentAlignment = Alignment.CenterStart, label = "heroMode") { m ->
                 when (m) {
                     0 -> Skeleton(Modifier.fillMaxWidth(0.62f).height(lineH * 0.78f), RoundedCornerShape(12.dp))
-                    1 -> HeroNumberText("••••••", C.text, C.dim, maxSize = HeroMetrics.NumberMax, minSize = HeroMetrics.NumberMin)
+                    1 -> {
+                        // Masked balance keeps the weight of a real number: six solid discs sized to the digit x-height,
+                        // not a row of tiny text bullets that collapses the hierarchy.
+                        val dot = lineH * 0.26f
+                        Row(Modifier.semantics { text = androidx.compose.ui.text.AnnotatedString("••••••") }.testTag("hero-masked"),
+                            horizontalArrangement = Arrangement.spacedBy(dot * 0.55f), verticalAlignment = Alignment.CenterVertically) {
+                            repeat(6) { Box(Modifier.size(dot).clip(CircleShape).background(C.text)) }
+                        }
+                    }
                     2 -> {
                         val text = (state.value as? HeroValue.Shown)?.text ?: "—"
                         AnimatedContent(text, transitionSpec = { LwMotion.value(numericUp(initialState, targetState)) },

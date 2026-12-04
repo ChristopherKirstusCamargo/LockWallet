@@ -108,13 +108,9 @@ fun StakeTab(c: AppController, p: Platform) {
     }
     Primary("Novo stake", icon = Ic.PLUS, tag = "stake-new") { c.error = null; c.go(Screen.StakeNew) }
     if (data == null && st !is Loadable.Failed) Column(Modifier.fillMaxWidth().surface().padding(12.dp)) { repeat(2) { SkeletonRow() } }
-    else if (data == null) Column(Modifier.fillMaxWidth().surface().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Ic.GLOBE, C.dim, 30.dp)
-        Body("Saldo de stake indisponível sem conexão.")
-    } else if (list.isEmpty()) Column(Modifier.fillMaxWidth().surface().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Ic.STAKE, C.dim, 30.dp)
-        Body("Nenhum stake ainda.")
-    } else Column(Modifier.fillMaxWidth().surface().animateContentSize(Motion.soft()).padding(vertical = 4.dp)) {
+    else if (data == null) EmptyState(Ic.GLOBE, "Saldo de stake indisponível sem conexão", "Os valores voltam assim que a rede responder.", Modifier.surface())
+    else if (list.isEmpty()) EmptyState(Ic.STAKE, "Nenhum stake ainda", "Coloque SOL para render com um validador recomendado. Você pode sacar depois.", Modifier.surface())
+    else Column(Modifier.fillMaxWidth().surface().animateContentSize(Motion.soft()).padding(vertical = 4.dp)) {
         list.forEach { s -> StakeRow(c, s) { c.error = null; c.go(Screen.StakeAccount(s.address.toBase58())) } }
     }
 }
@@ -128,7 +124,7 @@ private fun StakeRow(c: AppController, v: StakeView, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(v.state.voter?.let { vo -> com.lockwallet.app.Curated.LIST.firstOrNull { it.vote == vo.toBase58() }?.name ?: ("Validador " + TxText.short(vo)) } ?: "Sem delegação",
                 color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(S.lifecycle(v.lifecycle), color = C.dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() }, color = C.dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             v.lastReward?.let {
                 // Wraps between words at large fonts (the amount itself is one non-breaking token).
                 WordSafeText(if (c.hideBalance) "••••" else "${Compact.gainSol(it.amount, Compact.enabled).replace(' ', '\u00A0')} na última época",
@@ -159,7 +155,7 @@ fun StakeNew(c: AppController) {
         LaunchedEffect(Unit) { c.chain.safely { c.chain.refreshStakeMinimum() } }
         AmountEntry(
             amount, { amount = it }, "SOL", "stake-amount",
-            fiatHint = if (c.hideBalance) "Disponível: •••• SOL" else bal?.let { "Disponível: ${Fmt.sol(it)} SOL" },
+            fiatHint = if (c.hideBalance) "•••• SOL disponíveis" else bal?.let { "${Compact.sol(it, Compact.enabled)} disponíveis" },
             onMax = null,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -174,12 +170,7 @@ fun StakeNew(c: AppController) {
                 val visible = curated.filterNot { it.hidden }
                 Column(Modifier.fillMaxWidth().surface().padding(vertical = 6.dp, horizontal = 4.dp).animateContentSize(Motion.soft()).testTag("curated-block")) {
                     visible.forEachIndexed { i, v -> key(v.entry.vote) { CuratedRow(v, i, picked == v.entry.vote) { picked = v.entry.vote } } }
-                    if (visible.isEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp).testTag("curated-empty"),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(C.surfaceHi), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.dim, 20.dp) }
-                        WordSafeText(S.curatedHidden(curated.size), TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 3)
-                        Text(S.CURATED_ALL_HIDDEN_WHY, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
-                    }
+                    if (visible.isEmpty()) EmptyState(Ic.SHIELD, S.curatedHidden(curated.size), S.CURATED_ALL_HIDDEN_WHY, Modifier.testTag("curated-empty"))
                 }
                 val hidden = curated.count { it.hidden }
                 if (hidden in 1 until curated.size) Notice(S.curatedHidden(hidden), Ic.INFO, Help.CURATED)
@@ -291,7 +282,7 @@ fun StakeAccountScreen(c: AppController, p: Platform, address: String) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(64.dp).clip(CircleShape).background(C.text).shared("stake-$address"), contentAlignment = Alignment.Center) { Icon(Ic.STAKE, C.bg, 28.dp) }
             AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(v.lamports, Compact.enabled), 36)
-            Text(S.lifecycle(v.lifecycle), color = C.dim, fontSize = 14.sp)
+            Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() }, color = C.dim, fontSize = 14.sp)
         }
         StakeTimeline(v.lifecycle)
         Group {

@@ -191,7 +191,7 @@ internal fun contactChipLabel(name: String, address: String): String =
     name.take(13) + " · " + shortAddress(address)
 
 @Composable
-fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço de destino", onScan: () -> Unit) {
+fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço Solana", onScan: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
     val contacts = c.chain.policy.contacts().filter { it.kind == com.lockwallet.app.policy.SendPolicy.ContactKind.PUBLIC }
     val match = contacts.firstOrNull { it.address == value }
@@ -280,14 +280,21 @@ fun AmountEntry(
         else -> 44f
     }
     val fontSize by animateFloatAsState(targetFont, Motion.smooth(), label = "amtSize")
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val amountW = with(density) {
+        val shownSize = if (value.isEmpty()) 44f else fontSize
+        (measurer.measure(value.ifEmpty { "0" }, TextStyle(fontSize = shownSize.sp, fontWeight = FontWeight.Black, fontFeatureSettings = "tnum"),
+            maxLines = 1, softWrap = false).size.width.toDp() + 6.dp)
+    }
     Column(
         Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(horizontal = 16.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // The unit sits once, beside the number (no second "SOL" chip in the corner).
             Label("Valor", modifier = Modifier.weight(1f))
-            if (unit.isNotBlank()) Chip(unit)
         }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -297,7 +304,8 @@ fun AmountEntry(
             BasicTextField(
                 value = value,
                 onValueChange = { onChange(it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' }.take(24)) },
-                modifier = Modifier.weight(1f, fill = false).testTag(tag),
+                // Sized to its text so "0 SOL" reads as one centred group instead of a centred 0 and a stray unit.
+                modifier = Modifier.weight(1f, fill = false).width(amountW).testTag(tag),
                 singleLine = true,
                 cursorBrush = SolidColor(C.text),
                 textStyle = TextStyle(
@@ -402,7 +410,8 @@ fun Review(c: AppController) {
             }
             if (nativeSol && amt != null && v.price != null) Text(formatFiat(Amounts.toDecimal(pt.intent.amountUnits!!, 9).multiply(v.price), v.fiat!!), color = C.dim, fontSize = 15.sp)
             if (mint != null) Mono("Mint: ${groupedAddress(mint)}", C.dim, 11)
-            Text(pt.intent.summary, color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center)
+            // The one-line summary repeats the amount and a short recipient; only show it when the hero has no amount.
+            if (amt == null) Text(pt.intent.summary, color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
         pt.intent.counterparty?.let { cp ->
             Card {
@@ -447,7 +456,8 @@ fun Review(c: AppController) {
             Icon(when { sim == null -> Ic.INFO; sim.err == null -> Ic.CHECK; else -> Ic.X_CIRCLE }, size = 20.dp); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(when { sim == null -> "Teste não executado"; sim.err != null -> "O teste falhou"; else -> "Teste na rede: ok" }, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                pt.simulatedPayerLamports?.let { Text("Saldo depois: ${Fmt.sol(it)} SOL", color = C.dim, fontSize = 13.sp) }
+                // No second "Saldo depois" when the detail list above already states it.
+                pt.simulatedPayerLamports?.takeIf { info.lines.none { l -> l.first == "Saldo depois" } }?.let { Text("Saldo depois: ${Fmt.solGrouped(it)} SOL", color = C.dim, fontSize = 13.sp) }
                 sim?.err?.let { Text(it.take(140), color = C.dim, fontSize = 12.sp) }
             }
             HelpIcon(Help.SIMULATION, 16.dp)

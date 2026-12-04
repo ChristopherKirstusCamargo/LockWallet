@@ -593,7 +593,7 @@ fun Detail(c: AppController, p: Platform, id: String) {
                     }
                     (v.total ?: v.lamports)?.let { stat(Compact.sol(it, Compact.enabled), tr("total", "总计", "कुल", "total", "إجمالي", "total", "মোট", "no total", "total", "کل")) }
                     val nTok = (c.chain.tokens as? com.lockwallet.app.Loadable.Ready)?.value?.size
-                    if (nTok != null) stat(nTok.toString(), "tokens")
+                    if (nTok != null) stat(nTok.toString(), if (nTok == 1) "token" else "tokens")
                 }
             }
 
@@ -620,7 +620,7 @@ fun Detail(c: AppController, p: Platform, id: String) {
                     Primary(tr("Save name", "保存名称", "नाम सहेजें", "Guardar nombre", "حفظ الاسم", "Enregistrer le nom", "নাম সংরক্ষণ করুন", "Salvar nome", "Simpan nama", "نام محفوظ کریں"), enabled = name.isNotBlank()) { c.rename(w.id, name); renaming = false }
                     Secondary(S.CANCEL) { name = w.name; renaming = false }
                 }
-            } else ListRow(S.RENAME, Ic.PERSON, value = w.name) { renaming = true }
+            } else ListRow(S.RENAME, Ic.PERSON) { renaming = true } // the name is already the profile title
             Divider()
             ListRow(if (photoPath == null) addPhotoTxt else chgPhotoTxt, Ic.IMAGE, tag = "profile-photo") {
                 p.pickProfilePhoto(w.id) { bytes -> if (bytes != null) c.prepareProfilePhoto(w.id, bytes) }
@@ -633,8 +633,7 @@ fun Detail(c: AppController, p: Platform, id: String) {
 
         Group(tr("Address", "公开地址", "पता", "Dirección", "العنوان", "Adresse", "ঠিকানা", "Endereço", "Alamat", "ایڈریس"), Help.ADDRESS) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Mono(groupedAddress(w.address.toBase58()), C.text, 15)
-                Text(originTxt, color = C.dim, fontSize = 13.sp)
+                Mono(groupedAddress(w.address.toBase58()), C.text, 15) // origin is stated once, under the header
             }
             Divider()
             ListRow(S.COPY_ADDRESS, Ic.COPY, tag = "copy-address") { p.copyAddress(w.address.toBase58()) }

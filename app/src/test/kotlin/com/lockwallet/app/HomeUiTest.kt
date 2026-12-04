@@ -268,7 +268,7 @@ class MainUiTest {
     @Test fun stakeAndPrivacyTabs() {
         start()
         rule.onNodeWithTag("tab-STAKE").performClick()
-        rule.onNodeWithText("Nenhum stake ainda.").performScrollTo().assertExists()
+        rule.onNodeWithText("Nenhum stake ainda").performScrollTo().assertExists()
         rule.onNodeWithTag("tab-PRIVACY").performClick()
         rule.onNodeWithTag("privacy-hero").assertExists()
         rule.onNodeWithText("Configuração pendente").assertExists()
