@@ -69,6 +69,16 @@ import com.lockwallet.app.Screen
 import com.lockwallet.custody.local.keystore.AuthMode
 import com.lockwallet.custody.local.BiometricAvailability
 import com.lockwallet.custody.local.material.MnemonicPhraseInput
+import com.lockwallet.app.ui.foundation.Emblem
+import com.lockwallet.app.ui.foundation.FlatGroup
+import com.lockwallet.app.ui.foundation.LwMotion
+import com.lockwallet.app.ui.foundation.OptionRow
+import com.lockwallet.app.ui.foundation.PhraseGrid
+import com.lockwallet.app.ui.foundation.PointRow
+import com.lockwallet.app.ui.foundation.RowHairline
+import com.lockwallet.app.ui.foundation.StepScaffold
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -76,96 +86,72 @@ import kotlin.math.sin
 
 // ======================================================================= welcome
 
-/** First run: animated security emblem, followed by the create and restore actions. */
+/** First run: a calm monochrome emblem, the name, one line of promise, then create / add. */
 @Composable
 fun Welcome(c: AppController) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            CircleButton(Ic.SHIELD, S.SECURITY_CENTER) { c.go(Screen.SecurityCenter) }
+            CircleButton(Ic.SHIELD, S.SECURITY_CENTER, size = 40.dp) { c.go(Screen.SecurityCenter) }
         }
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { Orbit() }
-        // Staggered entrance: title, tagline, then the actions rise in with a soft spring.
-        val enter = remember { List(3) { Animatable(0f) } }
-        LaunchedEffect(Unit) { enter.forEachIndexed { i, a -> launch { delay(120L + i * 90L); a.animateTo(1f, Motion.gentle()) } } }
-        fun Modifier.rise(i: Int) = graphicsLayer { val v = enter[i].value; alpha = v; translationY = (1f - v) * 28.dp.toPx() }
-        Text("Lock Wallet", color = C.text, fontSize = 40.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp, maxLines = 1, modifier = Modifier.rise(0))
-        SpacerH(8.dp)
-        Body("Sua chave, seu dinheiro.\nSolana com segurança de cofre.", align = TextAlign.Center, modifier = Modifier.rise(1))
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth, maxHeight, 300.dp)
+            if (side >= 96.dp) Emblem(Ic.LOCK, side, live = true)
+        }
+        // Staggered entrance: title, tagline, then the actions settle in (no bounce).
+        val enter = remember { List(3) { Animatable(if (Motion.enabled) 0f else 1f) } }
+        LaunchedEffect(Unit) { enter.forEachIndexed { i, a -> launch { delay(80L + i * 70L); a.animateTo(1f, LwMotion.settle()) } } }
+        fun Modifier.rise(i: Int) = graphicsLayer { val v = enter[i].value; alpha = v; translationY = (1f - v) * 18.dp.toPx() }
+        androidx.compose.foundation.text.BasicText(
+            "Lock Wallet",
+            Modifier.fillMaxWidth().rise(0).semantics { heading() },
+            style = androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp, textAlign = TextAlign.Center),
+            maxLines = 1,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 38.sp, stepSize = 1.sp),
+        )
+        SpacerH(10.dp)
+        Text(
+            "Sua chave, seu dinheiro.\nSolana com segurança de cofre.",
+            color = C.dim, fontSize = 16.sp, lineHeight = 23.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().rise(1),
+        )
         SpacerH(32.dp)
-        Column(Modifier.fillMaxWidth().rise(2), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().rise(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton("Criar uma carteira", Modifier.fillMaxWidth(), tag = "create") { c.startFlow(FlowMode.CREATE) }
-            SpacerH(6.dp)
-            TextAction("Adicionar uma carteira existente", Modifier.fillMaxWidth().testTag("restore")) { c.startFlow(FlowMode.RESTORE) }
+            PillButton("Adicionar uma carteira existente", Modifier.fillMaxWidth(), filled = false, tag = "restore") { c.startFlow(FlowMode.RESTORE) }
         }
-        SpacerH(8.dp)
-    }
-}
-
-private val ORBIT_ICONS = listOf(
-    listOf(Ic.KEY, Ic.SHIELD, Ic.COIN),
-    listOf(Ic.STAKE, Ic.FINGER, Ic.GLOBE, Ic.SEND),
-    listOf(Ic.WALLET, Ic.BOLT, Ic.RECEIVE, Ic.RINGS, Ic.LOCK),
-)
-
-@Composable
-private fun Orbit() {
-    val t = rememberInfiniteTransition(label = "orbit")
-    val turn by t.animateFloat(0f, 360f, infiniteRepeatable(tween(60_000, easing = LinearEasing)), label = "turn")
-    val breath by t.animateFloat(0.96f, 1.04f, infiniteRepeatable(tween(2400), RepeatMode.Reverse), label = "breath")
-    val intro = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { intro.animateTo(1f, Motion.bouncy()) }
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val side = minOf(maxWidth, 360.dp)
-        val px = with(LocalDensity.current) { side.toPx() }
-        val radii = listOf(0.22f, 0.34f, 0.47f).map { it * px }
-        val ring = C.glassBorder
-        Canvas(Modifier.size(side)) { radii.forEach { r -> drawCircle(ring, r * intro.value, Offset(size.width / 2, size.height / 2), style = Stroke(1.dp.toPx())) } }
-        ORBIT_ICONS.forEachIndexed { ri, icons ->
-            val dir = if (ri % 2 == 0) 1f else -1f
-            icons.forEachIndexed { i, ic ->
-                val a = Math.toRadians((turn * dir * (1f + ri * 0.35f) + i * 360f / icons.size + ri * 40f).toDouble())
-                val r = radii[ri] * intro.value
-                val bubble = (40 + 6 * (2 - ri)).dp
-                Box(Modifier.offset { IntOffset((r * cos(a)).roundToInt(), (r * sin(a)).roundToInt()) }
-                    .size(bubble).scale(intro.value).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) { Icon(ic, size = bubble * 0.45f) }
-            }
-        }
-        Box(Modifier.size(104.dp).scale(breath * intro.value).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) {
-            Icon(Ic.LOCK, C.bg, 48.dp)
-        }
+        SpacerH(12.dp)
     }
 }
 
 // ======================================================================= create / restore steps
 
-/** Step header: small progress dots + big title + subtitle. */
-@Composable
-private fun Steps(step: Int, total: Int) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-    repeat(total) { i ->
-        val w by androidx.compose.animation.core.animateDpAsState(if (i == step) 22.dp else 6.dp, Motion.bouncy(), label = "step")
-        Box(Modifier.size(w, 6.dp).clip(CircleShape).background(if (i <= step) C.text else C.faint))
-    }
-}
-
 @Composable
 fun LengthChoice(c: AppController) {
     val d = c.draft ?: return
-    Screen(S.LENGTH_TITLE, onBack = { c.discardDraft(); c.home() }, help = Help.PHRASE_LENGTH) {
-        Steps(0, 4)
-        ChoiceCard(S.LENGTH_12, "Mais fácil de anotar sem erro", Ic.FILE, d.words == 12, tag = "len-12") { d.words = 12; c.go(Screen.Warning) }
-        ChoiceCard(S.LENGTH_24, "Margem extra para grandes reservas", Ic.SHIELD, d.words == 24, tag = "len-24") { d.words = 24; c.go(Screen.Warning) }
+    StepScaffold(
+        S.LENGTH_TITLE,
+        tr("Both are secure. Pick how many words you will write down.", "两种都安全。选择您要抄写的单词数量。", "दोनों सुरक्षित हैं। चुनें कि कितने शब्द लिखेंगे।", "Ambas son seguras. Elige cuántas palabras vas a anotar.", "كلاهما آمن. اختر عدد الكلمات التي ستدونها.", "Les deux sont sûres. Choisissez combien de mots noter.", "দুটোই নিরাপদ। কতগুলো শব্দ লিখবেন বেছে নিন।", "As duas são seguras. Escolha quantas palavras você vai anotar.", "Keduanya aman. Pilih berapa kata yang akan Anda catat.", "دونوں محفوظ ہیں۔ چنیں کہ کتنے الفاظ لکھیں گے۔"),
+        onBack = { c.discardDraft(); c.home() }, step = 0, help = Help.PHRASE_LENGTH,
+    ) {
+        FlatGroup {
+            OptionRow(S.LENGTH_12, "Mais fácil de anotar sem erro", Ic.FILE, selected = d.words == 12, tag = "len-12") { d.words = 12; c.go(Screen.Warning) }
+            RowHairline()
+            OptionRow(S.LENGTH_24, "Margem extra para grandes reservas", Ic.SHIELD, selected = d.words == 24, tag = "len-24") { d.words = 24; c.go(Screen.Warning) }
+        }
     }
 }
 
 @Composable
-fun Warning(c: AppController) = Screen(S.WARN_TITLE, onBack = { c.go(Screen.Length) }, help = Help.PHRASE,
-    bottom = { ErrorText(c.error); if (c.busy) Busy() else Primary(S.WARN_ACK, tag = "warn-ack") { c.generatePhrase() } }) {
-    Steps(1, 4)
-    val icons = listOf(Ic.KEY, Ic.EYE_OFF, Ic.PERSON, Ic.FILE)
-    S.WARN_POINTS.forEachIndexed { i, t ->
-        Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(20.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(icons[i % icons.size], size = 20.dp) }
-            Spacer(Modifier.width(14.dp)); Text(t, color = C.text, fontSize = 15.sp, lineHeight = 21.sp)
+fun Warning(c: AppController) = StepScaffold(
+    S.WARN_TITLE,
+    tr("Read this once. It is the only key to your money.", "请阅读一次。它是您资金的唯一钥匙。", "इसे एक बार पढ़ें। यह आपके पैसों की एकमात्र चाबी है।", "Léelo una vez. Es la única llave de tu dinero.", "اقرأ هذا مرة واحدة. إنه المفتاح الوحيد لأموالك.", "Lisez ceci une fois. C’est la seule clé de votre argent.", "একবার পড়ুন। এটিই আপনার টাকার একমাত্র চাবি।", "Leia com atenção. Ela é a única chave do seu dinheiro.", "Baca sekali. Ini satu-satunya kunci uang Anda.", "اسے ایک بار پڑھیں۔ یہ آپ کے پیسوں کی واحد چابی ہے۔"),
+    onBack = { c.go(Screen.Length) }, step = 1, help = Help.PHRASE,
+    bottom = { ErrorText(c.error); if (c.busy) Busy() else Primary(S.WARN_ACK, tag = "warn-ack") { c.generatePhrase() } },
+) {
+    val icons = listOf(Ic.KEY, Ic.FILE, Ic.EYE_OFF, Ic.WARN)
+    FlatGroup {
+        S.WARN_POINTS.forEachIndexed { i, t ->
+            if (i > 0) RowHairline(72.dp)
+            PointRow(icons[i % icons.size], t)
         }
     }
 }
@@ -175,11 +161,14 @@ fun ShowPhrase(c: AppController) {
     val m = c.draft?.material ?: return
     val words = remember(m) { m.words() }
     DisposableEffect(words) { onDispose { words.forEach { it.fill('\u0000') } } }
-    Screen(S.PHRASE_TITLE, onBack = { c.go(Screen.Warning) }, help = Help.PHRASE,
-        bottom = { if (c.busy) Busy() else Primary(S.PHRASE_WROTE, tag = "phrase-wrote") { c.beginQuiz() } }) {
-        Steps(2, 4)
+    StepScaffold(
+        S.PHRASE_TITLE,
+        tr("Write the words on paper, in this order.", "按顺序把单词抄写在纸上。", "शब्दों को इसी क्रम में कागज़ पर लिखें।", "Anota las palabras en papel, en este orden.", "دوّن الكلمات على الورق بهذا الترتيب.", "Notez les mots sur papier, dans cet ordre.", "শব্দগুলো এই ক্রমে কাগজে লিখুন।", "Anote as palavras no papel, nesta ordem.", "Tulis kata-kata di kertas, sesuai urutan.", "الفاظ اسی ترتیب سے کاغذ پر لکھیں۔"),
+        onBack = { c.go(Screen.Warning) }, step = 2, help = Help.PHRASE,
+        bottom = { if (c.busy) Busy() else Primary(S.PHRASE_WROTE, tag = "phrase-wrote") { c.beginQuiz() } },
+    ) {
         ErrorText(c.error)
-        WordGrid(words)
+        PhraseGrid(words)
     }
 }
 
@@ -189,21 +178,28 @@ fun Quiz(c: AppController) {
     val m = d.material ?: return
     var step by remember { mutableIntStateOf(0) }
     val h = androidx.compose.runtime.rememberUpdatedState(LocalHaptics.current)
-    Screen(S.QUIZ_TITLE, onBack = { c.go(Screen.ShowPhrase) }, help = Help.QUIZ) {
-        Steps(3, 4)
-        Body("Pergunta ${step + 1} de ${d.quiz.size}")
+    StepScaffold(
+        S.QUIZ_TITLE,
+        tr("Question ${step + 1} of ${d.quiz.size}", "第 ${step + 1} 题，共 ${d.quiz.size} 题", "प्रश्न ${step + 1} / ${d.quiz.size}", "Pregunta ${step + 1} de ${d.quiz.size}", "السؤال ${step + 1} من ${d.quiz.size}", "Question ${step + 1} sur ${d.quiz.size}", "প্রশ্ন ${step + 1} / ${d.quiz.size}", "Pergunta ${step + 1} de ${d.quiz.size}", "Pertanyaan ${step + 1} dari ${d.quiz.size}", "سوال ${step + 1} از ${d.quiz.size}"),
+        onBack = { c.go(Screen.ShowPhrase) }, step = 3, help = Help.QUIZ,
+    ) {
         AnimatedContent(step, transitionSpec = {
-            (slideInHorizontally(Motion.slide) { it / 2 } + fadeIn()) togetherWith (slideOutHorizontally(Motion.slide) { -it / 2 } + fadeOut())
+            (slideInHorizontally(LwMotion.content()) { it / 3 } + fadeIn(LwMotion.fadeIn())) togetherWith
+                (slideOutHorizontally(LwMotion.content()) { -it / 3 } + fadeOut(LwMotion.fadeOut()))
         }, label = "quiz") { st ->
             val q = d.quiz.getOrNull(st) ?: return@AnimatedContent
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(S.quizQuestion(q.position), color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                q.options.forEachIndexed { i, opt ->
-                    Row(Modifier.fillMaxWidth().surface(CircleShape, hi = true).pressable {
-                        if (m.isWordAt(q.position, opt)) { h.value(Haptic.CONFIRM); if (st + 1 < d.quiz.size) step++ else c.quizPassed() }
-                        else { step = 0; c.go(Screen.ShowPhrase); c.error = S.QUIZ_WRONG }
-                    }.padding(horizontal = 22.dp, vertical = 14.dp).testTag("quiz-opt-$i"), verticalAlignment = Alignment.CenterVertically) {
-                        SecretChars(opt, Modifier.weight(1f)); Icon(Ic.CHEVRON, C.dim, 18.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                WordSafeText(S.quizQuestion(q.position), androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp))
+                FlatGroup {
+                    q.options.forEachIndexed { i, opt ->
+                        if (i > 0) RowHairline(16.dp)
+                        // Wrong answer: back to the phrase, quiz restarts (unchanged safeguard).
+                        Row(Modifier.fillMaxWidth().pressable {
+                            if (m.isWordAt(q.position, opt)) { h.value(Haptic.CONFIRM); if (st + 1 < d.quiz.size) step++ else c.quizPassed() }
+                            else { step = 0; c.go(Screen.ShowPhrase); c.error = S.QUIZ_WRONG }
+                        }.heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 12.dp).testTag("quiz-opt-$i"), verticalAlignment = Alignment.CenterVertically) {
+                            SecretChars(opt, Modifier.weight(1f)); Spacer(Modifier.width(10.dp)); Icon(Ic.CHEVRON, C.dim, 16.dp)
+                        }
                     }
                 }
             }
@@ -212,11 +208,20 @@ fun Quiz(c: AppController) {
 }
 
 @Composable
-fun RestoreMethod(c: AppController) = Screen(S.RESTORE_TITLE, onBack = { c.discardDraft(); c.home() }, help = Help.RESTORE_PRIVACY) {
-    ChoiceCard(S.R_PHRASE, "12 a 24 palavras em inglês", Ic.FILE, help = Help.PHRASE, tag = "r-phrase") { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }
-    ChoiceCard(S.R_LWRP, "Arquivo de backup da Lock Wallet + senha", Ic.SHIELD, help = Help.LWRP) { c.go(Screen.RestoreInput(RestoreKind.LWRP)) }
-    ChoiceCard(S.R_PRIVKEY, "Uma única conta, sem frase", Ic.KEY, help = Help.PRIVATE_KEY) { c.go(Screen.RestoreInput(RestoreKind.PRIVATE_KEY)) }
-    ChoiceCard(S.R_JSON, "Arquivo id.json de ferramentas Solana", Ic.CHIP, help = Help.KEYPAIR_JSON) { c.go(Screen.RestoreInput(RestoreKind.KEYPAIR_JSON)) }
+fun RestoreMethod(c: AppController) = StepScaffold(
+    S.RESTORE_TITLE,
+    tr("Everything stays on this device.", "所有内容只保存在此设备上。", "सब कुछ इसी डिवाइस पर रहता है।", "Todo queda en este dispositivo.", "يبقى كل شيء على هذا الجهاز.", "Tout reste sur cet appareil.", "সবকিছু এই ডিভাইসেই থাকে।", "Tudo fica só neste aparelho.", "Semuanya tetap di perangkat ini.", "سب کچھ اسی ڈیوائس پر رہتا ہے۔"),
+    onBack = { c.discardDraft(); c.home() }, help = Help.RESTORE_PRIVACY,
+) {
+    FlatGroup {
+        OptionRow(S.R_PHRASE, "Palavras em inglês, na ordem", Ic.FILE, tag = "r-phrase") { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }
+        RowHairline()
+        OptionRow(S.R_LWRP, "Arquivo de backup da Lock Wallet + senha", Ic.SHIELD, tag = "r-lwrp") { c.go(Screen.RestoreInput(RestoreKind.LWRP)) }
+        RowHairline()
+        OptionRow(S.R_PRIVKEY, "Uma única conta, sem frase", Ic.KEY, tag = "r-privkey") { c.go(Screen.RestoreInput(RestoreKind.PRIVATE_KEY)) }
+        RowHairline()
+        OptionRow(S.R_JSON, "Arquivo id.json de ferramentas Solana", Ic.CHIP, tag = "r-json") { c.go(Screen.RestoreInput(RestoreKind.KEYPAIR_JSON)) }
+    }
 }
 
 /** Local plausibility only (word count); the full BIP-39 checksum runs in custody on Continuar. */
@@ -280,7 +285,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
     val suggestions = remember(text, kind) {
         if (kind == RestoreKind.PHRASE) MnemonicPhraseInput.suggestions(text) else emptyList()
     }
-    Screen(title, onBack = { c.go(Screen.RestoreMethod) }, help = help, imeAware = true, bottom = {
+    StepScaffold(title, sub, onBack = { c.go(Screen.RestoreMethod) }, help = help, imeAware = true, bottom = {
         // Fixed bottom slot + IME insets: suggestions remain visible directly above the open keyboard.
         if (kind == RestoreKind.PHRASE && suggestions.isNotEmpty()) {
             Column(
@@ -327,20 +332,25 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         when (kind) {
             RestoreKind.PHRASE -> {
                 Box {
-                    Field(text, { text = MnemonicPhraseInput.normalize(it).take(400) }, S.PHRASE_INPUT, Modifier.height(190.dp), tag = "phrase-input", secret = true, minLines = 5)
+                    Field(text, { text = MnemonicPhraseInput.normalize(it).take(400) }, tr("Recovery phrase", "恢复助记词", "रिकवरी वाक्यांश", "Frase de recuperación", "عبارة الاسترداد", "Phrase de récupération", "রিকভারি ফ্রেজ", "Frase de recuperação", "Frasa pemulihan", "ریکوری فریز"), Modifier.height(190.dp), tag = "phrase-input", secret = true, minLines = 5)
                     Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 12.dp)) { pasteChip() }
                 }
                 val n = text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (n == 1) "1 palavra" else "$n palavras", color = C.dim, fontSize = 13.sp)
-                    if (valid) Icon(Ic.CHECK, C.up, 14.dp)
+                // Word counter + the accepted lengths; the matched length lights up.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (n == 1) "1 palavra" else "$n palavras", color = if (valid) C.text else C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (valid) { Spacer(Modifier.width(6.dp)); Icon(Ic.CHECK, C.up, 14.dp) }
+                    Spacer(Modifier.weight(1f))
+                    Text("12 · 15 · 18 · 21 · 24", color = C.dim, fontSize = 12.sp, maxLines = 1)
                 }
                 Notice(S.BIP39_PASSPHRASE_UNSUPPORTED, Ic.WARN, strong = true)
             }
             RestoreKind.PRIVATE_KEY -> Field(text, { text = it.trim().take(100) }, S.PRIVKEY_INPUT, secret = true, mono = true, trailing = { pasteChip() })
             RestoreKind.KEYPAIR_JSON, RestoreKind.LWRP -> {
-                ListRow(if (file == null) S.PICK_FILE else "Arquivo selecionado", Ic.FILE, subtitle = file?.let { "${it.size} bytes" }) {
-                    p.openDocument { b -> file?.fill(0); file = b; if (b == null) c.error = S.BAD_FILE }
+                FlatGroup {
+                    ListRow(if (file == null) S.PICK_FILE else "Arquivo selecionado", Ic.FILE, subtitle = file?.let { "${it.size} bytes" }) {
+                        p.openDocument { b -> file?.fill(0); file = b; if (b == null) c.error = S.BAD_FILE }
+                    }
                 }
                 if (kind == RestoreKind.LWRP) Field(text, { text = it.take(300) }, S.LWRP_PASSWORD, secret = true)
             }
@@ -352,41 +362,49 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
 fun NameWallet(c: AppController) {
     val d = c.draft ?: return
     var name by remember { mutableStateOf("Conta 1") }
-    Screen(S.NAME_TITLE, onBack = { c.home() }, imeAware = true, bottom = {
-        ErrorText(c.error); if (c.busy) Busy() else Primary(S.CONTINUE, enabled = name.isNotBlank(), tag = "name-continue") { c.submitName(name) }
-    }) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Avatar(name, 88.dp) }
-        Field(name, { if (it.length <= 32) name = it }, S.NAME_HINT, tag = "name")
-        d.account?.let { Text(shortAddress(it.address.toBase58()), color = C.dim, fontSize = 14.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+    StepScaffold(
+        S.NAME_TITLE,
+        tr("Only you see it. You can change it later.", "只有您能看到，之后可以修改。", "यह सिर्फ़ आपको दिखेगा। बाद में बदल सकते हैं।", "Solo tú lo ves. Puedes cambiarlo después.", "لا يراه غيرك. يمكنك تغييره لاحقاً.", "Vous seul le voyez. Modifiable plus tard.", "শুধু আপনিই দেখবেন। পরে বদলানো যায়।", "Só você vê. Dá para mudar depois.", "Hanya Anda yang melihatnya. Bisa diubah nanti.", "یہ صرف آپ کو نظر آئے گا۔ بعد میں بدل سکتے ہیں۔"),
+        onBack = { c.home() }, imeAware = true,
+        bottom = { ErrorText(c.error); if (c.busy) Busy() else Primary(S.CONTINUE, enabled = name.isNotBlank(), tag = "name-continue") { c.submitName(name) } },
+    ) {
+        // Live preview of the identity the profile will show: avatar, name, short address.
+        Row(Modifier.fillMaxWidth().surface().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(name.ifBlank { "?" }, 56.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name.ifBlank { " " }, color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                d.account?.let { Text(shortAddress(it.address.toBase58()), color = C.dim, fontSize = 14.sp, maxLines = 1) }
+            }
+        }
+        Field(name, { if (it.length <= 32) name = it }, tr("Name", "名称", "नाम", "Nombre", "الاسم", "Nom", "নাম", "Nome", "Nama", "نام"), tag = "name")
     }
 }
 
 @Composable
 private fun PinLengthOption(length: Int, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 76.dp).clip(shape)
-            .background(if (selected) C.text.copy(alpha = 0.10f) else C.glass)
-            .border(1.dp, if (selected) C.text else C.glassBorder, shape)
-            .pressable { onClick() }
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) C.text else C.surface, LwMotion.content(), label = "pinLenBg")
+    val fg by androidx.compose.animation.animateColorAsState(if (selected) C.bg else C.text, LwMotion.content(), label = "pinLenFg")
+    val sub by androidx.compose.animation.animateColorAsState(if (selected) C.bg.copy(alpha = 0.66f) else C.dim, LwMotion.content(), label = "pinLenSub")
+    Column(
+        modifier.fillMaxWidth().heightIn(min = 72.dp).clip(shape).background(bg)
+            .pressable(haptic = Haptic.TICK) { onClick() }
             .testTag("pin-length-$length")
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            // "8\u00A0dígitos" keeps the number with its word; WordSafeText shrinks rather than split "dígi/tos".
-            WordSafeText("$length\u00A0dígitos", androidx.compose.ui.text.TextStyle(color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold))
-            Text(
-                when (length) {
-                    6 -> "Compatibilidade"
-                    8 -> "Recomendado"
-                    10 -> "Mais longo"
-                    else -> "Máximo"
-                },
-                color = C.dim, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-        }
-        if (selected) Icon(Ic.CHECK, size = 18.dp)
+        // "8\u00A0dígitos" keeps the number with its word; WordSafeText shrinks rather than split "dígi/tos".
+        WordSafeText("$length\u00A0dígitos", androidx.compose.ui.text.TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold))
+        Text(
+            when (length) {
+                6 -> "Compatibilidade"
+                8 -> "Recomendado"
+                10 -> "Mais longo"
+                else -> "Máximo"
+            },
+            color = sub, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -396,22 +414,25 @@ fun PinCreate(c: AppController) {
     var msg by remember { mutableStateOf<String?>(null) }
     var pinLength by remember { mutableIntStateOf(8) }
     DisposableEffect(Unit) { onDispose { first?.fill('\u0000') } }
-    Screen("", onBack = { c.home() }, actions = { HelpIcon(Help.PIN, 22.dp) }) {
+    StepScaffold(
+        tr("Your Lock Wallet PIN", "您的 Lock Wallet PIN", "आपका Lock Wallet PIN", "Tu PIN de Lock Wallet", "رمز PIN الخاص بـ Lock Wallet", "Votre PIN Lock Wallet", "আপনার Lock Wallet PIN", "Seu PIN da Lock Wallet", "PIN Lock Wallet Anda", "آپ کا Lock Wallet PIN"),
+        if (first == null) "Mais dígitos, mais resistência contra tentativas de adivinhação."
+        else "Digite o mesmo PIN mais uma vez.",
+        onBack = { c.home() }, help = Help.PIN,
+    ) {
         if (first == null) {
-            Body("Escolha o comprimento do PIN. Mais dígitos aumentam a resistência contra tentativas de adivinhação.", align = TextAlign.Center)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PinLengthOption(6, pinLength == 6, Modifier.weight(1f)) { pinLength = 6 }
                     PinLengthOption(8, pinLength == 8, Modifier.weight(1f)) { pinLength = 8 }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PinLengthOption(10, pinLength == 10, Modifier.weight(1f)) { pinLength = 10 }
                     PinLengthOption(12, pinLength == 12, Modifier.weight(1f)) { pinLength = 12 }
                 }
             }
-            Body("O mesmo comprimento será usado na confirmação e nos próximos desbloqueios.", align = TextAlign.Center)
         }
-        AnimatedContent(first == null, transitionSpec = { (slideInHorizontally(Motion.slide) { it / 3 } + fadeIn()) togetherWith fadeOut() }, label = "pin") { isFirst ->
+        AnimatedContent(first == null, transitionSpec = { (slideInHorizontally(LwMotion.content()) { it / 3 } + fadeIn(LwMotion.fadeIn())) togetherWith fadeOut(LwMotion.fadeOut()) }, label = "pin") { isFirst ->
             PinPad(if (isFirst) S.pinCreate(pinLength) else S.pinConfirm(pinLength), msg, subtitle = null, digits = pinLength) { pin ->
                 val f = first
                 when {
@@ -431,20 +452,23 @@ fun BioChoice(c: AppController) {
     val deviceSecure = remember { c.capabilities.hasSecureLockScreen() }
     val biometric = remember { c.capabilities.biometricAvailability() }
     val biometricReady = biometric == com.lockwallet.custody.local.BiometricAvailability.AVAILABLE
-    Screen("Proteção do cofre", onBack = { c.go(Screen.PinCreate) }, help = Help.BIOMETRIC) {
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(112.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Ic.LOCK, size = 52.dp)
+    StepScaffold(
+        "Proteção do cofre",
+        "PIN + biometria forte",
+        onBack = { c.go(Screen.PinCreate) }, help = Help.BIOMETRIC,
+        bottom = {
+            ErrorText(c.error)
+            // The vault is only created with a secure lock screen AND strong biometrics (no PIN-only local vault).
+            when {
+                !deviceSecure || !biometricReady -> PillButton("Criar cofre protegido", Modifier.fillMaxWidth(), enabled = false, icon = Ic.SHIELD, tag = "bio-enable-blocked") {}
+                c.busy -> Busy()
+                else -> PillButton("Criar cofre protegido", Modifier.fillMaxWidth(), icon = Ic.SHIELD, tag = "bio-enable") {
+                    c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
+                }
             }
-        }
-        Title("PIN + biometria forte", align = TextAlign.Center)
-        SpacerH(10.dp)
-        Body(
-            "A chave principal do cofre fica no Android Keystore e só é liberada após uma biometria forte em cada operação. Depois, a Lock Wallet também exige o PIN próprio para abrir a carteira e autorizar ações sensíveis. Não há opção de criar um cofre local protegido apenas pelo PIN.",
-            align = TextAlign.Center,
-        )
-        SpacerH(20.dp)
-        ErrorText(c.error)
+        },
+    ) {
+        // What is missing is said up front, in the scrolling content, so it never squeezes the page on small phones.
         when {
             !deviceSecure -> Notice(
                 "Configure primeiro um bloqueio de tela seguro no Android (PIN, padrão ou senha). Sem ele, a Lock Wallet não cria um cofre local.",
@@ -454,28 +478,18 @@ fun BioChoice(c: AppController) {
                 "Cadastre uma biometria forte nas configurações do Android. A Lock Wallet exige essa confirmação em cada uso da chave principal; biometria fraca, indisponível ou não cadastrada não é aceita.",
                 Ic.WARN, strong = true,
             )
-            c.busy -> Busy()
-            else -> PillButton("Criar cofre protegido", Modifier.fillMaxWidth(), icon = Ic.SHIELD, tag = "bio-enable") {
-                c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-            }
         }
-        SpacerH(12.dp)
-    }
-}
-
-@Composable
-private fun FingerIllustration() {
-    val t = rememberInfiniteTransition(label = "pulse")
-    val p by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "p")
-    val ring = C.text
-    Box(contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(260.dp)) {
-            for (k in 0..2) {
-                val f = (p + k / 3f) % 1f
-                drawCircle(ring.copy(alpha = (1f - f) * 0.35f), size.minDimension / 2 * (0.4f + 0.6f * f), style = Stroke(1.5.dp.toPx()))
-            }
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Emblem(Ic.FINGER, minOf(maxWidth * 0.62f, 200.dp))
         }
-        Box(Modifier.size(112.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.FINGER, size = 56.dp) }
+        FlatGroup {
+            PointRow(Ic.CHIP, "A chave principal do cofre fica no Android Keystore.")
+            RowHairline(72.dp)
+            PointRow(Ic.FINGER, "Ela só é liberada após uma biometria forte, em cada operação.")
+            RowHairline(72.dp)
+            PointRow(Ic.LOCK, "Depois, o PIN da Lock Wallet abre a carteira e autoriza ações sensíveis.")
+        }
+        Body("Não há opção de criar um cofre local protegido apenas pelo PIN.")
     }
 }
 
