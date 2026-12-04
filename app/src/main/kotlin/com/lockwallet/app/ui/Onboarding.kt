@@ -549,22 +549,18 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         else -> ({ c.home() })
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // Top row: back (or the auto-lock help, so it is not an orphan at the bottom) · security centre.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) CircleButton(Ic.BACK, S.BACK, onClick = back) else Spacer(Modifier.size(44.dp))
+            if (back != null) CircleButton(Ic.BACK, S.BACK, onClick = back)
+            else if (purpose == null) Box(Modifier.size(44.dp).glass(CircleShape, strong = true), contentAlignment = Alignment.Center) { HelpIcon(Help.AUTO_LOCK, 20.dp) }
+            else Spacer(Modifier.size(44.dp))
             Spacer(Modifier.weight(1f))
             if (purpose == null) CircleButton(Ic.SHIELD, S.SECURITY_CENTER, tag = "lock-security") { c.go(Screen.SecurityCenter) }
         }
         Spacer(Modifier.weight(0.5f))
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(72.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Ic.LOCK, size = 30.dp)
-            }
-            Chip(
-                if (purpose == null) "COFRE BLOQUEADO" else "AUTORIZAÇÃO NECESSÁRIA",
-                icon = if (biometricViewUnlock) Ic.FINGER else Ic.LOCK,
-            )
-        }
-        SpacerH(16.dp)
+        // One mark, no shouting caps chip: the disc says locked (or fingerprint when it is offered), the title says why.
+        com.lockwallet.app.ui.foundation.HeroDisc(if (biometricViewUnlock) Ic.FINGER else Ic.LOCK, 72.dp)
+        SpacerH(20.dp)
         if (c.lockoutMs > 0) {
             Text(title, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             SpacerH(12.dp)
@@ -591,6 +587,5 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
             }
             Spacer(Modifier.weight(1f))
         }
-        if (purpose == null) HelpIcon(Help.AUTO_LOCK, 16.dp)
     }
 }

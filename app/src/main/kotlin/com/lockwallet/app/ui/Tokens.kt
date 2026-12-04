@@ -28,6 +28,7 @@ import com.lockwallet.app.Loadable
 import com.lockwallet.app.Screen
 import com.lockwallet.core.solana.Amounts
 import com.lockwallet.data.rpc.TokenHolding
+import com.lockwallet.app.ui.foundation.QuietToggleRow
 
 /**
  * Token logos are never fetched (a logo URL comes from the token creator: fetching it would leak the user's IP and
@@ -87,14 +88,23 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
         if (h == null) { Body(S.TOKEN_GONE); return@Screen }
         val name = c.chain.tokenName(h)
         val mint = h.state.mint.toBase58()
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TokenAvatar(name, 72.dp, Modifier.shared("logo-$account"))
-            AnimatedNumber(if (c.hideBalance) "••••" else shownAmountOf(h), 40)
+        val unnamed = h.name == null && h.symbol == null
+        // Symbol (when the token has one) rides with the amount as its unit — "9,00 tri ABC" — and is never repeated
+        // in the line below. Names are unverified: they stay dim, with the help icon that says so.
+        val unit = h.symbol?.trim()?.takeIf { it.isNotEmpty() }?.take(12)
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TokenAvatar(name, 64.dp, Modifier.shared("logo-$account"))
+            SpacerH(4.dp)
+            AnimatedNumber(if (c.hideBalance) "••••" else shownAmountOf(h) + (unit?.let { " $it" } ?: ""), 40, weight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // An unnamed token would echo its address here and again under Detalhes: say what it is instead.
-                val unnamed = h.name == null && h.symbol == null
-                Text(if (unnamed) "Token sem nome" else name, color = C.dim, fontSize = 15.sp, textAlign = TextAlign.Center)
-                if (h.name != null || h.symbol != null) HelpIcon(Help.UNVERIFIED_NAME, 16.dp)
+                val line = when {
+                    unnamed -> "Token sem nome"
+                    h.name != null && h.name != h.symbol -> h.name!!
+                    else -> "Nome não verificado"
+                }
+                Text(line, color = C.dim, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                if (!unnamed) HelpIcon(Help.UNVERIFIED_NAME, 16.dp)
             }
         }
         Group("Segurança do token", Help.TOKEN_POLICY) {
@@ -117,12 +127,13 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
             if (h.state.isNative) { Divider(); ListRow("SOL embrulhado", Ic.COIN, "Fechar a conta devolve o SOL", chevron = false) }
         }
         Group("Detalhes") {
-            ListRow("Endereço do token", Ic.LINK, shortAddress(mint), chevron = false)
+            ListRow("Endereço do token", Ic.LINK, shortAddress(mint), chevron = false,
+                trailing = { Icon(Ic.COPY, C.dim, 18.dp) }) { p.copyAddress(mint) }
             Divider()
             ListRow("Padrão", Ic.CHIP, TxText.program(h.program) + " · ${h.mint?.decimals ?: "?"} casas decimais", chevron = false)
             Divider()
             val hid = mint in c.chain.hidden
-            ToggleRow("Ocultar da lista", hid, Ic.EYE_OFF, help = Help.HIDDEN_TOKENS) { c.chain.setHidden(mint, it) }
+            QuietToggleRow("Ocultar da lista", hid, Ic.EYE_OFF, help = Help.HIDDEN_TOKENS) { c.chain.setHidden(mint, it) }
             c.chain.config.cluster.explorerAddress(mint)?.let { url -> Divider(); ListRow("Ver no explorador", Ic.GLOBE, help = Help.EXPLORER) { p.openUrl(url) } }
         }
         if (h.closable && (h.state.amount == 0L || h.state.isNative)) Row(verticalAlignment = Alignment.CenterVertically) {

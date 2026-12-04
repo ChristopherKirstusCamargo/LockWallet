@@ -29,6 +29,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lockwallet.app.ui.foundation.HeroDisc
+import com.lockwallet.app.ui.foundation.StatusPill
+import com.lockwallet.app.ui.foundation.SectionCaption
+import com.lockwallet.app.ui.foundation.QuietEmpty
+import com.lockwallet.app.ui.foundation.AvatarDivider
 import com.lockwallet.app.AppController
 import com.lockwallet.app.AuthPurpose
 import com.lockwallet.app.PolicyChange
@@ -66,13 +71,16 @@ fun PrivacyTab(c: AppController) {
         HelpIcon(Help.PRIVACY_RING, 20.dp)
     }
 
-    Column(Modifier.fillMaxWidth().surface().padding(22.dp).testTag("privacy-hero"), horizontalAlignment = Alignment.CenterHorizontally,
+    val ready = eligible && configured
+    // Hero flat on the canvas (no boxed card): dark disc, title, one calm paragraph, an outlined status pill.
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp).testTag("privacy-hero"), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(64.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.RINGS, C.text, 30.dp) }
+        HeroDisc(Ic.RINGS, 64.dp)
+        SpacerH(2.dp)
         Text("Saldo confidencial", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text("Valores e ativos das transferências ficam cifrados na rede. Endereços, depósitos e retiradas continuam públicos.",
             color = C.dim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
-        Chip(
+        StatusPill(
             when {
                 w == null -> "Sem carteira"
                 !mainnet -> "Somente Mainnet"
@@ -80,26 +88,25 @@ fun PrivacyTab(c: AppController) {
                 !configured -> "Configuração pendente"
                 else -> "Pronto"
             },
-            Modifier.testTag("privacy-status"),
-            icon = if (eligible && configured) Ic.CHECK else Ic.INFO,
+            icon = if (ready) Ic.CHECK else Ic.INFO,
+            modifier = Modifier.testTag("privacy-status"),
         )
-        Spacer(Modifier.size(2.dp))
-        if (eligible && configured) {
-            PillButton("Abrir saldo confidencial", Modifier.fillMaxWidth(), icon = Ic.LOCK, tag = "privacy-open") {
-                c.error = null; c.chain.notice = null; c.chain.enterPrivacy()
-            }
+    }
+    if (ready) {
+        Primary("Abrir saldo confidencial", icon = Ic.LOCK, tag = "privacy-open") {
+            c.error = null; c.chain.notice = null; c.chain.enterPrivacy()
         }
     }
 
-    Group("O que fica visível", Help.PRIVACY_RING) {
+    Box(Modifier.fillMaxWidth().testTag("privacy-visibility")) { Group("O que fica visível", Help.PRIVACY_RING) {
         VisibilityRow(Ic.ARROW_DOWN, "Depósito", "Público: origem e valor aparecem na rede")
         Divider()
         VisibilityRow(Ic.RINGS, "Transferência confidencial", "Valor e ativo cifrados; endereços visíveis")
         Divider()
         VisibilityRow(Ic.ARROW_UP, "Retirada", "Pública: valor e destino aparecem na rede")
-    }
+    } }
 
-    Group("Conexão Helius") {
+    Box(Modifier.fillMaxWidth().testTag("privacy-helius")) { Group("Conexão Helius") {
         ListRow("Endpoint", Ic.LINK, value = if (currentHost.isNotBlank()) currentHost else "Não configurado", chevron = false, tag = "spr-status")
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Field(spr, { spr = it.trim().take(512) }, if (configured) "Substituir URL Helius (com API key)" else "URL Helius com API key",
@@ -109,10 +116,13 @@ fun PrivacyTab(c: AppController) {
             c.chain.notice?.let { Notice(it, Ic.INFO) }
             ErrorText(c.error)
             if (c.busy) Busy("Conferindo conexão…") else {
-                Primary("Testar e salvar", enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
+                // One white CTA per screen: once the session can be opened, saving a replacement URL is secondary.
+                if (ready) Secondary("Testar e salvar", enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
+                else Primary("Testar e salvar", enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
                 if (currentHost.isNotBlank()) Secondary("Remover endpoint", tag = "spr-remove") { c.chain.resetSprEndpoint() }
             }
         }
+    }
     }
 }
 
@@ -200,24 +210,36 @@ fun ContactsScreen(c: AppController, p: Platform) {
     }) {
         if (pol.allowlistOnly) Notice("“Somente contatos” está ativo: um contato novo pode receber 24 h depois de adicionado.", Ic.LIST_CHECK, Help.ALLOWLIST)
         if (list.isEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(64.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(Ic.CONTACTS, size = 28.dp) }
-                Text("Nenhum contato", color = C.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Body("Salve os endereços que você já conferiu para enviar sem copiar do histórico.", align = TextAlign.Center)
-            }
-        } else Group {
-            list.forEachIndexed { i, ct ->
-                if (i > 0) Divider()
-        ListRow(
-            ct.name,
-            if (ct.kind == SendPolicy.ContactKind.SHIELDED) Ic.RINGS else Ic.PERSON,
-            shortAddress(ct.address) + if (ct.kind == SendPolicy.ContactKind.SHIELDED) " · Shielded 97B" else "",
-            tag = "contact-${ct.name}",
-        ) { c.error = null; sheets.show { ContactSheet(c, p, ct) } }
+            QuietEmpty(Ic.CONTACTS, "Nenhum contato", "Salve os endereços que você já conferiu para enviar sem copiar do histórico.", Modifier.padding(top = 96.dp))
+        } else {
+            SectionCaption(if (list.size == 1) "1 contato" else "${list.size} contatos")
+            Column(Modifier.fillMaxWidth().surface()) {
+                list.forEachIndexed { i, ct ->
+                    if (i > 0) AvatarDivider()
+                    ContactRow(ct) { c.error = null; sheets.show { ContactSheet(c, p, ct) } }
+                }
             }
         }
     }
 }
+
+/** Contact row: initials avatar, name, short address (+ "Shielded" for confidential addresses), chevron. */
+@Composable
+private fun ContactRow(ct: SendPolicy.Contact, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK) { onClick() }.testTag("contact-${ct.name}")
+        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        TokenAvatar(nameInitials(ct.name), 40.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(ct.name, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (ct.kind == SendPolicy.ContactKind.SHIELDED) { Icon(Ic.RINGS, C.dim, 13.dp); Spacer(Modifier.width(4.dp)) }
+                Text(shortAddress(ct.address) + if (ct.kind == SendPolicy.ContactKind.SHIELDED) " · Shielded" else "",
+                    color = C.dim, fontSize = 13.sp, maxLines = 1, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+            }
+        }
+        Icon(Ic.CHEVRON, C.dim, 16.dp)
+    }
 
 @Composable
 private fun ContactSheet(c: AppController, p: Platform, existing: SendPolicy.Contact?) {
@@ -227,7 +249,7 @@ private fun ContactSheet(c: AppController, p: Platform, existing: SendPolicy.Con
     Text(if (existing == null) "Novo contato" else "Contato", color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
     Field(name, { name = it.take(SendPolicy.MAX_NAME) }, "Nome", tag = "contact-name")
     if (existing == null) {
-        Field(address, { address = it.filterNot(Char::isWhitespace).take(180) }, "Endereço Solana (32B) ou Shielded (97B)", tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
+        Field(address, { address = it.filterNot(Char::isWhitespace).take(180) }, "Endereço Solana ou Shielded", tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
         Body("Confira o endereço inteiro com a fonte original antes de salvar. Salvar pede o PIN: a agenda de contatos é uma proteção de envio.")
     } else {
         Card(padding = 14.dp) { Label("Endereço"); Mono(groupedAddress(existing.address), C.text, 13, Modifier.fillMaxWidth()) }
