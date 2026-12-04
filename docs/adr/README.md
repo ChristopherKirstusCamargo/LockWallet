@@ -23,3 +23,5 @@
 - [0021](0021-desbloqueio-biometrico.md) — Desbloqueio por biometria (alternativa ao PIN)
 - [0022](0022-validadores-curados.md) — Validadores recomendados (bloco curado) e modo avançado no stake
 - [0023](0023-privacy-rings-integracao.md) — Solana Privacy Rings: integração, custódia, RPC e gates de segurança
+- [0024](0024-envelope-lwle-v2-e-atualizacao.md) — Envelope LWLE v2 (custo KDF autenticado, HKDF por arquivo) e atualização automática reversível
+- [0025](0025-dados-do-app-selados.md) — Dados do aplicativo selados (proteções de envio e histórico de destinatários)

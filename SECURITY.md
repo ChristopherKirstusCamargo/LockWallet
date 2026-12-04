@@ -55,7 +55,8 @@ Comece sempre com valores pequenos.
   descartados nas telas sensíveis; janela marcada como dado sensível para acessibilidade (Android 14+); `allowBackup=false`,
   regras de extração vazias e zero tráfego em texto claro.
 - **Custódia local:** semente cifrada (`Argon2id` 64 MiB + `AES-256-GCM`) encapsulada por KEK não exportável do Android
-  Keystore (TEE / StrongBox); PIN com atraso progressivo autenticado por HMAC que **nunca apaga** a carteira; alias do Keystore
+  Keystore (TEE / StrongBox); no código `5.11.0` (ainda não publicada) o envelope é o LWLE v2, com custo do KDF autenticado
+  e chave de PIN por arquivo via HKDF (ADR 0024), e as proteções de envio ficam seladas por chave do Keystore (ADR 0025); PIN com atraso progressivo autenticado por HMAC que **nunca apaga** a carteira; alias do Keystore
   jamais recriado silenciosamente.
 - **Papéis estritos da biometria (`BIOMETRIC_STRONG` + `CryptoObject`):**
   1. **Desbloqueio de visualização (`BioVault`, opcional):** libera apenas leitura por `1/4/24/72 h` (padrão `24 h`); exige PIN
@@ -104,6 +105,8 @@ Comece sempre com valores pequenos.
   *unsigned* sem armazenar chaves privadas ou Secrets. A assinatura final é executada offline pelo mantenedor.
 
 ## Limites conhecidos
+- Reversão de arquivos locais por quem tem root e restaura um snapshot completo do armazenamento do app continua possível
+  sem um contador monotônico de hardware; a memória do Argon2id da biblioteca criptográfica não é zerável pelo aplicativo.
 - Sem auditoria externa contratada e sem execução automatizada em hardware StrongBox físico no CI.
 - Aparelho com root ou sistema operacional comprometido pode observar a tela ou interagir com a UI; sinais da Central de
   Segurança são heurísticos e informativos.

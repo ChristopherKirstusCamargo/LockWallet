@@ -40,8 +40,9 @@
 
 | Dado | Onde | Proteção |
 |---|---|---|
-| Semente / chave | envelope LWLE | Argon2id + AES-GCM + chave do Keystore |
-| Preferências, contatos e proteções de envio | `SharedPreferences` privadas | armazenamento privado do app; backup do Android desligado |
+| Semente / chave | envelope LWLE (v2 a partir da 5.11.0) | Argon2id + HKDF-SHA-256 + AES-GCM + chave do Keystore |
+| Preferências de interface | `SharedPreferences` privadas | armazenamento privado do app; backup do Android desligado |
+| Proteções de envio, contatos e histórico de destinatários | `SharedPreferences` privadas (valores `lwkv2:`) | AES-256-GCM com chave não exportável do Keystore (5.11.0, ADR 0025) |
 | Fotografia de perfil | `files/` privado (`<hash>.webp` ou `<hash>.gif`) | armazenamento privado; removida com a carteira |
 
 ## Guardas de CI (`./gradlew ciCheck`)

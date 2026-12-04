@@ -2,6 +2,23 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.11.0] — Não publicada (em `main`) — criptografia do próprio aplicativo: envelope LWLE v2 e dados do app selados (versionCode 32)
+
+> **Estado:** versão preparada no código; **ainda não foi assinada nem publicada**. A última release oficial continua sendo a `v5.10.0`. Esta versão trata a proteção do **próprio aplicativo** (armazenamento local); nenhuma criptografia de moedas/cadeia (BIP-39, SLIP-0010, Ed25519, transações) foi alterada. Revisão interna, sem auditoria externa — veja `docs/adr/0024-envelope-lwle-v2-e-atualizacao.md` e `docs/adr/0025-dados-do-app-selados.md`.
+
+### Segurança
+- **Envelope local LWLE v2 (ADR 0024):** o custo do Argon2id (`m`, `t`, `p`) passa a constar no cabeçalho autenticado, com limites nos dois lados; a chave da camada do PIN deriva por HKDF-SHA-256 (RFC 5869) da saída do Argon2id com `wrap_salt` aleatório e o hash do cabeçalho, de modo que cada chave AES-256-GCM do arquivo cifra exatamente uma mensagem; novo campo `kek_gen` reservado para rotação da KEK; domínios de AAD `-v2` impedem reaproveitar ciphertext entre versões. Custo mantido (64 MiB, t = 3, p = 1): o tempo de desbloqueio não muda.
+- **Atualização automática e reversível:** carteiras 5.x são reescritas em v2 após um desbloqueio correto por PIN (o fluxo de confirmação já existente). O ciphertext anterior é guardado (`<id>.lwle.prev`) até o primeiro desbloqueio completo do arquivo novo; queda do processo em qualquer passo deixa o cofre legível; reversão automática se o v2 não confirmado falhar; pausa após duas reversões; apagamento seguro da cópia ao confirmar e ao remover a carteira.
+- **Dados do app selados (ADR 0025):** proteções de envio (contatos, modo somente contatos, limite diário, confirmação de endereço novo, pendências e gastos) e histórico de destinatários passam a ser gravados com AES-256-GCM sob chave não exportável do Keystore, com o nome do registro como AAD. Migração por uma única gravação; marcador no Keystore; texto claro depois da migração, valor adulterado ou chave perdida leem como dano e as proteções falham fechado.
+- **Testes:** vetores independentes do LWLE v2 (Python: libsodium, HKDF por RFC 5869, pycryptodome), instalações reais no formato 5.10.0, morte do processo em cada passo durável, PIN errado, arquivo danificado, inversão de cada byte, apagamento e selagem das preferências.
+
+### Compatibilidade e *downgrade*
+- A 5.10.x **não** lê o LWLE v2; o Android impede instalar um `versionCode` menor por cima e a 5.10.x recusa versões de envelope maiores sem reescrever. Frases e arquivos `.lwrp` (exportação) não mudam; quem restaura a frase em qualquer versão recupera os fundos.
+- Sem mudança de interface; nenhuma tela nova.
+
+### Não incluído (deliberadamente)
+- Troca da chave RSA da biometria por curva elíptica, rotação da KEK e religar a KEK PIN-only legada à biometria; assinatura pós-quântica de releases; AEAD em cascata, XChaCha20/BLAKE3 e misturador de entropia — motivos em `docs/adr/0024-envelope-lwle-v2-e-atualizacao.md`.
+
 ## [5.10.0] — 2026-12-03 — redesign visual completo (R4) e correções de segurança R4-S1, R4-S2 e R4-S3 (versionCode 31)
 
 > **Release oficial:** APK SHA-256 `e4e8a085346d3acf72c22321013312b066c18eeb97a47e565846e50e90cde91d` · certificado `1705dd89…fbab6a` (mesmo da v5.9.0) · commit compilado `8716690` · CI run 47242792873.

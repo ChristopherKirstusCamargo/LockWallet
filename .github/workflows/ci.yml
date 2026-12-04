@@ -105,7 +105,7 @@ jobs:
         shell: bash
         run: |
           ./gradlew --no-daemon :app:dependencies --configuration releaseRuntimeClasspath -q \
-            | python3 tools/sbom.py --version 5.10.0 --cargo-lock native/privacy-ring/Cargo.lock -o app/build/outputs/apk/release/LockWallet-5.10.0.cdx.json
+            | python3 tools/sbom.py --version 5.11.0 --cargo-lock native/privacy-ring/Cargo.lock -o app/build/outputs/apk/release/LockWallet-5.11.0.cdx.json
 
       - name: Upload unsigned release APK and SBOM for offline signing
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -114,5 +114,5 @@ jobs:
           name: lockwallet-unsigned-release-apk
           path: |
             app/build/outputs/apk/release/app-release-unsigned.apk
-            app/build/outputs/apk/release/LockWallet-5.10.0.cdx.json
+            app/build/outputs/apk/release/LockWallet-5.11.0.cdx.json
           retention-days: 7

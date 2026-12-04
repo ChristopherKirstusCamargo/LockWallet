@@ -6,7 +6,7 @@
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão no código (`main`)** | `5.10.0` (`versionCode 31`) |
+| **Versão no código (`main`)** | `5.11.0` (`versionCode 32`) — preparada, **ainda não publicada** |
 | **Release oficial publicada** | [Lock Wallet `v5.10.0` (`versionCode 31`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `e4e8a085346d3acf72c22321013312b066c18eeb97a47e565846e50e90cde91d` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
@@ -59,6 +59,11 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 - **Design Liquid Glass translúcido e fluido:** superfícies translúcidas em camadas com contraste WCAG verificado por testes, física elástica de *overscroll* com *pull-to-refresh* na tela inicial, navegação lateral orgânica e suporte a 10 idiomas (incluindo layout RTL nativo para Árabe e Urdu com isolamento LTR para dados criptográficos).
 
 ---
+
+## Em preparação (`5.11.0`, não publicada): criptografia do próprio aplicativo
+
+- **Envelope local LWLE v2 + atualização automática reversível:** custo do Argon2id autenticado no cabeçalho, chaves AES-GCM separadas por HKDF e cópia anterior mantida até a primeira abertura confirmada ([ADR 0024](docs/adr/0024-envelope-lwle-v2-e-atualizacao.md)).
+- **Dados do app selados:** proteções de envio e histórico de destinatários cifrados com chave não exportável do Keystore, com leitura que falha fechada ([ADR 0025](docs/adr/0025-dados-do-app-selados.md)).
 
 ## Funcionalidades e destaques da `v5.10.0`
 
