@@ -321,7 +321,7 @@ fun LockTheme(haptics: (Haptic) -> Unit = {}, content: @Composable () -> Unit) {
     // user-blocking lasts longer than LONG. Starts at the current theme: no flash on launch or in tests.
     val target = if (C.dark) 1f else 0f
     val anim = remember { Animatable(target) }
-    LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (Motion.enabled) tween(LONG, easing = Motion.Emphasized) else snap()) { C.mix = value } }
+    LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (Motion.enabled) tween(Motion.LONG, easing = Motion.Emphasized) else snap()) { C.mix = value } }
     val dir = I18n.lang.layoutDirection
     MaterialTheme(
         colorScheme = if (C.dark) darkColorScheme(primary = C.text, onPrimary = C.bg, background = C.bg, surface = C.bg, onSurface = C.text,
