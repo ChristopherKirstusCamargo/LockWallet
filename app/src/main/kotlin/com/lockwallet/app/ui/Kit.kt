@@ -148,14 +148,14 @@ fun SheetHost(sheets: Sheets) {
     LaunchedEffect(open) { if (open) h(Haptic.SOFT) }
     // Without RenderEffect the backdrop is not blurred, so the scrim gets denser to keep the sheet legible.
     val scrimAlpha = if (Fx.blurSupported) 1f else 1.35f
-    val scrim by animateFloatAsState(if (open) 1f else 0f, Motion.fade(320), label = "scrim")
+    val scrim by animateFloatAsState(if (open) 1f else 0f, Motion.fadeIn(Motion.MEDIUM), label = "scrim")
     if (scrim > 0.01f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = (scrim * scrimAlpha).coerceAtMost(1f) }.background(C.scrim)
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheets.dismiss() })
     if (open) BackHandler { sheets.dismiss() }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(open,
-            enter = slideInVertically(Motion.sheet) { it / 2 } + fadeIn(Motion.fade(220)) + scaleIn(Motion.soft(), initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 1f)),
-            exit = slideOutVertically(Motion.sheet) { it } + fadeOut(Motion.fade(180))) {
+            enter = slideInVertically(Motion.sheet) { it / 2 } + fadeIn(Motion.fadeIn(Motion.SHORT)) + scaleIn(Motion.soft(), initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 1f)),
+            exit = slideOutVertically(Motion.sheet) { it } + fadeOut(Motion.fadeOut(Motion.SHORT))) {
             val drag = remember { Animatable(0f) }
             val scope = rememberCoroutineScope()
             val density = LocalDensity.current
@@ -685,7 +685,7 @@ fun ErrorText(msg: String?) {
     var last by remember { mutableStateOf(msg) }
     val h = LocalHaptics.current
     LaunchedEffect(msg) { if (msg != null) { last = msg; h(Haptic.REJECT) } }
-    AnimatedVisibility(msg != null, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy()) + fadeOut()) {
+    AnimatedVisibility(msg != null, enter = expandVertically(Motion.snappy()) + fadeIn(Motion.fadeIn()), exit = shrinkVertically(Motion.snappy()) + fadeOut(Motion.fadeOut())) {
         Notice(last ?: "", Ic.WARN, strong = true)
     }
 }
@@ -936,9 +936,15 @@ internal fun numericRollDirection(previous: String, current: String): Int {
 }
 
 /**
- * Fluid odometer-style number: digits use tabular figures (`tnum`) to prevent horizontal jitter, roll coherently in
- * the direction of the overall value change with soft depth (slide + fade + subtle scale), and auto-shrink on narrow
- * screens or large font scales. The whole string is exposed once to accessibility / tests.
+ * Fluid odometer-style number for INLINE values only (rows, hints, fiat lines — up to ~16 sp).
+ * Digits use tabular figures (`tnum`) to prevent horizontal jitter, roll coherently in the direction of the
+ * overall value change with soft depth (slide + fade + subtle scale), and auto-shrink on narrow screens or
+ * large font scales. The whole string is exposed once to accessibility / tests.
+ *
+ * Hero amounts (40 sp) must use [com.lockwallet.app.ui.foundation.HeroNumberText] instead: a single text
+ * node with a 6 % drift ([Motion.VALUE_DRIFT]), not a per-glyph roll ([Motion.DIGIT_ROLL]). The two used
+ * to appear side by side on the Home screen with visibly different motion for the same idea ("the value
+ * changed"). Enter/exit fades here are the canonical pair: fadeIn 200 ms / fadeOut 120 ms.
  */
 @Composable
 fun AnimatedNumber(text: String, sizeSp: Int = 44, color: Color = C.text, weight: FontWeight = FontWeight.Black, modifier: Modifier = Modifier,
@@ -980,14 +986,14 @@ fun AnimatedNumber(text: String, sizeSp: Int = 44, color: Color = C.text, weight
                 AnimatedContent(targetState = ch, transitionSpec = {
                     if (initialState.isDigit() && targetState.isDigit()) {
                         val up = if (globalDir != 0) globalDir > 0 else targetState > initialState
-                        val enter = slideInVertically(Motion.digit()) { h -> if (up) (h * 0.85f).roundToInt() else -(h * 0.85f).roundToInt() } +
-                            fadeIn(Motion.fade(200)) + scaleIn(Motion.soft(), initialScale = 0.88f)
-                        val exit = slideOutVertically(Motion.digit()) { h -> if (up) -(h * 0.85f).roundToInt() else (h * 0.85f).roundToInt() } +
-                            fadeOut(Motion.fade(150)) + androidx.compose.animation.scaleOut(Motion.soft(), targetScale = 0.88f)
+                        val enter = slideInVertically(Motion.digit()) { h -> if (up) (h * Motion.DIGIT_ROLL).roundToInt() else -(h * Motion.DIGIT_ROLL).roundToInt() } +
+                            fadeIn(Motion.fadeIn()) + scaleIn(Motion.soft(), initialScale = 0.88f)
+                        val exit = slideOutVertically(Motion.digit()) { h -> if (up) -(h * Motion.DIGIT_ROLL).roundToInt() else (h * Motion.DIGIT_ROLL).roundToInt() } +
+                            fadeOut(Motion.fadeOut()) + androidx.compose.animation.scaleOut(Motion.soft(), targetScale = 0.88f)
                         (enter togetherWith exit) using SizeTransform(clip = true) { _, _ -> Motion.smooth() }
                     } else {
-                        (fadeIn(Motion.fade(200)) + scaleIn(Motion.soft(), initialScale = 0.94f) togetherWith
-                            fadeOut(Motion.fade(140))) using SizeTransform(clip = false) { _, _ -> Motion.smooth() }
+                        (fadeIn(Motion.fadeIn()) + scaleIn(Motion.soft(), initialScale = 0.94f) togetherWith
+                            fadeOut(Motion.fadeOut())) using SizeTransform(clip = false) { _, _ -> Motion.smooth() }
                     }
                 }, label = "digit") { ch2 ->
                     Text(

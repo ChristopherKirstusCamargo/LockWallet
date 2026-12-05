@@ -11,10 +11,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -184,8 +180,8 @@ fun Quiz(c: AppController) {
         onBack = { c.go(Screen.ShowPhrase) }, step = 3, help = Help.QUIZ,
     ) {
         AnimatedContent(step, transitionSpec = {
-            (slideInHorizontally(LwMotion.content()) { it / 3 } + fadeIn(LwMotion.fadeIn())) togetherWith
-                (slideOutHorizontally(LwMotion.content()) { -it / 3 } + fadeOut(LwMotion.fadeOut()))
+            // Forward through the quiz, back when a wrong answer restarts it.
+            LwMotion.step(targetState > initialState)
         }, label = "quiz") { st ->
             val q = d.quiz.getOrNull(st) ?: return@AnimatedContent
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -432,7 +428,10 @@ fun PinCreate(c: AppController) {
                 }
             }
         }
-        AnimatedContent(first == null, transitionSpec = { (slideInHorizontally(LwMotion.content()) { it / 3 } + fadeIn(LwMotion.fadeIn())) togetherWith fadeOut(LwMotion.fadeOut()) }, label = "pin") { isFirst ->
+        AnimatedContent(first == null, transitionSpec = {
+            // Create (true) -> confirm (false) is forward; a mismatch going back to create is back.
+            if (targetState) LwMotion.pop() else LwMotion.push()
+        }, label = "pin") { isFirst ->
             PinPad(if (isFirst) S.pinCreate(pinLength) else S.pinConfirm(pinLength), msg, subtitle = null, digits = pinLength) { pin ->
                 val f = first
                 when {

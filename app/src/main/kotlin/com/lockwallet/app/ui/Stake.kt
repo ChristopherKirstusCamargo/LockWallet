@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.lockwallet.app.ui.foundation.HeroDisc
+import com.lockwallet.app.ui.foundation.HeroNumberText
 import com.lockwallet.app.ui.foundation.LwMotion
 import com.lockwallet.app.ui.foundation.SectionCaption
 import com.lockwallet.app.ui.foundation.QuietEmpty
@@ -101,7 +102,10 @@ fun StakeTab(c: AppController, p: Platform) {
             Text("Sem conexão", color = C.dim, fontSize = 15.sp)
         } else {
             val total = list.sumOf { it.lamports }
-            AnimatedNumber(if (c.hideBalance) "••••" else Compact.sol(total, Compact.enabled), 40, weight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), align = Alignment.CenterStart)
+            // Hero amount: single-node HeroNumberText, like BalanceHero — not the per-glyph
+            // AnimatedNumber, which is for inline values only.
+            HeroNumberText(if (c.hideBalance) "••••" else Compact.sol(total, Compact.enabled), C.text, C.dim,
+                Modifier.fillMaxWidth(), maxSize = 40.sp, minSize = 9.sp, weight = FontWeight.Bold, align = TextAlign.Start)
             if (!c.hideBalance) v.price?.let { pr -> AnimatedNumber(formatFiat(Amounts.toDecimal(total, 9).multiply(pr), v.fiat!!), 15, C.dim, FontWeight.Normal, Modifier.fillMaxWidth(), Alignment.CenterStart) }
         }
     }
@@ -264,7 +268,7 @@ private fun CuratedRow(v: CuratedView, index: Int, selected: Boolean, onClick: (
             Text(v.returnIndex?.let { Fmt.pct1(it) } ?: "—", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text("retorno", color = C.dim, fontSize = 11.sp, maxLines = 1)
         }
-        AnimatedVisibility(selected, enter = scaleIn(Motion.bouncy()) + fadeIn(), exit = scaleOut(Motion.snappy()) + fadeOut()) { Icon(Ic.CHECK, size = 18.dp, modifier = Modifier.padding(start = 8.dp)) }
+        AnimatedVisibility(selected, enter = scaleIn(Motion.bouncy()) + fadeIn(Motion.fadeIn()), exit = scaleOut(Motion.snappy()) + fadeOut(Motion.fadeOut())) { Icon(Ic.CHECK, size = 18.dp, modifier = Modifier.padding(start = 8.dp)) }
     }
 }
 
@@ -311,7 +315,8 @@ fun StakeAccountScreen(c: AppController, p: Platform, address: String) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             HeroDisc(Ic.STAKE, 64.dp, Modifier.shared("stake-$address"))
             SpacerH(4.dp)
-            AnimatedNumber(hide(Compact.sol(v.lamports, Compact.enabled)), 40, weight = FontWeight.Bold)
+            HeroNumberText(hide(Compact.sol(v.lamports, Compact.enabled)), C.text, C.dim,
+                Modifier.fillMaxWidth(), maxSize = 40.sp, minSize = 9.sp, weight = FontWeight.Bold, align = TextAlign.Center)
             Text(S.lifecycle(v.lifecycle).replaceFirstChar { it.titlecase() } + " · " + name, color = C.dim, fontSize = 14.sp,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }

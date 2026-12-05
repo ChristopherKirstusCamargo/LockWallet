@@ -8,6 +8,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.InfiniteRepeatableSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -128,24 +132,64 @@ object C {
     val line get() = hairline
 }
 
-/** Shared motion: refined springs for fluid movement, emphasized easing for fades/colour. */
+/**
+ * Shared motion — the single source of truth for the whole app.
+ *
+ * `LwMotion` (foundation/MotionSpec.kt) delegates to this object for every
+ * spring and fade, so a curve can no longer be changed in one place and
+ * silently diverge in the other. Durations are the documented language:
+ * micro 120 ms (press, colour), short 200 ms (fades, chips), medium 280 ms
+ * (screens, sheets), long 380 ms (hero shared bounds). Nothing user-blocking
+ * lasts longer than [LONG], and content never bounces — only small floating
+ * chrome (pill selection, toggles) may overshoot slightly ([chrome]).
+ *
+ * Fades: the canonical pair is [fadeIn] (200 ms, decelerate) / [fadeOut]
+ * (120 ms, accelerate). [fade] (default 240 ms, emphasized) is kept only for
+ * the call sites that already pass an explicit duration; new code should use
+ * [fadeIn]/[fadeOut] so enter and exit stay a matched pair.
+ */
 object Motion {
     /** User preference "Animações": off ⇒ every transition snaps (no movement, no fades). */
     var enabled = true
+    const val MICRO = 120
+    const val SHORT = 200
+    const val MEDIUM = 280
+    const val LONG = 380
     /** Material "emphasized" curve: quick start, long soft landing. */
     val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val Decelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    /** Exit curve: a fade-out starts fast and is gone before the eye follows it. */
+    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
     private fun <T> sp(d: Float, k: Float): FiniteAnimationSpec<T> = if (enabled) androidx.compose.animation.core.spring(dampingRatio = d, stiffness = k) else snap()
     fun <T> spring(dampingRatio: Float, stiffness: Float): FiniteAnimationSpec<T> = sp(dampingRatio, stiffness)
-    fun <T> soft(): FiniteAnimationSpec<T> = sp(1f, 520f)   // = LwMotion.content: content never bounces
-    fun <T> smooth(): FiniteAnimationSpec<T> = sp(1f, 380f)  // = LwMotion.settle
+    /** Content (layout, size, offsets): critically damped, never overshoots. */
+    fun <T> content(): FiniteAnimationSpec<T> = sp(1f, 520f)
+    fun <T> soft(): FiniteAnimationSpec<T> = content()
+    /** Settling (sheets, collapsing header): slightly softer, still no overshoot. */
+    fun <T> settle(): FiniteAnimationSpec<T> = sp(1f, 380f)
+    fun <T> smooth(): FiniteAnimationSpec<T> = settle()
     fun <T> digit(): FiniteAnimationSpec<T> = sp(0.84f, 320f)
-    fun <T> bouncy(): FiniteAnimationSpec<T> = sp(0.82f, 600f) // = LwMotion.chrome: small chrome only
+    /** Small chrome only (pill selection, toggles): a hint of life. */
+    fun <T> chrome(): FiniteAnimationSpec<T> = sp(0.82f, 600f)
+    fun <T> bouncy(): FiniteAnimationSpec<T> = chrome()
     fun <T> snappy(): FiniteAnimationSpec<T> = sp(0.92f, Spring.StiffnessMediumLow)
     fun <T> gentle(): FiniteAnimationSpec<T> = sp(1f, 220f)
+    /** Morphing shared bounds (avatar, balance): soft, almost no overshoot. */
+    fun <T> bounds(): FiniteAnimationSpec<T> = sp(0.95f, 420f)
     fun <T> fade(ms: Int = 240): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = Emphasized) else snap()
-    val slide: FiniteAnimationSpec<IntOffset> get() = sp(1f, 520f)
-    val sheet: FiniteAnimationSpec<IntOffset> get() = sp(1f, 380f)
+    fun <T> fadeIn(ms: Int = SHORT): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = Decelerate) else snap()
+    fun <T> fadeOut(ms: Int = MICRO): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = EmphasizedAccelerate) else snap()
+    /** Value change: cross-fade with a 6 % vertical drift in the direction of change, in a single text node. */
+    const val VALUE_DRIFT = 0.06f
+    /** Per-glyph odometer roll (inline numbers only, never a hero): 85 % of the glyph height. */
+    const val DIGIT_ROLL = 0.85f
+    /** One loading spin for the whole app (status orb, updater icon): 1200 ms per turn, linear.
+     * The shimmer sweep (1600 ms, eased, with a pause) and the emblem sweep (9000 ms) are
+     * deliberately slower and are not spins, so they keep their own specs. */
+    const val SPIN_MS = 1200
+    fun spin(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(tween(SPIN_MS, easing = LinearEasing), RepeatMode.Restart)
+    val slide: FiniteAnimationSpec<IntOffset> get() = content()
+    val sheet: FiniteAnimationSpec<IntOffset> get() = settle()
 }
 
 /** Spacing scale (4-pt grid). */
@@ -273,10 +317,11 @@ fun rememberHapticPerformer(enabled: () -> Boolean): (Haptic) -> Unit {
 
 @Composable
 fun LockTheme(haptics: (Haptic) -> Unit = {}, content: @Composable () -> Unit) {
-    // Theme cross-fade (420 ms, emphasized). Starts at the current theme: no flash on launch or in tests.
+    // Theme cross-fade (LONG = 380 ms, emphasized): the documented ceiling — nothing
+    // user-blocking lasts longer than LONG. Starts at the current theme: no flash on launch or in tests.
     val target = if (C.dark) 1f else 0f
     val anim = remember { Animatable(target) }
-    LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (Motion.enabled) tween(420, easing = Motion.Emphasized) else snap()) { C.mix = value } }
+    LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (Motion.enabled) tween(Motion.LONG, easing = Motion.Emphasized) else snap()) { C.mix = value } }
     val dir = I18n.lang.layoutDirection
     MaterialTheme(
         colorScheme = if (C.dark) darkColorScheme(primary = C.text, onPrimary = C.bg, background = C.bg, surface = C.bg, onSurface = C.text,

@@ -1,6 +1,5 @@
 package com.lockwallet.app.ui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -9,12 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,43 +65,19 @@ private fun LightningFeeSelectorAndBreakdown(
     val activeBudget = allBudgets[selectedMultiplier]
     val base2xBudget = allBudgets[LightningMultiplier.X2]
 
-    // Clean Liquid Glass segmented pill bar matching Kit.kt `Segmented(...)` — no cramped sub-labels.
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(if (groupTag != null) Modifier.testTag(groupTag) else Modifier)
-            .surface(RoundedCornerShape(18.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        LightningMultiplier.entries.forEach { m ->
-            val sel = m == selectedMultiplier
-            val bg by animateColorAsState(if (sel) C.text else Color.Transparent, Motion.soft(), label = "lmbg")
-            val fg by animateColorAsState(if (sel) C.bg else C.text, Motion.soft(), label = "lmfg")
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(bg)
-                    .pressable(enabled = enabled, haptic = Haptic.TICK) {
-                        if (m != selectedMultiplier) onSelect(m)
-                    }
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
-                    .testTag("$selectorTagPrefix${m.label}"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    m.label,
-                    color = fg,
-                    fontSize = 15.sp,
-                    fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-    }
+    // One segmented control for the whole app: the Lightning multiplier now uses the canonical
+    // Segmented (Home.kt) instead of a third, hand-built copy with its own radius (14 dp vs
+    // circle), height (44 dp vs 42 dp), type size (15 sp vs 14 sp) and spring. Same function —
+    // 2x/3x/4x/5x, same test tags, same disabled behaviour — one visual and one motion.
+    Segmented(
+        options = LightningMultiplier.entries.map { it.label },
+        selected = LightningMultiplier.entries.indexOf(selectedMultiplier).coerceAtLeast(0),
+        modifier = Modifier.then(if (groupTag != null) Modifier.testTag(groupTag) else Modifier),
+        segTags = LightningMultiplier.entries.map { "$selectorTagPrefix${it.label}" },
+        enabled = enabled,
+        tagPrefix = "",
+        onSelect = { i -> val m = LightningMultiplier.entries[i]; if (m != selectedMultiplier) onSelect(m) },
+    )
 
     if (activeBudget != null) {
         val baseLamports = FeeMath.LAMPORTS_PER_SIGNATURE
