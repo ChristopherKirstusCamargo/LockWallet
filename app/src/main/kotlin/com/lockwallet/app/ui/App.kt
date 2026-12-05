@@ -8,13 +8,10 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,8 +52,11 @@ fun Modifier.shared(key: String): Modifier {
     val s = LocalSharedScope.current ?: return this
     val a = LocalAnimScope.current ?: return this
     return with(s) {
+        // Shared bounds use the canonical Motion.bounds() (0.95/420), the same
+        // spec LwMotion.bounds() delegates to — the old 0.82/340 spring here
+        // morphed shared elements with a different feel than every other bounds.
         this@shared.sharedElement(rememberSharedContentState(key), a,
-            boundsTransform = { _: Rect, _: Rect -> Motion.spring(0.82f, 340f) })
+            boundsTransform = { _: Rect, _: Rect -> Motion.bounds() })
     }
 }
 
@@ -103,8 +103,9 @@ fun App(c: AppController, p: Platform) {
                             val fwd = depth(targetState) >= depth(initialState)
                             if (targetState == Screen.Lock || initialState == Screen.Lock) {
                                 // Lock: a calm zoom-through (content recedes, the lock rises).
-                                (fadeIn(Motion.fade(320)) + scaleIn(Motion.smooth(), initialScale = 0.95f)) togetherWith
-                                    (fadeOut(Motion.fade(190)) + scaleOut(Motion.fade(240), targetScale = 1.04f))
+                                // Canonical durations only: enter fades in over MEDIUM, exits fade out over SHORT.
+                                (fadeIn(Motion.fadeIn(Motion.MEDIUM)) + scaleIn(Motion.smooth(), initialScale = 0.95f)) togetherWith
+                                    (fadeOut(Motion.fadeOut(Motion.SHORT)) + scaleOut(Motion.fadeOut(Motion.MEDIUM), targetScale = 1.04f))
                             } else {
                                 // R4 motion language (LwMotion): the new screen glides in 8 % and fades; the old one drifts 4 %
                                 // underneath. Nothing slides across the whole screen or over another screen's content.

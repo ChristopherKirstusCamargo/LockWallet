@@ -4,12 +4,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -469,7 +466,7 @@ fun Review(c: AppController) {
             val r by animateFloatAsState(if (tech) 180f else 0f, Motion.bouncy(), label = "chev")
             Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp, Modifier.androidxRotate(r))
         }
-        AnimatedVisibility(tech, enter = expandVertically(Motion.snappy()) + fadeIn(), exit = shrinkVertically(Motion.snappy())) {
+        AnimatedVisibility(tech, enter = expandVertically(Motion.snappy()) + fadeIn(Motion.fadeIn()), exit = shrinkVertically(Motion.snappy())) {
             Card {
                 Mono("Hash: " + pt.messageHash.joinToString("") { "%02x".format(it) }.take(32) + "…", C.dim, 12)
                 Mono("Validade até o bloco ${pt.lastValidBlockHeight}", C.dim, 12)
@@ -519,7 +516,7 @@ fun DetailLine(k: String, v: String, help: HelpTopic? = null) =
 @Composable
 fun AckRow(text: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     val s by animateFloatAsState(if (checked) 1f else 0f, Motion.bouncy(), label = "tick")
-    val bg by animateColorAsState(if (checked) C.text else androidx.compose.ui.graphics.Color.Transparent, label = "tickbg")
+    val bg by animateColorAsState(if (checked) C.text else androidx.compose.ui.graphics.Color.Transparent, Motion.fadeIn(), label = "tickbg")
     Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onChange(!checked) }.padding(14.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(bg).border(1.5.dp, C.text, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
             Icon(Ic.CHECK, C.bg, 18.dp, Modifier.scale(s))
@@ -584,7 +581,7 @@ fun TxStatus(c: AppController, p: Platform, sig: String) {
 @Composable
 private fun StatusOrb(ok: Boolean, bad: Boolean) {
     val t = rememberInfiniteTransition(label = "orb")
-    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "spin")
+    val spin by t.animateFloat(0f, 360f, Motion.spin(), label = "spin")
     val pop = remember { Animatable(0f) }
     LaunchedEffect(ok, bad) { pop.snapTo(0f); if (ok || bad) pop.animateTo(1f, Motion.bouncy()) }
     val ring = C.text

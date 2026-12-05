@@ -5,11 +5,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -41,30 +37,39 @@ import com.lockwallet.app.ui.Motion
  *     clip, so it can not cover the list below it.
  *  6. "Animações" off ([Motion.enabled] = false): every spec snaps.
  */
+/**
+ * Motion language for screens and values. Every spring and fade below
+ * delegates to [Motion] — the single source of truth in Theme.kt — so the
+ * two systems can no longer drift apart (they used to agree only by
+ * comment: `soft = content`, `smooth = settle`, `bouncy = chrome`, while
+ * `fade` was 240 ms here against 200/120 ms there, and shared-element
+ * bounds used 0.82/340 in App.kt against 0.95/420 here). The transforms
+ * ([push], [pop], [tab], [value], [mode], [sheetEnter], [sheetExit]) live
+ * here because they are screen/value choreography, not raw specs.
+ */
 object LwMotion {
-    const val MICRO = 120
-    const val SHORT = 200
-    const val MEDIUM = 280
-    const val LONG = 380
+    // Durations mirror Motion's constants; kept as consts for call sites that use them as values.
+    const val MICRO = Motion.MICRO
+    const val SHORT = Motion.SHORT
+    const val MEDIUM = Motion.MEDIUM
+    const val LONG = Motion.LONG
 
     /** Material 3 emphasized decelerate: fast start, long soft landing. */
-    val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-    val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-
-    private val on get() = Motion.enabled
+    val EmphasizedDecelerate get() = Motion.Decelerate
+    val EmphasizedAccelerate get() = Motion.EmphasizedAccelerate
+    val Standard get() = Motion.Emphasized
 
     /** Critically damped, quick: layout, size, offsets of content. Never overshoots. */
-    fun <T> content(): FiniteAnimationSpec<T> = if (on) spring(dampingRatio = 1f, stiffness = 520f) else snap()
+    fun <T> content(): FiniteAnimationSpec<T> = Motion.content()
     /** Slightly softer, still no overshoot: sheets, collapsing header settle. */
-    fun <T> settle(): FiniteAnimationSpec<T> = if (on) spring(dampingRatio = 1f, stiffness = 380f) else snap()
+    fun <T> settle(): FiniteAnimationSpec<T> = Motion.settle()
     /** Chrome only (pill selection, switches): a hint of life. */
-    fun <T> chrome(): FiniteAnimationSpec<T> = if (on) spring(dampingRatio = 0.82f, stiffness = 600f) else snap()
+    fun <T> chrome(): FiniteAnimationSpec<T> = Motion.chrome()
     /** Morphing shared bounds (avatar, balance). */
-    fun <T> bounds(): FiniteAnimationSpec<T> = if (on) spring(dampingRatio = 0.95f, stiffness = 420f) else snap()
+    fun <T> bounds(): FiniteAnimationSpec<T> = Motion.bounds()
 
-    fun <T> fadeIn(ms: Int = SHORT): FiniteAnimationSpec<T> = if (on) tween(ms, easing = EmphasizedDecelerate) else snap()
-    fun <T> fadeOut(ms: Int = MICRO): FiniteAnimationSpec<T> = if (on) tween(ms, easing = EmphasizedAccelerate) else snap()
+    fun <T> fadeIn(ms: Int = SHORT): FiniteAnimationSpec<T> = Motion.fadeIn(ms)
+    fun <T> fadeOut(ms: Int = MICRO): FiniteAnimationSpec<T> = Motion.fadeOut(ms)
 
     /** Forward screen push (rule 3). */
     fun push(): ContentTransform =
@@ -75,6 +80,10 @@ object LwMotion {
     fun pop(): ContentTransform =
         (slideInHorizontally(content<IntOffset>()) { -(it * 0.04f).toInt() } + fadeIn(fadeIn(MEDIUM))) togetherWith
             (slideOutHorizontally(content<IntOffset>()) { (it * 0.08f).toInt() } + fadeOut(fadeOut(SHORT)))
+
+    /** One step forward or back in a stepped flow (quiz, PIN create/confirm):
+     * the same push/pop as screen navigation, not a 1/3-width slide. */
+    fun step(forward: Boolean): ContentTransform = if (forward) push() else pop()
 
     /** Tab switch: pure cross-fade with a tiny scale, no lateral movement (X / Phantom tabs). */
     fun tab(): ContentTransform =

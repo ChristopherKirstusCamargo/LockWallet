@@ -28,6 +28,7 @@ import com.lockwallet.app.Loadable
 import com.lockwallet.app.Screen
 import com.lockwallet.core.solana.Amounts
 import com.lockwallet.data.rpc.TokenHolding
+import com.lockwallet.app.ui.foundation.HeroNumberText
 import com.lockwallet.app.ui.foundation.QuietToggleRow
 
 /**
@@ -95,7 +96,10 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
         Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             TokenAvatar(name, 64.dp, Modifier.shared("logo-$account"))
             SpacerH(4.dp)
-            AnimatedNumber(if (c.hideBalance) "••••" else shownAmountOf(h) + (unit?.let { " $it" } ?: ""), 40, weight = FontWeight.Bold)
+            // Hero amount: single-node HeroNumberText, like BalanceHero — not the per-glyph
+            // AnimatedNumber, which is for inline values only.
+            HeroNumberText(if (c.hideBalance) "••••" else shownAmountOf(h) + (unit?.let { " $it" } ?: ""), C.text, C.dim,
+                Modifier.fillMaxWidth(), maxSize = 40.sp, minSize = 9.sp, weight = FontWeight.Bold, align = TextAlign.Center)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val line = when {
                     unnamed -> "Token sem nome"

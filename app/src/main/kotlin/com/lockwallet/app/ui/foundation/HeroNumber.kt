@@ -123,8 +123,11 @@ fun heroTextStyle(size: TextUnit, weight: FontWeight = FontWeight.Bold, color: C
 )
 
 /**
- * The single place a big number is drawn. One line, never wraps, never ellipsizes: it steps its size down
- * (to [minSize]) until it fits the width; below that the formatter already switched to compact words.
+ * The single place a big number is drawn — the canonical hero amount for the whole app (Home balance,
+ * Stake, Token). One line, never wraps, never ellipsizes: it steps its size down (to [minSize]) until it
+ * fits the width; below that the formatter already switched to compact words. Value changes animate as
+ * one node with a 6 % drift ([com.lockwallet.app.ui.Motion.VALUE_DRIFT]); per-glyph rolling belongs to
+ * inline [com.lockwallet.app.ui.AnimatedNumber] only.
  */
 @Composable
 fun HeroNumberText(

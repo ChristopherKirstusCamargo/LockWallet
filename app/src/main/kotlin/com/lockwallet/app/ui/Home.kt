@@ -49,7 +49,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -218,12 +217,10 @@ private fun PillBar(c: AppController, modifier: Modifier) {
     val screenW = LocalConfiguration.current.screenWidthDp.dp
     val itemW = minOf(82.dp, (screenW - 32.dp - 12.dp) / Tab.entries.size)
     val idx = c.tab.ordinal
-    var last by remember { mutableIntStateOf(idx) }
-    val forward = idx >= last
-    SideEffect { last = idx }
     // Liquid capsule: the leading edge runs ahead and the trailing edge catches up, so the pill stretches as it moves.
-    val start by animateDpAsState(itemW * idx, Motion.spring(0.82f, if (forward) 240f else 720f), label = "pillStart")
-    val end by animateDpAsState(itemW * (idx + 1), Motion.spring(0.82f, if (forward) 720f else 240f), label = "pillEnd")
+    // Both edges use the same chrome spring, so the pill stretches the same way in either direction.
+    val start by animateDpAsState(itemW * idx, Motion.chrome(), label = "pillStart")
+    val end by animateDpAsState(itemW * (idx + 1), Motion.chrome(), label = "pillEnd")
     Box(modifier.width(itemW * Tab.entries.size + 10.dp).height(66.dp).shadowSoft(RoundedCornerShape(33.dp)).glass(RoundedCornerShape(33.dp), strong = true).padding(5.dp)) {
         // Selected tab: a lifted dark capsule with a hairline (no white pill); the selected icon/label go full ink.
         Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(C.text.copy(alpha = 0.12f)).border(1.dp, C.text.copy(alpha = 0.16f), RoundedCornerShape(28.dp)))
@@ -596,28 +593,37 @@ private fun BackupCard(c: AppController, w: WalletInfo) =
         HelpIcon(Help.BACKUP_REQUIRED, 16.dp)
     }
 
+/**
+ * The canonical segmented control (settings, privacy mode, Lightning multiplier): one ink pill
+ * sliding on a surface track, RTL-aware. The indicator is small floating chrome, so it uses
+ * [Motion.chrome] — never a content spring — and label colours cross-fade with the canonical
+ * [Motion.fadeIn]. [ChipTabs] is the content-tabs sibling (same pill, chips on the canvas).
+ */
 @Composable
 fun Segmented(
     options: List<String>,
     selected: Int,
     modifier: Modifier = Modifier,
     segTags: List<String>? = null,
+    enabled: Boolean = true,
+    /** Test-tag prefix (default "seg-"). Callers with stable external tags pass "" and full tags in [segTags]. */
+    tagPrefix: String = "seg-",
     onSelect: (Int) -> Unit,
 ) {
     var widthPx by remember { mutableIntStateOf(0) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val seg = if (options.isEmpty()) 0 else widthPx / options.size
     val rawTarget = if (rtl && options.isNotEmpty()) seg * (options.size - 1 - selected) else seg * selected
-    val x by androidx.compose.animation.core.animateIntAsState(rawTarget, Motion.spring(0.8f, 520f), label = "seg")
+    val x by androidx.compose.animation.core.animateIntAsState(rawTarget, Motion.chrome(), label = "seg")
     Box(modifier.fillMaxWidth().heightIn(min = 42.dp).clip(CircleShape).background(C.surface).padding(4.dp).onSizeChanged { widthPx = it.width }) {
         Box(Modifier.matchParentSize()) {
             Box(Modifier.offset { IntOffset(x, 0) }.fillMaxHeight().fillMaxWidth(1f / options.size.coerceAtLeast(1)).clip(CircleShape).background(C.text))
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, o ->
-                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fade(200), label = "segc")
+                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fadeIn(), label = "segc")
                 val tag = segTags?.getOrNull(i) ?: o
-                Box(Modifier.weight(1f).heightIn(min = 34.dp).clip(CircleShape).pressable(haptic = Haptic.TICK) { onSelect(i) }.testTag("seg-$tag"), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).heightIn(min = 34.dp).clip(CircleShape).pressable(enabled = enabled, haptic = Haptic.TICK) { onSelect(i) }.testTag("$tagPrefix$tag"), contentAlignment = Alignment.Center) {
                     FitText(o, col, 14.sp, FontWeight.SemiBold, Modifier.padding(horizontal = 4.dp))
                 }
             }
@@ -633,8 +639,9 @@ fun Segmented(
 fun ChipTabs(options: List<String>, selected: Int, modifier: Modifier = Modifier, segTags: List<String>? = null, onSelect: (Int) -> Unit) {
     val bounds = remember(options.size) { androidx.compose.runtime.mutableStateListOf<Pair<Int, Int>>().apply { repeat(options.size) { add(0 to 0) } } }
     val target = bounds.getOrNull(selected) ?: (0 to 0)
-    val x by androidx.compose.animation.core.animateIntAsState(target.first, Motion.spring(0.82f, 480f), label = "chipX")
-    val w by androidx.compose.animation.core.animateIntAsState(target.second, Motion.spring(0.82f, 480f), label = "chipW")
+    // Same chrome spec as Segmented's indicator: the pill slides and stretches as one motion language.
+    val x by androidx.compose.animation.core.animateIntAsState(target.first, Motion.chrome(), label = "chipX")
+    val w by androidx.compose.animation.core.animateIntAsState(target.second, Motion.chrome(), label = "chipW")
     val density = androidx.compose.ui.platform.LocalDensity.current
     var rowH by remember { mutableIntStateOf(0) }
     Box(modifier) {
@@ -643,7 +650,7 @@ fun ChipTabs(options: List<String>, selected: Int, modifier: Modifier = Modifier
         Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min).onGloballyPositioned { rowH = it.size.height },
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { i, o ->
-                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fade(200), label = "chipc")
+                val col by animateColorAsState(if (i == selected) C.bg else C.dim, Motion.fadeIn(), label = "chipc")
                 val tag = segTags?.getOrNull(i) ?: o
                 Box(Modifier.fillMaxHeight().heightIn(min = 36.dp).clip(CircleShape)
                     .then(if (i == selected) Modifier else Modifier.border(1.dp, C.hairline, CircleShape))
