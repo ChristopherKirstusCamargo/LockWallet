@@ -60,7 +60,7 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 ---
 
-## Destaques da `v5.11.0`: criptografia do próprio aplicativo
+## Destaques da versão anterior: criptografia do próprio aplicativo
 
 - **Envelope local LWLE v2 + atualização automática reversível:** custo do Argon2id autenticado no cabeçalho, chaves AES-GCM separadas por HKDF e cópia anterior mantida até a primeira abertura confirmada ([ADR 0024](docs/adr/0024-envelope-lwle-v2-e-atualizacao.md)).
 - **Dados do app selados:** proteções de envio e histórico de destinatários cifrados com chave não exportável do Keystore, com leitura que falha fechada ([ADR 0025](docs/adr/0025-dados-do-app-selados.md)).

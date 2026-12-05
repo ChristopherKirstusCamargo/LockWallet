@@ -2,6 +2,18 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.12.0] — 2026-12-05 — consolidação de design (versionCode 33)
+
+> **Release oficial:** APK SHA-256 `09de2380bf8ca8d6fa21816372cd3847ebbeee6320d2bcc472afc927434d4d3b` · certificado `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` · commit `aa709bd9` · CI run 63 na main (success). Revisão de segurança do diff: **SEGURO**.
+
+### Design
+- **Movimento com uma só fonte de verdade:** `Motion` (120/200/280/380 ms), `LwMotion` delega tudo a ele; um só giro de carregamento (`Motion.spin()`, 1200 ms).
+- **Heróis numéricos canônicos:** valores grandes (40 sp) em `HeroNumberText`; `AnimatedNumber` só para valores inline (15–16 sp).
+- **Um só controle segmentado:** `Segmented` canônico em toda a app, incluindo o seletor 2x/3x/4x/5x do Envio Relâmpago.
+- **Ícones mais profissionais, mesma grade:** conjunto vetorial 24u, traço 1,75u, monocromático — HELP, SPARK, SEARCH, FINGER, RINGS, STAKE e WALLET.
+- **Onboarding no mesmo movimento:** quiz e criação/confirmação do PIN usam o push/pop compartilhado (`LwMotion.step`).
+- **Sem mudança de paleta, fluxos ou segurança:** nada em criptografia, custódia, RPC, políticas, `FLAG_SECURE`, frase/PIN ou Keystore foi tocado.
+
 ## [5.11.0] — 2026-12-04 — criptografia do próprio aplicativo: envelope LWLE v2 e dados do app selados (versionCode 32)
 
 > **Release oficial:** APK SHA-256 `35e9adb2895c9441cc776c65aca9fb50b8b46b17595841ea1baac4d2f3654f00` · certificado `1705dd89…fbab6a` (mesmo da v5.10.0) · commit compilado `26e6122` · CI run 47316976015. Esta versão trata a proteção do **próprio aplicativo** (armazenamento local); nenhuma criptografia de moedas/cadeia (BIP-39, SLIP-0010, Ed25519, transações) foi alterada. Revisão interna, sem auditoria externa — veja `docs/adr/0024-envelope-lwle-v2-e-atualizacao.md` e `docs/adr/0025-dados-do-app-selados.md`.
