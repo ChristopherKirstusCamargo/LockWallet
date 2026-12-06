@@ -7,7 +7,7 @@
 | Propriedade | Detalhe |
 |---|---|
 | **Versão (`main`)** | `5.12.0` |
-| **Release oficial publicada** | [Lock Wallet `v5.12.0`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `09de2380bf8ca8d6fa21816372cd3847ebbeee6320d2bcc472afc927434d4d3b` |
+| **Release oficial publicada** | [Lock Wallet `v5.12.0`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
@@ -84,10 +84,10 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 | Propriedade | Detalhe |
 |---|---|
 | **Arquivo** | `LockWallet.apk` (23 MB) |
-| **APK SHA-256** | `09de2380bf8ca8d6fa21816372cd3847ebbeee6320d2bcc472afc927434d4d3b` |
+| **APK SHA-256** | `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c` |
 | **Assinatura** | APK Signature Scheme v3, 1 signatário, RSA-4096 PKCS12 offline |
 | **Certificado (SHA-256)** | `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` — garantindo continuidade no `AppUpdater` |
-| **Build** | `./gradlew assembleRelease` na branch `agent-tokyo-lockwallet-5.12.0`, JDK 21, SDK 36, build-tools 36.0.0, assinado offline com `apksigner` |
+| **Build** | `./gradlew assembleRelease` na `main`, JDK 21, SDK 36, build-tools 36.0.0, assinado offline com `apksigner` |
 | **Verificação** | `apksigner verify --verbose --print-certs` → `Verifies`, v3 `true`; `aapt2 dump badging` → `application-label:'Lock Wallet'`, não-debuggable |
 
 ### Verificação desta branch
@@ -193,5 +193,5 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 
 - **Release signing & Play Store-style self-updater:** Official releases are signed offline with a single persistent **RSA-4096 PKCS12** key kept strictly outside Git, GitHub, and CI Secrets (Cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`). Since `v5.5.0` and hardened through `v5.9.0`, `AppUpdater` downloads in an application-scoped background coroutine with live progress, verifies SHA-256 while streaming into `PackageInstaller.Session` (`USER_ACTION_NOT_REQUIRED`), enforces constant-time certificate pinning against both the installed key and compile-time `OFFICIAL_SIGNING_CERT_SHA256`, and routes installer callbacks exclusively to a non-exported `UpdateStatusReceiver` (`exported="false"`) guarded by a 128-bit per-session token and `MATCH_SYSTEM_ONLY` confirmation intent sanitization.
 - **Hardened security architecture (`v5.9.0`):** Layered vault (`Argon2id` 64 MiB + `AES-256-GCM` + Android Keystore/StrongBox KEK with `vaultLock` concurrency guard), direct socket-pinned HTTPS JSON-RPC transport (`PinnedIpSslSocketFactory` + bounded 8 KiB incremental body reads), monotonic `LWTXJ2` journal epoch anti-rollback, `MAX_REBROADCASTS = 45` divergence cap, official SDK V1 instruction deserialization (`DepositIxData` / `TransactIxData` + pre-proof `SppProofInputs` witness binding), explicit `Finding.blocking` classification, and device-clock-free `SendPolicy` reconciliation (`sp.unanchored`).
-- **Design consolidation (`v5.12.0`):** one motion source of truth (`Motion`, 120/200/280/380 ms), one loading spin, canonical hero numbers, one segmented control, a professionalised monochrome 24-unit icon set, and shared push/pop transitions for the onboarding steps — with no change to the palette, flows or security boundaries. Release build signed offline by the maintainer on 2026-12-05, APK SHA-256 `09de2380bf8ca8d6fa21816372cd3847ebbeee6320d2bcc472afc927434d4d3b`, cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
+- **Design consolidation (`v5.12.0`):** one motion source of truth (`Motion`, 120/200/280/380 ms), one loading spin, canonical hero numbers, one segmented control, a professionalised monochrome 24-unit icon set, and shared push/pop transitions for the onboarding steps — with no change to the palette, flows or security boundaries. Release build signed offline by the maintainer on 2026-12-05, APK SHA-256 `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c`, cert SHA-256 `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
 - **Honest disclaimer:** Maintained by a single independent developer (**Zhar**) with AI-assisted adversarial code review and automated CI suites (`100,000` deterministic fuzz/property samples, `95` Kotlin test files / `6,150+` unit & parameterized tests, `5` Rust unit tests, Gitleaks SAST, and CycloneDX SBOM including `Cargo.lock`). **No independent third-party human security audit has been performed**, and CI runs on simulated JVM/Robolectric/Rust environments rather than physical TEE/StrongBox hardware. Start with small amounts. Licensed under [Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [`SECURITY.md`](SECURITY.md).

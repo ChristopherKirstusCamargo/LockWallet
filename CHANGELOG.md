@@ -2,9 +2,9 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
-## [5.12.0] — 2026-12-05 — consolidação de design (versionCode 33)
+## [5.12.0] — 2026-12-06 — consolidação de design (versionCode 33)
 
-> **Release oficial:** APK SHA-256 `09de2380bf8ca8d6fa21816372cd3847ebbeee6320d2bcc472afc927434d4d3b` · certificado `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` · commit `aa709bd9` · CI run 63 na main (success). Revisão de segurança do diff: **SEGURO**.
+> **Release oficial:** APK SHA-256 `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c` · certificado `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` · commit `c73ce2d6` · CI run 68 na main (success). Revisão de segurança do diff: **SEGURO**.
 
 ### Design
 - **Movimento com uma só fonte de verdade:** `Motion` (120/200/280/380 ms), `LwMotion` delega tudo a ele; um só giro de carregamento (`Motion.spin()`, 1200 ms).
