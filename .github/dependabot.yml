@@ -1,0 +1,17 @@
+# M-38: the repo had no CVE / outdated-dependency scanning at all. Dependabot
+# (GitHub-native) watches both dependency graphs and files vulnerability alerts
+# plus update PRs. Gradle PRs need a manual follow-up: regenerate
+# gradle/verification-metadata.xml for the bumped version, otherwise CI fails
+# on the hash check by design — never weaken the verification to land a bump.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "cargo"
+    directory: "/native/privacy-ring"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
