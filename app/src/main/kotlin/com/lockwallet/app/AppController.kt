@@ -48,8 +48,16 @@ sealed interface AuthPurpose {
     data class PrivacySign(val walletId: String) : AuthPurpose
     /** Delete a local wallet: PIN only, never biometrics (not in [biometricAllowed]). */
     data class DeleteWallet(val walletId: String) : AuthPurpose
+    /**
+     * Remove a quarantined wallet entry: PIN only, never biometrics. The PIN session that authorizes
+     * it belongs to any *other* active wallet of the vault (a quarantined wallet cannot be unlocked
+     * itself); when no active wallet is left the removal goes direct (see [AppController.removeQuarantined]).
+     */
+    data class RemoveQuarantined(val walletId: String) : AuthPurpose
     /** Turn on biometric unlock: needs the PIN right now (ADR 0021). */
     data object EnableBiometric : AuthPurpose
+    /** H-01: migrate a legacy PIN_ONLY vault to a per-use BIOMETRIC_STRONG KEK. Needs the PIN right now. */
+    data object MigrateKek : AuthPurpose
     /** Lengthen the max time without the PIN (shortening needs no PIN). PIN only — never biometrics. */
     data class SetBioWindow(val hours: Int) : AuthPurpose
     /** Loosen a send protection (Ajustes > Segurança). PIN only; the change itself waits 24 h where it applies. */
@@ -66,7 +74,7 @@ sealed interface AuthPurpose {
     data class RemoveLightningAddress(val address: String) : AuthPurpose
     /** Change Envio Relâmpago multiplier (2x..5x): PIN + Biometric. */
     data class SetLightningMultiplier(val multiplier: com.lockwallet.data.rpc.LightningMultiplier) : AuthPurpose
-    /** Sign a prepared Envio Relâmpago transfer in PIN-only mode (devices without biometrics; 0.5 SOL cap). */
+    /** Sign a prepared Envio Relâmpago transfer with a PIN session (0.5 SOL cap per transfer applies in both modes). */
     data class LightningSign(val walletId: String) : AuthPurpose
     /** V-02 CTSW (red team 5.6.0, nota 7,2): the contact book IS a send protection — creating, renaming or
      *  removing a contact changes where money can go, so it always requires the PIN, exactly like loosening
@@ -85,6 +93,8 @@ sealed interface PolicyChange {
     /** Raise or remove (0) the daily SOL limit, in lamports. */
     data class Limit(val lamports: Long) : PolicyChange
     data object ConfirmNewOff : PolicyChange
+    /** Raise (or set the first) per-mint daily token cap, in native token units (M-15). */
+    data class TokenLimit(val mint: String, val units: Long) : PolicyChange
 }
 
 /** Biometrics replace the PIN only for view unlock; every explicit authorization purpose requires the PIN. */
@@ -124,6 +134,9 @@ sealed interface Screen {
     /** Envio Relâmpago (Carga Rápida) — trusted recipients only. */
     data object LightningSend : Screen
     data object Review : Screen
+    /** M-24: Envio Relâmpago review — the same evidence as the traditional Review (decoded ops,
+     *  simulation, binding hash, analyzer warnings) before the biometric/PIN authorization. */
+    data object LightningReview : Screen
     data object Privacy : Screen
     data class TxStatus(val signature: String) : Screen
     data object Network : Screen
@@ -147,12 +160,55 @@ class Draft(val mode: FlowMode) {
     var name: String = ""
     var newPin: CharArray? = null
 
+    /**
+     * M-31: quiz brute-force guard. Guessing 3 questions × 4 options is 1/64 per try, so unlimited
+     * retries would pass by chance (~64 tries expected). Consecutive failures therefore lock the quiz
+     * with an escalating delay (elapsed-realtime clock, so the device clock cannot shorten it). The
+     * guard lives on the draft: discarding it generates a *new* phrase, so resetting the counter there
+     * cannot help guess the old quiz. A passed quiz resets the counter.
+     */
+    var quizFailures: Int = 0
+        private set
+    var quizLockedUntilElapsedMs: Long = 0L
+        private set
+
+    fun quizLocked(nowElapsedMs: Long): Boolean = nowElapsedMs < quizLockedUntilElapsedMs
+
+    fun recordQuizFailure(nowElapsedMs: Long) {
+        quizFailures++
+        val delayMs = when {
+            quizFailures < QUIZ_FREE_FAILURES -> 0L
+            quizFailures == QUIZ_FREE_FAILURES -> 30_000L
+            quizFailures == QUIZ_FREE_FAILURES + 1 -> 60_000L
+            quizFailures == QUIZ_FREE_FAILURES + 2 -> 300_000L
+            else -> 900_000L
+        }
+        quizLockedUntilElapsedMs = if (delayMs > 0L) nowElapsedMs + delayMs else 0L
+        quiz.forEach { it.wipe() }
+        quiz = emptyList()
+    }
+
+    fun resetQuizFailures() {
+        quizFailures = 0
+        quizLockedUntilElapsedMs = 0L
+    }
+
     fun discard() {
         material?.close(); material = null
         quiz.forEach { it.wipe() }; quiz = emptyList()
         newPin?.fill('\u0000'); newPin = null
+        resetQuizFailures()
+    }
+
+    companion object {
+        /** Wrong answers before any lockout. */
+        const val QUIZ_FREE_FAILURES = 3
     }
 }
+
+/** L-53: the LWRP export filename is a fixed generic name. The wallet display name is personal metadata
+ *  (it used to be embedded in the filename and leaked to the destination directory / cloud backups). */
+internal fun lwrpExportFileName(): String = "lock-wallet-backup.lwrp"
 
 /** Opened wallet handed to a screen (reveal/export). The screen closes it. */
 class OpenedSession(val session: UnlockedWallet)
@@ -310,14 +366,37 @@ class AppController(
      * or inactivity locking. Now the raise time is tracked: [onResume] always drops the flag (any external screen
      * is over once we are back) and [checkIdle] stops honouring it after [EXTERNAL_PICKER_STALE_MS] in the
      * foreground — a stuck flag can never disable locking indefinitely.
+     *
+     * H-04 (audit 5.12.0): that was not enough. [checkIdle] only runs in the foreground, so a flag raised and
+     * then abandoned (Home / app switch while the picker is up) was never re-evaluated: the vault sat unlocked
+     * in the background past the ceiling and reopening the app days later resumed the live session without a
+     * PIN, with `pendingExport` (LWRP bytes + password) still in memory. Two nets now close it, mirroring the
+     * `authPromptActive` watchdog: raising the flag starts a watchdog [Job] that locks the vault ([lockNow],
+     * which wipes `pendingExport` via [clearExport]) once the flag has been up for [EXTERNAL_PICKER_STALE_MS],
+     * even off-screen; and [onResume] locks immediately if it finds a stale flag, so a return after the ceiling
+     * never renders unlocked content. The lock only fires for a live unlocked session: with no vault yet (e.g.
+     * restore-from-file during onboarding) there is nothing to lock and [lockNow] would discard the in-progress
+     * restore draft, so the watchdog then only drops the flag.
      */
     @Volatile private var externalPickerFlag = false
     @Volatile private var externalPickerSinceMs = 0L
+    private var externalPickerWatchdog: kotlinx.coroutines.Job? = null
     var externalPicker: Boolean
         get() = externalPickerFlag
         set(value) {
+            externalPickerWatchdog?.cancel(); externalPickerWatchdog = null
             externalPickerFlag = value
-            if (value) externalPickerSinceMs = android.os.SystemClock.elapsedRealtime()
+            if (value) {
+                externalPickerSinceMs = android.os.SystemClock.elapsedRealtime()
+                val delayMs = externalPickerWatchdogMs
+                externalPickerWatchdog = scope.launch {
+                    kotlinx.coroutines.delay(delayMs)
+                    if (externalPickerFlag) {
+                        externalPickerFlag = false
+                        if (vaultPresent && unlocked) lockNow()
+                    }
+                }
+            }
         }
     /** Whether Window.setHideOverlayWindows took effect (shown in the Security Center). */
     var overlaysHidden = true
@@ -327,6 +406,12 @@ class AppController(
     var pendingExport: Pair<ByteArray, CharArray>? = null
     /** Changes on every lock so late authentication results cannot restore an obsolete session. */
     private var lifecycleEpoch: Long = 0L
+    /**
+     * Read-only view of [lifecycleEpoch] for ops that suspend (M-12): capture it before the first
+     * suspension and abort if it moved — a move means [lockNow] ran while the op was in flight.
+     * Only [lockNow] bumps the epoch, so this also subsumes a [locked] recheck.
+     */
+    internal val lifecycleEpochSnapshot: Long get() = lifecycleEpoch
 
     fun start() {
         refresh()
@@ -369,19 +454,34 @@ class AppController(
         private set
     var legacyKekPinOnly by mutableStateOf(false)
         private set
+    /** A legacy PIN_ONLY vault can be migrated to a per-use biometric KEK right now (all envelopes v2, no upgrade pending). */
+    var kekMigrationAvailable by mutableStateOf(false)
+        private set
     var migrationWarning by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * M-03: true when the vault KEK lives in a software-only Keystore (no StrongBox/TEE). The level is
+     * read back from KeyInfo on every refresh, so a vault created (or restored) on such a device is
+     * flagged on the Home screen instead of being silently accepted as hardware-backed.
+     */
+    var vaultKeySoftware by mutableStateOf(false)
         private set
 
     fun refreshKdfMigrationStatus() {
         scope.launch {
-            val (count, pinOnlyKek) = io {
-                runCatching { provider.legacyKdfWalletCount() }.getOrDefault(-1) to
+            val (count, pinOnlyKek, kekAvailable) = io {
+                Triple(
+                    runCatching { provider.legacyKdfWalletCount() }.getOrDefault(-1),
                     runCatching {
                         provider.vaultAuthMode() == com.lockwallet.custody.local.keystore.AuthMode.PIN_ONLY
-                    }.getOrDefault(false)
+                    }.getOrDefault(false),
+                    runCatching { provider.kekMigrationAvailable() }.getOrDefault(false),
+                )
             }
             legacyKdfWalletCount = count
             legacyKekPinOnly = pinOnlyKek
+            kekMigrationAvailable = kekAvailable
             if (count == 0) migrationWarning = null
         }
     }
@@ -418,6 +518,12 @@ class AppController(
         vaultPresent = hasVault()
         refreshBiometric()
         refreshKdfMigrationStatus()
+        scope.launch {
+            vaultKeySoftware = io {
+                runCatching { provider.keySecurityLevel() }.getOrNull() ==
+                    com.lockwallet.custody.local.keystore.KeySecurityLevel.SOFTWARE
+            }
+        }
         val local = try { provider.wallets() } catch (e: CustodyException) { error = S.reason(e.reason); emptyList() }
         wallets = local
     }
@@ -481,7 +587,7 @@ class AppController(
         }
     }
 
-    /** True when Envio Relâmpago can authorize transfers directly via hardware-backed biometrics (no PIN per tx). */
+    /** True when Envio Relâmpago can authorize transfers directly via hardware-backed biometrics (no PIN per tx; each transfer still capped at 0.5 SOL). */
     val lightningBiometricReady: Boolean get() = bioCapable && bioEnabled && canUseBiometric
 
     fun authorizeLightningSend() {
@@ -489,6 +595,12 @@ class AppController(
     }
 
     internal suspend fun authorizeLightningSendInOp() {
+        // M-12: never prompt for biometrics (or navigate to the PIN screen) after the vault locked.
+        // A stale authorize call must not resurrect a send over the lock screen.
+        if (locked) {
+            error = "Sessão encerrada por segurança. Confirme de novo."
+            return
+        }
         val w = chain.wallet() ?: run { error = S.NO_WALLET; return }
         val p = chain.lightningPrepared ?: run { error = "Prepare a transferência antes de confirmar."; return }
         if (!p.signable || p.intent.wallet != w.address) {
@@ -510,7 +622,16 @@ class AppController(
         val amountLamports = p.intent.amountUnits ?: 0L
         val feeLamports = p.feeLamports ?: 0L
         val promptSub = "${com.lockwallet.app.ui.Fmt.sol(amountLamports)} SOL → ${trusted.label}"
-        val promptDesc = "${com.lockwallet.app.ui.groupedAddress(dest)}\nTaxa: ${com.lockwallet.app.ui.Fmt.sol(feeLamports)} SOL"
+        // H-07: Lightning has no Review screen, so the single-source warning must be inside the
+        // biometric prompt itself — this is the last text the user reads before authenticating.
+        // H-08: the lookalike warning (already shown and acknowledged on the send screen) is repeated
+        // in the biometric prompt — the last approval gesture — so it is in front of the user at signing time.
+        val verifiedWarning = chain.lightningVerifiedWarning
+        val lookalikeWarning = chain.lightningDestWarnings.firstOrNull()
+            ?.takeIf { chain.lightningDestChecksAddress == dest }
+        val promptDesc = "${com.lockwallet.app.ui.groupedAddress(dest)}\nTaxa: ${com.lockwallet.app.ui.Fmt.sol(feeLamports)} SOL" +
+            (verifiedWarning?.let { "\n$it" } ?: "") +
+            (lookalikeWarning?.let { "\n$it" } ?: "")
         lastLightningPromptContext = promptSub to promptDesc
         val requestEpoch = lifecycleEpoch
         val t = try {
@@ -558,12 +679,17 @@ class AppController(
         }
         if (s is Screen.Authorize || s is Screen.Lock) bioAutoPrompted = false
         val isPhraseScreen = s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput
-        phraseScreenEnteredAtMs = if (isPhraseScreen) android.os.SystemClock.elapsedRealtime() else 0L
+        // L-48: the 10-minute phrase ceiling runs per phrase-display session, not per visit: navigating
+        // between phrase screens (ShowPhrase <-> Quiz) must not restart it. Leaving phrase screens
+        // entirely (a non-phrase destination) resets it for the next session.
+        phraseScreenEnteredAtMs = if (isPhraseScreen) {
+            if (phraseScreenEnteredAtMs == 0L) android.os.SystemClock.elapsedRealtime() else phraseScreenEnteredAtMs
+        } else 0L
         screen = s
     }
 
     /** RF-01 (audit 5.9.0): going home must not carry the pending export secrets (password + LWRP bytes). */
-    fun home() { discardDraft(); closeOpened(); clearExport(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
+    fun home() { discardDraft(); closeOpened(); clearExport(); chain.leavePrivacy(); chain.cancelLightning(); chain.discardPrepared(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
 
     fun lockNow() {
         lifecycleEpoch++
@@ -639,19 +765,25 @@ class AppController(
         // remain in the foreground for minutes is stale (ROM quirk or a flow that never launched). Stop
         // honouring it: the inactivity lock must stay able to fire.
         if (externalPicker && now - externalPickerSinceMs > EXTERNAL_PICKER_STALE_MS) externalPicker = false
-        if (!foreground || locked || busy || externalPicker || !vaultPresent) return
+        if (!foreground || locked || busy || externalPicker) return
         val s = screen
         val isPhraseScreen = s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput
         if (isPhraseScreen) {
             if (phraseScreenEnteredAtMs == 0L) phraseScreenEnteredAtMs = now
-            // PHRS-IDLE: copying a phrase by hand gets extra grace, but never unlimited foreground exposure.
-            if (now - phraseScreenEnteredAtMs >= PHRASE_MAX_IDLE_MS) {
+            // H-05: the configured idle lock also bounds phrase screens. The 10 min ceiling is a
+            // *grace* for copying the phrase by hand, never a floor: the effective limit is the
+            // smaller of the configured idle lock and the ceiling, measured from entering the
+            // phrase screen. The poll loop must never renew this timer (no touch() here): only
+            // real physical input renews lastInteraction (MainActivity.dispatchTouchEvent).
+            val phraseLimitMs = minOf(idleLockMinutes * 60_000L, PHRASE_MAX_IDLE_MS)
+            if (now - phraseScreenEnteredAtMs >= phraseLimitMs) {
                 lockNow(); touch()
-            } else {
-                touch()
             }
             return
         }
+        // M-13: the idle lock below needs a vault; without one there is nothing to lock — but the phrase
+        // ceiling above must still apply during the first onboarding, when no vault exists yet.
+        if (!vaultPresent) return
         if (now - lastInteraction >= idleLockMinutes * 60_000L) { lockNow(); touch() }
     }
 
@@ -712,7 +844,17 @@ class AppController(
         // is over; a flag left raised here disabled background and inactivity locking forever after a cancelled
         // update. It is always safe to drop on resume: nothing legitimately keeps an external screen "in front"
         // while our own activity is resumed, and the launcher callbacks clear it themselves anyway.
+        // H-04 (audit 5.12.0): a STALE flag means the external screen was abandoned (Home / app switch) and the
+        // vault sat unlocked in the background past the ceiling — the watchdog is the first net, this is the
+        // second, in case its Job never fired (scope torn down, timer deferred). Dropping the flag is not enough
+        // here: the session must lock before any content renders, or the app reopens days later without a PIN.
+        // A fresh flag keeps the old behaviour: the in-progress flow (export/import/update) continues unlocked.
+        // With no vault yet there is no session to lock and lockNow() would discard an in-progress restore
+        // draft, so only a live unlocked session locks here.
+        val stalePicker = externalPicker &&
+            android.os.SystemClock.elapsedRealtime() - externalPickerSinceMs > externalPickerWatchdogMs
         externalPicker = false
+        if (stalePicker && vaultPresent && unlocked) lockNow()
     }
 
     fun discardDraft() { draft?.discard(); draft = null }
@@ -755,6 +897,8 @@ class AppController(
 
     fun beginQuiz() = launchOp {
         val d = draft ?: return@launchOp
+        // M-31: a locked-out quiz cannot be restarted until the delay expires.
+        if (d.quizLocked(android.os.SystemClock.elapsedRealtime())) { error = S.QUIZ_LOCKED; return@launchOp }
         d.quiz.forEach { it.wipe() }
         d.quiz = io { d.material!!.quiz() }
         go(Screen.Quiz)
@@ -764,17 +908,36 @@ class AppController(
         val d = draft ?: return
         d.account = d.material!!.account(AccountProfile.PRIMARY, 0)
         d.quiz.forEach { it.wipe() }; d.quiz = emptyList()
+        d.resetQuizFailures()
         go(Screen.Name)
     }
 
+    /** M-31: a wrong quiz answer restarts the quiz from the phrase screen and counts toward the lockout. */
+    fun quizFailed() {
+        val d = draft ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        d.recordQuizFailure(now)
+        val locked = d.quizLocked(now)
+        go(Screen.ShowPhrase)
+        // NB: go() clears error, so the message is set after it.
+        error = if (locked) S.QUIZ_LOCKED else S.QUIZ_WRONG
+    }
+
     /** Takes ownership of [input] and wipes it. */
-    fun submitRestore(kind: RestoreKind, input: CharArray) = launchOp {
-        val d = draft ?: return@launchOp
+    /**
+     * Takes ownership of [input] and wipes it, plus [passphrase]/[passphraseConfirm] when given.
+     * [passphrase] is only meaningful for [RestoreKind.PHRASE] (BIP-39 "25th word", M-30): when non-null
+     * the phrase is restored with that passphrase and sealed as the derived PRIMARY/0 keypair; when null
+     * the empty-passphrase derivation is unchanged. A passphrase is never stored or kept past this call.
+     */
+    fun submitRestore(kind: RestoreKind, input: CharArray, passphrase: CharArray? = null, passphraseConfirm: CharArray? = null) = launchOp {
         try {
+            val d = draft ?: return@launchOp
             d.material?.close()
             val restored = io {
                 val material = when (kind) {
-                    RestoreKind.PHRASE -> PendingMaterial.fromPhrase(input)
+                    RestoreKind.PHRASE -> if (passphrase != null) PendingMaterial.fromPhraseWithPassphrase(input, passphrase, passphraseConfirm)
+                        else PendingMaterial.fromPhrase(input)
                     RestoreKind.PRIVATE_KEY -> PendingMaterial.fromBase58PrivateKey(input)
                     RestoreKind.KEYPAIR_JSON -> PendingMaterial.fromKeypairJson(input)
                     RestoreKind.LWRP -> throw IllegalStateException("LWRP uses submitLwrp")
@@ -792,6 +955,8 @@ class AppController(
             go(Screen.Name)
         } finally {
             input.fill('\u0000')
+            passphrase?.fill('\u0000')
+            passphraseConfirm?.fill('\u0000')
         }
     }
 
@@ -832,7 +997,16 @@ class AppController(
         val info = try {
             io { provider.seal(ticket, d.material!!, d.account!!, d.name, newPin = d.newPin, enableBiometric = mode == AuthMode.PIN_AND_BIOMETRIC) }
         } catch (e: CustodyException) { io { provider.cancel(ticket) }; throw e }
+        // L-07: seal() swallows a biometric-enrolment failure, so the wallet is sealed but the user would
+        // believe biometrics are on. Verify the enrolment now (enabled + record written) and say so on the
+        // detail screen instead. No warning when biometrics were never attempted (no BioKeyStore / device
+        // without strong biometrics). Keystore/disk reads stay off the main thread.
+        val bioEnrolled = if (!bioCapable || !provider.hasBiometricStore()) true else io {
+            runCatching { provider.biometricEnabled() }.getOrDefault(false) &&
+                runCatching { provider.hasBiometricRecord(info.id) }.getOrDefault(false)
+        }
         finished(info)
+        if (!bioEnrolled) error = S.BIO_ENABLE_FAILED
     }
 
     private suspend fun sealWithVerification(v: PinVerification) {
@@ -941,7 +1115,10 @@ class AppController(
     }
 
     /**
-     * Biometric authentication is view-only. Every authorization purpose (including all signing) requires the PIN.
+     * Biometric authentication for unlock is view-only: every authorization purpose handled here
+     * (including all signing through [AuthPurpose]) requires the PIN. The single exception is
+     * Envio Relâmpago, which authorizes one capped (0.5 SOL) transfer to a pre-registered trusted
+     * address directly from a biometric prompt (see [authorizeLightningWithBiometric]).
      * A cancelled or refused biometric prompt leaves the lock screen unchanged.
      */
     fun submitBiometric(purpose: AuthPurpose?) {
@@ -994,6 +1171,30 @@ class AppController(
         else launchOp { io { provider.disableBiometricUnlock() }; refreshBiometric() }
     }
 
+    /**
+     * H-01: migrates a legacy PIN_ONLY vault to a per-use BIOMETRIC_STRONG KEK. Explicit user action
+     * only (Security Center button → PIN screen → one BiometricPrompt per wallet). The session proves
+     * the PIN; each prompt authorises one envelope's re-seal under the new KEK. Any cancellation or
+     * failure leaves the old vault exactly as it was — the new KEK is deleted and the migration can
+     * be retried at the next unlock.
+     */
+    private suspend fun migrateLegacyKek(s: UnlockedWallet): Boolean {
+        val ticket = io { provider.beginKekMigration(s) } ?: return false
+        var completed = false
+        try {
+            for (cipher in ticket.ciphers) {
+                if (cipher != null && !biometric(cipher, S.PROMPT_UPGRADE)) {
+                    error = S.BIO_CANCELLED
+                    return false
+                }
+            }
+            completed = io { provider.completeKekMigration(ticket, s) }
+            return completed
+        } finally {
+            if (!completed) io { provider.cancelKekMigration(ticket) }
+        }
+    }
+
     private suspend fun onUnlocked(s: UnlockedWallet, purpose: AuthPurpose?) {
         if (s.viaPin) manualLockFailClosed = false
         unlocked = true
@@ -1005,6 +1206,12 @@ class AppController(
             AuthPurpose.EnableBiometric -> {
                 try { io { provider.enableBiometricUnlock(s) } } finally { s.close() }
                 refresh(); tab = Tab.SETTINGS; go(Screen.Home)
+            }
+            AuthPurpose.MigrateKek -> {
+                val ok = try { migrateLegacyKek(s) } finally { s.close() }
+                refresh()
+                if (!ok) error = S.KEK_MIGRATE_FAILED
+                tab = Tab.SETTINGS; go(Screen.SecurityCenter)
             }
             null -> {
                 s.close()
@@ -1018,11 +1225,17 @@ class AppController(
             is AuthPurpose.RevealPhrase -> { closeOpened(); opened = OpenedSession(s); go(Screen.Reveal(purpose.walletId)) }
             is AuthPurpose.ExportLwrp -> { closeOpened(); opened = OpenedSession(s); go(Screen.Export(purpose.walletId)) }
             is AuthPurpose.DeleteWallet -> {
+                val address = s.info.address.toBase58()
                 try { io { provider.removeWallet(s) } } finally { s.close() }
-                // The wallet's local profile photo goes with it.
-                io { runCatching { prefs.profilePhotos.remove(purpose.walletId) } }
+                purgeDeletedWalletTraces(purpose.walletId, address)
                 // Security review: re-select so no balance/activity of the deleted wallet stays on screen.
                 closeOpened(); refresh(); chain.wallet()?.let { chain.select(it.id) }; go(Screen.Home)
+            }
+            is AuthPurpose.RemoveQuarantined -> {
+                val address = wallets.firstOrNull { it.id == purpose.walletId }?.address?.toBase58()
+                try { io { provider.removeQuarantined(s, purpose.walletId) } } finally { s.close() }
+                purgeDeletedWalletTraces(purpose.walletId, address)
+                refresh(); go(Screen.Home)
             }
             is AuthPurpose.LoosenPolicy -> {
                 s.close()
@@ -1138,7 +1351,7 @@ class AppController(
         val bytes = try { io { s.exportLwrp(password) } } catch (e: RecoveryException) { password.fill('\u0000'); throw e }
         clearExport()
         pendingExport = bytes to password
-        val fileName = "lock-wallet-" + s.info.name.filter { it.isLetterOrDigit() }.take(20).ifEmpty { "carteira" } + ".lwrp"
+        val fileName = lwrpExportFileName()
         externalPicker = true
         try {
             launchPicker(fileName)
@@ -1181,7 +1394,37 @@ class AppController(
         io { provider.rename(id, name) }
         refresh()
     }
-    fun removeQuarantined(id: String) = launchOp { io { provider.removeQuarantined(id) }; refresh(); go(Screen.Home) }
+    fun removeQuarantined(id: String) {
+        // M-08: while an active wallet exists, deleting a quarantined entry needs a live PIN session
+        // (any active wallet vouches for the vault PIN) — route through the Authorize screen. Only
+        // when no active wallet is left is the removal direct: there is nothing to prove against,
+        // and the entry would otherwise be undeletable.
+        if (wallets.any { it.state == WalletState.ACTIVE }) { go(Screen.Authorize(AuthPurpose.RemoveQuarantined(id))); return }
+        launchOp { io { provider.removeQuarantined(null, id) }; purgeDeletedWalletTraces(id, null); refresh(); go(Screen.Home) }
+    }
+
+    /**
+     * M-09: removes the traces a deleted wallet leaves outside custody — its profile photo, its
+     * transaction journal records (signed transactions, counterparties, amounts), its verified-backup
+     * mark — and, when no active wallet is left, the app-wide residue that belonged to the vault:
+     * the Lightning policy (trusted recipients + cooldown anchor), the recipient history and the
+     * selected-wallet pointer. Deliberately kept: the address book and the SendPolicy spend ledger —
+     * both are the user's own protections, not per-wallet data, and clearing them would weaken the
+     * remaining wallets' limits. Best effort throughout: the wallet is already deleted at this point.
+     */
+    private suspend fun purgeDeletedWalletTraces(walletId: String, addressBase58: String?) {
+        io { runCatching { prefs.profilePhotos.remove(walletId) } }
+        if (addressBase58 != null) io { runCatching { chain.forgetWallet(addressBase58) } }
+        io { runCatching { prefs.backedUp = prefs.backedUp - walletId } }
+        // The controller's cached wallet list is stale here (refresh() has not run yet), so the
+        // "last wallet" check reads the provider's live registry.
+        val noActiveLeft = io { runCatching { provider.wallets().none { it.state == WalletState.ACTIVE } }.getOrDefault(false) }
+        if (noActiveLeft) {
+            io { runCatching { chain.lightningPolicy.clear() } }
+            io { runCatching { prefs.recipients = emptySet() } }
+            io { runCatching { prefs.selectedWallet = null } }
+        }
+    }
 
     companion object {
         /** V-05 EXTU: how long a raised externalPicker flag is honoured while the app stays in the foreground
@@ -1204,5 +1447,14 @@ class AppController(
         /** Tests shrink the unconditional ceiling instead of waiting three minutes. */
         @androidx.annotation.VisibleForTesting
         @Volatile internal var authPromptMaxMs = AUTH_PROMPT_MAX_MS
+
+        /**
+         * H-04 (audit 5.12.0): the ceiling for a raised `externalPicker` flag, shared by its watchdog and by
+         * the stale-flag check in [onResume]. Same value as [EXTERNAL_PICKER_STALE_MS] in production; tests
+         * shrink it instead of waiting three minutes. [checkIdle] keeps the const because it takes a fake
+         * `now` in tests.
+         */
+        @androidx.annotation.VisibleForTesting
+        @Volatile internal var externalPickerWatchdogMs = EXTERNAL_PICKER_STALE_MS
     }
 }

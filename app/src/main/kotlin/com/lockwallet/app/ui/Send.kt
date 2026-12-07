@@ -59,9 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockwallet.app.AppController
+import com.lockwallet.app.safeTokenDisplayName
 import com.lockwallet.core.solana.Amounts
+import com.lockwallet.core.solana.analyzer.Op
 import com.lockwallet.core.solana.tx.TransactionState
+import com.lockwallet.data.rpc.PrepBlocker
+import com.lockwallet.data.rpc.TxIntent
 import com.lockwallet.data.rpc.TxKind
+import com.lockwallet.data.rpc.reconcileIntentWithOps
 
 // ======================================================================= send SOL
 
@@ -187,6 +192,16 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
 internal fun contactChipLabel(name: String, address: String): String =
     name.take(13) + " · " + shortAddress(address)
 
+/** M-47: the address field only ever displays a valid Solana address. Clipboard content that is not a
+ *  canonical Base58 32-byte address (e.g. a recovery phrase or private key pasted by mistake) is never
+ *  shown in clear text. The paste itself goes through [Platform.pasteSecret], so the clipboard is wiped
+ *  whether or not the content was a valid address. Returns the canonical address, or null. */
+internal fun validPastedAddress(raw: String?): String? {
+    val clean = raw?.filterNot(Char::isWhitespace) ?: return null
+    // fromBase58OrNull is strict: exactly 32 bytes and re-encodes to the identical string.
+    return com.lockwallet.core.solana.SolanaPublicKey.fromBase58OrNull(clean)?.toBase58()
+}
+
 @Composable
 fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço Solana", onScan: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
@@ -215,7 +230,15 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
                             Icon(Ic.CLOSE, C.dim, 14.dp)
                         }
                     } else {
-                        Chip("Colar", icon = Ic.PASTE) { p.paste()?.let { onChange(it.trim().take(64)) } }
+                        // M-47: paste via the read-and-wipe secret path and only ever display a valid
+                        // address. Anything else (phrase, private key, stray text) is never shown in
+                        // clear text; the clipboard is wiped either way and the user gets BAD_ADDRESS.
+                        Chip("Colar", icon = Ic.PASTE) {
+                            val pasted = p.pasteSecret()
+                            val address = validPastedAddress(pasted)
+                            if (address != null) onChange(address)
+                            else if (!pasted.isNullOrBlank()) c.error = S.BAD_ADDRESS
+                        }
                     }
                     Box(Modifier.size(34.dp).surface(CircleShape, hi = true).pressable { c.requestCamera(onScan) }.testTag("scan-qr"), contentAlignment = Alignment.Center) { Icon(Ic.SCAN, size = 18.dp) }
                 }
@@ -362,11 +385,66 @@ fun AmountEntry(
 
 // ======================================================================= review (Transaction Security Analyzer)
 
+/**
+ * M-22: hero values derived from the decoded ops (the bytes that will be signed), used only when
+ * the ops diverge from the reviewed intent. Returns (amountUnits, decimals, counterpartyBase58);
+ * the counterparty is null when the ops do not identify it (token transfer without CreateAta: the
+ * dest is an ATA whose owner is not encoded in the op). Null overall = not derivable for this kind.
+ */
+private fun opsDerivedHero(intent: TxIntent, ops: List<Op>): Triple<Long?, Int?, String?>? {
+    val valueOps = ops.filterNot { it is Op.ComputeUnitLimit || it is Op.ComputeUnitPrice }
+    return when (intent.kind) {
+        TxKind.SEND_SOL -> {
+            val t = valueOps.filterIsInstance<Op.SolTransfer>().singleOrNull() ?: return null
+            Triple(t.lamports, 9, t.to.toBase58())
+        }
+        TxKind.SEND_TOKEN -> {
+            val t = valueOps.filterIsInstance<Op.TokenTransfer>().singleOrNull() ?: return null
+            val owner = valueOps.filterIsInstance<Op.CreateAta>().singleOrNull()?.owner?.toBase58()
+            Triple(t.amount, t.decimals, owner)
+        }
+        else -> null
+    }
+}
+
 @Composable
 fun Review(c: AppController) {
     val pt = c.chain.prepared
     val info = c.chain.review
     if (pt == null || info == null) { Screen("Revisão", onBack = { c.home() }) { Body("Nada para revisar.") }; return }
+    ReviewTx(c, pt, info, onSign = { c.chain.authorize() }, onCancel = { c.chain.cancelReview() }, onReviewAgain = { c.chain.reviewAgain() })
+}
+
+/** M-24: Envio Relâmpago review — the same evidence as [Review] (decoded ops, simulation,
+ *  binding hash, analyzer warnings). Confirming here still requires biometrics/PIN afterwards. */
+@Composable
+fun LightningReview(c: AppController) {
+    val pt = c.chain.lightningPrepared
+    val info = c.chain.lightningReview
+    if (pt == null || info == null) { Screen("Revisão", onBack = { c.home() }) { Body("Nada para revisar.") }; return }
+    ReviewTx(c, pt, info, signLabel = "Confirmar",
+        onSign = { c.chain.authorizeLightning() }, onCancel = { c.chain.cancelLightningReview() }, onReviewAgain = { c.chain.reviewLightningAgain() })
+}
+
+@Composable
+private fun ReviewTx(
+    c: AppController,
+    pt: com.lockwallet.data.rpc.PreparedTx,
+    info: com.lockwallet.app.ReviewInfo,
+    signLabel: String = "Assinar",
+    onSign: () -> Unit,
+    onCancel: () -> Unit,
+    onReviewAgain: () -> Unit,
+) {
+    // M-22: reconcile the reviewed intent against the decoded bytes. prepare() already refuses a
+    // mismatch (non-signable), but a prepared transaction swapped in memory afterwards must still
+    // never be displayed as the original intent: the hero below then shows the bytes, and signing
+    // is refused again in authorize()/authorizeLightning()/signAndSubmit()/signLightningAndSubmit().
+    val mismatch = remember(pt) { reconcileIntentWithOps(pt.intent, pt.analysis.ops) }
+    val hero = if (mismatch.isNotEmpty()) opsDerivedHero(pt.intent, pt.analysis.ops) else null
+    val heroAmountUnits = hero?.first ?: pt.intent.amountUnits
+    val heroDecimals = hero?.second ?: pt.intent.decimals
+    val heroCounterparty = hero?.third ?: pt.intent.counterparty
     // A typed tail (new address, Ajustes > Segurança) replaces the tick box: it proves the address was read.
     var ack by remember(pt) { mutableStateOf(info.ackText == null || info.confirmSuffix != null) }
     var typedTail by remember(pt) { mutableStateOf("") }
@@ -376,41 +454,43 @@ fun Review(c: AppController) {
     val v = valuation(c)
     val blocks = pt.blockers.map { TxText.blocker(it) } + pt.analysis.blockers.map { TxText.finding(it) }
     val warns = pt.analysis.warnings.map { TxText.finding(it) } + info.warnings
-    Screen(info.title, onBack = { c.chain.cancelReview() }, help = Help.ANALYZER, imeAware = true, bottom = {
-        c.chain.notice?.let { ErrorText(it); Secondary("Revisar de novo") { c.chain.reviewAgain() } }
+    Screen(info.title, onBack = { onCancel() }, help = Help.ANALYZER, imeAware = true, bottom = {
+        c.chain.notice?.let { ErrorText(it); Secondary("Revisar de novo") { onReviewAgain() } }
         ErrorText(c.error)
         if (c.busy) Busy() else {
-            if (pt.signable) Primary("Assinar", enabled = ack && tailOk, icon = Ic.LOCK, tag = "sign") { c.chain.authorize() }
-            Secondary("Cancelar") { c.chain.cancelReview() }
+            if (pt.signable) Primary(signLabel, enabled = ack && tailOk, icon = Ic.LOCK, tag = "sign") { onSign() }
+            Secondary("Cancelar") { onCancel() }
         }
     }) {
+        // M-22: a mismatch is a refusal, not a warning — the button below is already disabled
+        // (non-signable), and this notice says why instead of letting the hero assert the intent.
+        if (mismatch.isNotEmpty()) Notice(TxText.blocker(PrepBlocker.INTENT_MISMATCH), Ic.X_CIRCLE, strong = true)
         // Hero: what moves.
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val icon = when (pt.intent.kind) { TxKind.SEND_SOL, TxKind.SEND_TOKEN -> Ic.SEND; TxKind.STAKE_CREATE -> Ic.STAKE; else -> Ic.BOLT }
             if (pt.intent.kind == TxKind.SEND_SOL) SolLogo(56.dp, Modifier.shared("logo-sol")) else
                 Box(Modifier.size(56.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(icon, C.text, 26.dp) }
-            val amt = pt.intent.amountUnits?.let { u -> pt.intent.decimals?.let { d -> Fmt.units(u, d) } }
+            val amt = heroAmountUnits?.let { u -> heroDecimals?.let { d -> Fmt.units(u, d) } }
             val mint = pt.intent.mint
             val nativeSol = mint == null
             val symbol = mint?.let { c.chain.tokenSymbols[it] }
-            val safeSymbol = symbol?.takeIf {
-                it.length in 1..12 && it.all { ch -> ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch in "._-" } &&
-                    it.uppercase() !in setOf("SOL", "USDC", "USDT")
-            }
+            // M-27: the same sanitisation as tokenName — a spoofed "SOL"/"USDC"/"USDT" never renders here.
+            val safeSymbol = symbol?.let { safeTokenDisplayName(it) }
             val unit = if (nativeSol) "SOL" else safeSymbol ?: "Token"
             if (amt != null) {
                 // Big amounts shrink to one line and switch to compact notation; the exact value is always shown below.
-                val shown = pt.intent.amountUnits?.let { u -> pt.intent.decimals?.let { d -> Compact.reviewUnits(u, d, Compact.enabled) } } ?: amt
+                val shown = heroAmountUnits?.let { u -> heroDecimals?.let { d -> Compact.reviewUnits(u, d, Compact.enabled) } } ?: amt
                 FitText("$shown $unit".trim(), C.text, 40.sp, FontWeight.Black, Modifier.fillMaxWidth().testTag("review-amount")
                     .semantics { contentDescription = "Valor exato: $amt $unit" })
                 if (shown != amt) Text("Exato: $amt $unit", color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.testTag("review-amount-exact"))
             }
-            if (nativeSol && amt != null && v.price != null) Text(formatFiat(Amounts.toDecimal(pt.intent.amountUnits!!, 9).multiply(v.price), v.fiat!!), color = C.dim, fontSize = 15.sp)
+            if (nativeSol && amt != null && v.price != null) Text(formatFiat(Amounts.toDecimal(heroAmountUnits!!, 9).multiply(v.price), v.fiat!!), color = C.dim, fontSize = 15.sp)
             if (mint != null) Mono("Mint: ${groupedAddress(mint)}", C.dim, 11)
             // The one-line summary repeats the amount and a short recipient; only show it when the hero has no amount.
             if (amt == null) Text(pt.intent.summary, color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
-        pt.intent.counterparty?.let { cp ->
+        // M-22: on mismatch the counterparty shown is the one decoded from the bytes.
+        heroCounterparty?.let { cp ->
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label(if (pt.intent.kind == TxKind.STAKE_CREATE) "Validador" else "Para", modifier = Modifier.weight(1f))
@@ -468,7 +548,10 @@ fun Review(c: AppController) {
         }
         AnimatedVisibility(tech, enter = expandVertically(Motion.snappy()) + fadeIn(Motion.fadeIn()), exit = shrinkVertically(Motion.snappy())) {
             Card {
-                Mono("Hash: " + pt.messageHash.joinToString("") { "%02x".format(it) }.take(32) + "…", C.dim, 12)
+                // L-32: the full 64-hex binding hash. Truncating it to 16 bytes made the one human check of
+                // "what was shown is what will be signed" unverifiable; the custody layer still compares the
+                // complete hash before signing. Mono wraps, so the full hash renders on two lines.
+                Mono("Hash: " + pt.messageHash.joinToString("") { "%02x".format(it) }, C.dim, 12)
                 Mono("Validade até o bloco ${pt.lastValidBlockHeight}", C.dim, 12)
                 Mono("Programas: " + (pt.analysis.message?.instructions?.map { TxText.short(pt.analysis.message!!.accountKeys[it.programIndex]) }?.distinct()?.joinToString() ?: "—"), C.dim, 12)
                 sim?.logs?.takeLast(10)?.forEach { Mono(it.take(160), C.dim, 11) }
@@ -692,7 +775,7 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                 Mono(groupedAddress(address), C.text, 12, Modifier.fillMaxWidth())
             }
             Secondary("Copiar endereço confidencial", icon = Ic.COPY, tag = "privacy-copy-address") {
-                p.copyAddress(address)
+                p.copySensitiveAddress(address)
             }
         }
 

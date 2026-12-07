@@ -25,8 +25,10 @@ import java.security.MessageDigest
  *    restarting the app cannot bypass or shorten the cooldown.
  *  - Priority multiplier (`2x`, `3x`, `4x`, `5x`) is scoped strictly to Envio Relâmpago and never
  *    shared with or read by Traditional Send.
- *  - Devices without usable biometrics use PIN-only confirmation with an enforced hard cap of
- *    `0.5 SOL` (`PIN_ONLY_MAX_LAMPORTS = 500_000_000L`) per transfer.
+ *  - Every Envio Relâmpago transfer is capped at `0.5 SOL` (`MAX_LAMPORTS_PER_TRANSFER =
+ *    500_000_000L`) per transfer, in both modes (M-14: the cap used to apply only when
+ *    biometrics were unavailable). Devices without usable biometrics additionally require PIN
+ *    confirmation on every transfer.
  */
 class LightningPolicy(
     private val file: File,
@@ -177,6 +179,16 @@ class LightningPolicy(
         save(s.copy(addresses = s.addresses.filterNot { it.address == address }))
     }
 
+    /**
+     * M-09: wipes the whole policy store (trusted recipients, multiplier, cooldown anchor) when the
+     * last wallet is deleted from the device. Never called for a single-wallet deletion while other
+     * wallets remain: the policy is app-wide, not per-wallet.
+     */
+    fun clear() = synchronized(lock) {
+        runCatching { File(file.parentFile, file.name + ".tmp").delete() }
+        runCatching { file.delete() }
+    }
+
     private fun load(): Snapshot {
         if (!file.exists()) {
             return Snapshot(emptyList(), LightningMultiplier.X2, null, tampered = false)
@@ -260,14 +272,19 @@ class LightningPolicy(
         }
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
+        runCatching { tmp.delete() } // M-10: drop a stale temp file from an interrupted save
         FileOutputStream(tmp).use { out ->
             out.write(bytes)
             out.fd.sync()
         }
+        // M-10: a failed move used to abandon the temp file (a full copy of the policy) on disk.
         try {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
         }
     }
 
@@ -275,7 +292,7 @@ class LightningPolicy(
 
     companion object {
         const val COOLDOWN_MS = 60L * 60L * 1000L // 1 hour mandatory interval
-        const val PIN_ONLY_MAX_LAMPORTS = 500_000_000L // 0.5 SOL hard cap when biometrics unavailable
+        const val MAX_LAMPORTS_PER_TRANSFER = 500_000_000L // 0.5 SOL hard cap on every Envio Relâmpago transfer (M-14)
         const val MAX_ADDRESSES = 50
         const val MAX_LABEL = 32
         private const val MAGIC = "LWLP1\n"

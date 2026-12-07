@@ -383,14 +383,14 @@ fun LightningSendScreen(c: AppController) {
     }
 
     val parsedLamports = com.lockwallet.app.UserAmount.solOrNull(amount)
-    val pinOnlyLimit = LightningPolicy.PIN_ONLY_MAX_LAMPORTS
-    val exceedsPinCap = !bioReady && parsedLamports != null && parsedLamports > pinOnlyLimit
+    val lightningCap = LightningPolicy.MAX_LAMPORTS_PER_TRANSFER
+    val exceedsCap = parsedLamports != null && parsedLamports > lightningCap
     val decEx = if (I18n.lang.usesCommaDecimal) "0,25" else "0.25"
     val amountWarning = when {
         amount.isBlank() -> null
         com.lockwallet.app.UserAmount.ambiguous(amount) -> S.AMBIGUOUS_AMOUNT
         parsedLamports == null -> tr("Invalid amount (e.g. $decEx).", "金额无效（如 $decEx）。", "अमान्य राशि (उदा. $decEx)।", "Monto inválido (ej.: $decEx).", "مبلغ غير صالح (مثال: $decEx).", "Montant invalide (ex. $decEx).", "অবৈধ পরিমাণ (যেমন $decEx)।", "Valor inválido (ex.: $decEx).", "Jumlah tidak valid (mis. $decEx).", "غلط رقم (مثلاً $decEx)۔")
-        exceedsPinCap -> tr("Without biometrics, limit per transfer is 0.5 SOL.", "未启用生物识别时单笔上限为 0.5 SOL。", "बिना बायोमेट्रिक सीमा 0.5 SOL है।", "Sin biometría, el límite por envío es 0,5 SOL.", "بدون بصمة الحد الأقصى 0.5 SOL لكل إرسال.", "Sans biométrie, limite de 0,5 SOL par envoi.", "বায়োমেট্রিক ছাড়া প্রতি প্রেরণের সীমা 0.5 SOL।", "Sem biometria, o limite por envio é 0,5 SOL.", "Tanpa biometrik, batas per kirim adalah 0,5 SOL.", "بائیومیٹرک کے بغیر فی منتقلی حد 0.5 SOL ہے۔")
+        exceedsCap -> tr("Limit per transfer is 0.5 SOL.", "单笔上限为 0.5 SOL。", "प्रति ट्रांसफ़र सीमा 0.5 SOL है।", "El límite por envío es 0,5 SOL.", "الحد الأقصى 0.5 SOL لكل إرسال.", "Limite de 0,5 SOL par envoi.", "প্রতি প্রেরণের সীমা 0.5 SOL।", "O limite por envio é 0,5 SOL.", "Batas per kirim adalah 0,5 SOL.", "فی منتقلی حد 0.5 SOL ہے۔")
         avail != null && parsedLamports > avail -> tr("Exceeds available balance.", "超过可用余额。", "उपलब्ध शेष से अधिक।", "Supera el saldo disponible.", "يتجاوز الرصيد المتاح.", "Dépasse le solde disponible.", "উপলব্ধ ব্যালেন্সের বেশি।", "Acima do saldo disponível.", "Melebihi saldo tersedia.", "دستیاب بیلنس سے زیادہ ہے۔")
         else -> null
     }
@@ -401,7 +401,7 @@ fun LightningSendScreen(c: AppController) {
     val feeLamports = activeBudget?.totalFeeLamports
 
     val quickFractions: List<Pair<String, () -> Unit>> = if (avail != null && avail > 10_000L && !c.hideBalance) {
-        val cap = if (bioReady) avail else minOf(avail, pinOnlyLimit)
+        val cap = minOf(avail, lightningCap)
         listOf(100_000_000L, 250_000_000L, 500_000_000L)
             .filter { it <= cap }
             .map { lam ->
@@ -411,12 +411,23 @@ fun LightningSendScreen(c: AppController) {
     } else emptyList()
 
     val selectedEntry = addresses.firstOrNull { it.address == selectedAddress }
+    // H-08: the typed tail / acknowledgement for the destination defences. Keyed on the selected
+    // destination so switching recipient resets the confirmation.
+    var typedTail by remember(selectedAddress) { mutableStateOf("") }
+    var ack by remember(selectedAddress) { mutableStateOf(false) }
+    val destChecksForSelected = c.chain.lightningDestChecksAddress == selectedAddress
+    val destWarnings = if (destChecksForSelected) c.chain.lightningDestWarnings else emptyList()
+    val destAck = if (destChecksForSelected) c.chain.lightningDestAck else null
+    val destSuffix = if (destChecksForSelected) c.chain.lightningDestSuffix else null
+    val tailOk = destSuffix == null || typedTail == destSuffix
+    val ackOk = destAck == null || ack
     val canConfirm = !tampered &&
         selectedEntry != null &&
         parsedLamports != null &&
         parsedLamports > 0L &&
-        !exceedsPinCap &&
+        !exceedsCap &&
         feeLamports != null &&
+        tailOk && ackOk &&
         !c.busy
 
     Screen(
@@ -438,11 +449,9 @@ fun LightningSendScreen(c: AppController) {
                     c.openLightningSettings()
                 }
             } else {
-                val confirmTxt = if (bioReady) {
-                    tr("Confirm with biometrics", "通过生物识别确认发送", "बायोमेट्रिक से पुष्टि करें", "Confirmar con biometría", "تأكيد بالبصمة الحيوية", "Confirmer par biométrie", "বায়োমেট্রিকে নিশ্চিত করুন", "Confirmar com biometria", "Konfirmasi dengan biometrik", "بائیومیٹرک سے تصدیق کریں")
-                } else {
-                    tr("Confirm with PIN (max 0.5 SOL)", "使用 PIN 确认（上限 0.5 SOL）", "PIN से पुष्टि करें (अधिकतम 0.5 SOL)", "Confirmar con PIN (máx. 0,5 SOL)", "تأكيد برمز PIN (الحد 0.5 SOL)", "Confirmer avec PIN (max 0,5 SOL)", "PIN দিয়ে নিশ্চিত করুন (সর্বোচ্চ 0.5 SOL)", "Confirmar com PIN (máx. 0,5 SOL)", "Konfirmasi dengan PIN (maks 0,5 SOL)", "PIN سے تصدیق کریں (زیادہ سے زیادہ 0.5 SOL)")
-                }
+                // M-24: preparing shows the Lightning Review screen first; biometrics/PIN
+                // confirm the transfer only after the review.
+                val confirmTxt = tr("Review transfer", "查看转账", "ट्रांसफ़र देखें", "Revisar envío", "مراجعة التحويل", "Vérifier le transfert", "ট্রান্সফার দেখুন", "Revisar envio", "Tinjau transfer", "منتقلی کا جائزہ لیں")
                 Primary(
                     confirmTxt,
                     enabled = canConfirm,
@@ -450,7 +459,7 @@ fun LightningSendScreen(c: AppController) {
                     tag = "lightning-send-confirm",
                 ) {
                     selectedEntry?.let { entry ->
-                        c.chain.sendLightningSol(entry.address, amount, multiplier)
+                        c.chain.sendLightningSol(entry.address, amount, multiplier, typedTail = typedTail, acked = ack)
                     }
                 }
             }
@@ -595,6 +604,26 @@ fun LightningSendScreen(c: AppController) {
                 }
                 GroupedAddressLines(entry.address)
             }
+        }
+
+        // H-08: destination defences, same as the Review screen of a normal send — lookalike warning,
+        // new-destination acknowledgement and the typed tail. Shown only for the checks computed for
+        // the currently selected destination; the confirm button stays disabled until they are satisfied.
+        if (destChecksForSelected && (destWarnings.isNotEmpty() || destAck != null || destSuffix != null)) {
+            destWarnings.forEach { Notice(it, Ic.WARN, strong = true) }
+            if (destSuffix != null) {
+                Card {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Label("Endereço novo: digite os 4 últimos caracteres", modifier = Modifier.weight(1f))
+                        HelpIcon(Help.CONFIRM_NEW, 16.dp)
+                    }
+                    Field(typedTail, { typedTail = it.filterNot(Char::isWhitespace).take(4) }, "Últimos 4 caracteres", tag = "lightning-confirm-tail", mono = true,
+                        keyboard = KeyboardType.Ascii)
+                    if (typedTail.length == 4 && !tailOk) Text("Não confere. Leia o fim do endereço acima.", color = C.down, fontSize = 13.sp)
+                }
+            }
+            if (destAck != null && destSuffix == null) AckRow(destAck, ack, "lightning-ack") { ack = it }
+            if (!tailOk || !ackOk) Notice("Confirme o destino antes de autorizar.", Ic.LOCK, strong = true)
         }
 
         AmountEntry(

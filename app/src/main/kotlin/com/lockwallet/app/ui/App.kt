@@ -32,6 +32,12 @@ class Platform(
     val openDocument: (onBytes: (ByteArray?) -> Unit) -> Unit,
     val createDocument: (fileName: String) -> Unit,
     val copyAddress: (String) -> Unit,
+    /**
+     * Copy a confidential (shielded) address: the clip is marked sensitive
+     * (`ClipDescription.EXTRA_IS_SENSITIVE`, M-46) so the system and keyboards treat it as
+     * secret material. Defaults to [copyAddress] (tests / public-address callers).
+     */
+    val copySensitiveAddress: (String) -> Unit = copyAddress,
     val openUrl: (String) -> Unit = {},
     val paste: () -> String? = { null },
     /** Paste a secret (recovery phrase/key): returns the text and wipes the clipboard. */
@@ -63,7 +69,7 @@ fun Modifier.shared(key: String): Modifier {
 /** Navigation depth: forward = slide in from the right, back = from the left. */
 private fun depth(s: Screen): Int = when (s) {
     Screen.Home, Screen.Lock -> 0
-    Screen.Review, Screen.Quiz, Screen.Name, Screen.ShowPhrase -> 3
+    Screen.Review, Screen.LightningReview, Screen.Quiz, Screen.Name, Screen.ShowPhrase -> 3
     is Screen.TxStatus, Screen.PinCreate, Screen.BioChoice -> 4
     is Screen.Authorize -> 5
     Screen.Warning, is Screen.RestoreInput, Screen.Length -> 2
@@ -82,9 +88,11 @@ fun App(c: AppController, p: Platform) {
         if (!c.foreground || !c.unlocked) return@LaunchedEffect
         while (isActive) { c.chain.safely { c.chain.reconcileTick() }; delay(2_500) }
     }
-    // Inactivity lock: checked every few seconds while an unlocked wallet is on screen.
-    LaunchedEffect(c.foreground, c.unlocked) {
-        if (!c.foreground || !c.unlocked) return@LaunchedEffect
+    // Inactivity lock: checked every few seconds while the app is in the foreground. M-13: the loop must
+    // also run before any vault exists (first onboarding), so the phrase ceiling in checkIdle applies
+    // there too; checkIdle itself returns early on the lock screen and on non-phrase screens without a vault.
+    LaunchedEffect(c.foreground) {
+        if (!c.foreground) return@LaunchedEffect
         c.touch()
         while (isActive) { delay(5_000); c.checkIdle() }
     }
@@ -154,6 +162,7 @@ private fun ScreenContent(c: AppController, p: Platform, screen: Screen) {
         is Screen.Send -> if (s.tokenAccount == null) SendSol(c, p) else SendToken(c, p, s.tokenAccount)
         Screen.LightningSend -> LightningSendScreen(c)
         Screen.Review -> Review(c)
+        Screen.LightningReview -> LightningReview(c)
         Screen.Privacy -> PrivacyScreen(c, p)
         is Screen.TxStatus -> TxStatus(c, p, s.signature)
         Screen.Network -> NetworkScreen(c)

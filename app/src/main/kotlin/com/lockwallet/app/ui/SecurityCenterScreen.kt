@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockwallet.app.AppController
+import com.lockwallet.app.AuthPurpose
 import com.lockwallet.app.Screen
 import com.lockwallet.app.ui.foundation.FlatGroup
 import com.lockwallet.app.ui.foundation.LwMotion
@@ -116,6 +117,12 @@ fun SecurityCenter(c: AppController) {
                 ),
                 Ic.WARN, strong = true,
             )
+            // H-01: explicit, consent-gated migration to a per-use biometric KEK. Offered only when the
+            // vault can migrate right now (all envelopes v2, no upgrade pending) and this device has
+            // enrolled strong biometrics; otherwise the backup/reinstall path above is the only option.
+            if (c.kekMigrationAvailable && c.bioCapable) {
+                Primary(S.KEK_MIGRATE_CTA) { c.go(Screen.Authorize(AuthPurpose.MigrateKek)) }
+            }
         }
         val attention = checks.filter { it.status == CheckStatus.RISK || it.status == CheckStatus.WARN }
             .sortedBy { if (it.status == CheckStatus.RISK) 0 else 1 }

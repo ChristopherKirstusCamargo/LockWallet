@@ -157,14 +157,17 @@ fun ShowPhrase(c: AppController) {
     val m = c.draft?.material ?: return
     val words = remember(m) { m.words() }
     DisposableEffect(words) { onDispose { words.forEach { it.fill('\u0000') } } }
+    // M-31: the "I wrote it down" button stays disabled until the words were actually revealed —
+    // the old button was always enabled, so the quiz could start without the phrase ever being shown.
+    var revealed by remember { mutableStateOf(false) }
     StepScaffold(
         S.PHRASE_TITLE,
         tr("Write the words on paper, in this order.", "按顺序把单词抄写在纸上。", "शब्दों को इसी क्रम में कागज़ पर लिखें।", "Anota las palabras en papel, en este orden.", "دوّن الكلمات على الورق بهذا الترتيب.", "Notez les mots sur papier, dans cet ordre.", "শব্দগুলো এই ক্রমে কাগজে লিখুন।", "Anote as palavras no papel, nesta ordem.", "Tulis kata-kata di kertas, sesuai urutan.", "الفاظ اسی ترتیب سے کاغذ پر لکھیں۔"),
         onBack = { c.go(Screen.Warning) }, step = 2, help = Help.PHRASE,
-        bottom = { if (c.busy) Busy() else Primary(S.PHRASE_WROTE, tag = "phrase-wrote") { c.beginQuiz() } },
+        bottom = { if (c.busy) Busy() else Primary(S.PHRASE_WROTE, enabled = revealed, tag = "phrase-wrote") { c.beginQuiz() } },
     ) {
         ErrorText(c.error)
-        PhraseGrid(words)
+        PhraseGrid(words, onRevealed = { revealed = true })
     }
 }
 
@@ -189,10 +192,10 @@ fun Quiz(c: AppController) {
                 FlatGroup {
                     q.options.forEachIndexed { i, opt ->
                         if (i > 0) RowHairline(16.dp)
-                        // Wrong answer: back to the phrase, quiz restarts (unchanged safeguard).
+                        // Wrong answer: back to the phrase, quiz restarts (M-31: counts toward the lockout).
                         Row(Modifier.fillMaxWidth().pressable {
                             if (m.isWordAt(q.position, opt)) { h.value(Haptic.CONFIRM); if (st + 1 < d.quiz.size) step++ else c.quizPassed() }
-                            else { step = 0; c.go(Screen.ShowPhrase); c.error = S.QUIZ_WRONG }
+                            else { step = 0; c.quizFailed() }
                         }.heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 12.dp).testTag("quiz-opt-$i"), verticalAlignment = Alignment.CenterVertically) {
                             SecretChars(opt, Modifier.weight(1f)); Spacer(Modifier.width(10.dp)); Icon(Ic.CHEVRON, C.dim, 16.dp)
                         }
@@ -265,7 +268,13 @@ private fun ThirdPartyImeNotice() {
 fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
     var text by remember { mutableStateOf("") }
     var file by remember { mutableStateOf<ByteArray?>(null) }
-    DisposableEffect(Unit) { onDispose { text = ""; file?.fill(0) } }
+    // M-30 (5.13.0): optional BIP-39 passphrase ("25th word"). Kept as UI state only; the CharArrays are
+    // handed to custody on submit and wiped there. Never trimmed: spaces are significant in a passphrase.
+    var hasPassphrase by remember { mutableStateOf(false) }
+    var passphrase by remember { mutableStateOf("") }
+    var passphraseConfirm by remember { mutableStateOf("") }
+    DisposableEffect(Unit) { onDispose { text = ""; file?.fill(0); passphrase = ""; passphraseConfirm = "" } }
+    var showPhrase by remember { mutableStateOf(false) }
     val (title, sub, help) = when (kind) {
         RestoreKind.PHRASE -> Triple("Digite sua frase de recuperação", "As palavras separadas por espaço, na ordem.", Help.PHRASE)
         RestoreKind.LWRP -> Triple("Recovery Package", "Escolha o arquivo .lwrp e digite a senha dele.", Help.LWRP)
@@ -273,7 +282,9 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         RestoreKind.KEYPAIR_JSON -> Triple("Arquivo keypair", "Escolha o arquivo .json com 64 números.", Help.KEYPAIR_JSON)
     }
     val valid = when (kind) {
-        RestoreKind.PHRASE -> phraseLooksComplete(text)
+        // With a declared passphrase both fields must be filled; equality is checked by custody on submit
+        // (mismatch surfaces as an error instead of silently deriving the wrong wallet).
+        RestoreKind.PHRASE -> phraseLooksComplete(text) && (!hasPassphrase || (passphrase.isNotEmpty() && passphraseConfirm.isNotEmpty()))
         RestoreKind.PRIVATE_KEY -> text.trim().length in 80..90
         RestoreKind.KEYPAIR_JSON -> file != null
         RestoreKind.LWRP -> file != null && text.isNotEmpty()
@@ -306,7 +317,16 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         if (c.busy) Busy() else Primary(S.CONTINUE, enabled = valid, tag = "restore-continue") {
             val chars = text.toCharArray(); text = ""
             when (kind) {
-                RestoreKind.PHRASE, RestoreKind.PRIVATE_KEY -> c.submitRestore(kind, chars)
+                RestoreKind.PHRASE -> {
+                    if (hasPassphrase) {
+                        val passChars = passphrase.toCharArray(); passphrase = ""
+                        val confirmChars = passphraseConfirm.toCharArray(); passphraseConfirm = ""
+                        c.submitRestore(kind, chars, passChars, confirmChars)
+                    } else {
+                        c.submitRestore(kind, chars)
+                    }
+                }
+                RestoreKind.PRIVATE_KEY -> c.submitRestore(kind, chars)
                 RestoreKind.KEYPAIR_JSON -> { val f = file!!; c.submitRestore(kind, CharArray(f.size) { (f[it].toInt() and 0xff).toChar() }); chars.fill('\u0000') }
                 RestoreKind.LWRP -> c.submitLwrp(file!!, chars)
             }
@@ -328,8 +348,11 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         when (kind) {
             RestoreKind.PHRASE -> {
                 Box {
-                    Field(text, { text = MnemonicPhraseInput.normalize(it).take(400) }, tr("Recovery phrase", "恢复助记词", "रिकवरी वाक्यांश", "Frase de recuperación", "عبارة الاسترداد", "Phrase de récupération", "রিকভারি ফ্রেজ", "Frase de recuperação", "Frasa pemulihan", "ریکوری فریز"), Modifier.height(190.dp), tag = "phrase-input", secret = true, minLines = 5)
-                    Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 12.dp)) { pasteChip() }
+                    Field(text, { text = MnemonicPhraseInput.normalize(it).take(400) }, tr("Recovery phrase", "恢复助记词", "रिकवरी वाक्यांश", "Frase de recuperación", "عبارة الاسترداد", "Phrase de récupération", "রিকভারি ফ্রেজ", "Frase de recuperação", "Frasa pemulihan", "ریکوری فریز"), Modifier.height(190.dp), tag = "phrase-input", secret = true, minLines = 5, secretVisible = showPhrase)
+                    Row(Modifier.align(Alignment.BottomEnd).padding(bottom = 12.dp)) {
+                        Chip(if (showPhrase) "Ocultar" else "Mostrar", Modifier.padding(end = 8.dp).testTag("phrase-visibility"), icon = if (showPhrase) Ic.EYE_OFF else Ic.EYE) { showPhrase = !showPhrase }
+                        pasteChip()
+                    }
                 }
                 val n = text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
                 // Word counter + the accepted lengths; the matched length lights up.
@@ -339,7 +362,19 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
                     Spacer(Modifier.weight(1f))
                     Text("12 · 15 · 18 · 21 · 24", color = C.dim, fontSize = 12.sp, maxLines = 1)
                 }
-                Notice(S.BIP39_PASSPHRASE_UNSUPPORTED, Ic.WARN, strong = true)
+                // M-30: explicit opt-in for a BIP-39 passphrase. Off keeps the previous warning (empty
+                // passphrase derivation, unchanged); on requires the passphrase typed twice.
+                ToggleRow(S.PASSPHRASE_HAS, hasPassphrase, Ic.KEY, tag = "passphrase-toggle") {
+                    hasPassphrase = it
+                    if (!it) { passphrase = ""; passphraseConfirm = "" }
+                }
+                if (hasPassphrase) {
+                    Field(passphrase, { passphrase = it.take(256) }, S.PASSPHRASE_LABEL, tag = "passphrase-input", secret = true)
+                    Field(passphraseConfirm, { passphraseConfirm = it.take(256) }, S.PASSPHRASE_CONFIRM_LABEL, tag = "passphrase-confirm-input", secret = true)
+                    Notice(S.PASSPHRASE_SINGLE_ACCOUNT, Ic.INFO)
+                } else {
+                    Notice(S.BIP39_PASSPHRASE_UNSUPPORTED, Ic.WARN, strong = true)
+                }
             }
             RestoreKind.PRIVATE_KEY -> Field(text, { text = it.trim().take(100) }, S.PRIVKEY_INPUT, secret = true, mono = true, trailing = { pasteChip() })
             RestoreKind.KEYPAIR_JSON, RestoreKind.LWRP -> {
@@ -517,8 +552,10 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> "Confirme para alterar a taxa Relâmpago"
         is com.lockwallet.app.AuthPurpose.LightningSign -> "Confirme o Envio Relâmpago com PIN"
         com.lockwallet.app.AuthPurpose.EnableBiometric -> "Confirme o PIN para ativar a digital"
+        com.lockwallet.app.AuthPurpose.MigrateKek -> "Confirme o PIN para migrar a proteção do cofre"
         is com.lockwallet.app.AuthPurpose.SetBioWindow -> "Confirme o PIN para aumentar o prazo"
         is com.lockwallet.app.AuthPurpose.DeleteWallet -> "Confirme o PIN para excluir a carteira"
+        is com.lockwallet.app.AuthPurpose.RemoveQuarantined -> "Confirme o PIN para remover a carteira em quarentena"
     }
     val biometricViewUnlock = c.canUseBiometric && purpose.biometricAllowed()
     val sub = when (purpose) {
@@ -529,7 +566,10 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
             else -> S.PIN_ENTER
         }
         is com.lockwallet.app.AuthPurpose.Sign -> c.chain.prepared?.intent?.summary
-        is com.lockwallet.app.AuthPurpose.LightningSign -> c.chain.lightningPrepared?.intent?.summary
+        is com.lockwallet.app.AuthPurpose.LightningSign -> c.chain.lightningPrepared?.intent?.summary?.let { s ->
+            // H-07: Lightning has no Review screen; the single-source warning must be visible here too.
+            c.chain.lightningVerifiedWarning?.let { "$s\n$it" } ?: s
+        }
         is com.lockwallet.app.AuthPurpose.PrivacyOpen -> "O saldo confidencial será sincronizado."
         is com.lockwallet.app.AuthPurpose.PrivacySign -> c.chain.privacyReview?.let { Fmt.sol(it.amountLamports) + " SOL · " + it.visibility }
         else -> S.PIN_ENTER
@@ -537,7 +577,7 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
     val back: (() -> Unit)? = when (purpose) {
         null -> null
         is com.lockwallet.app.AuthPurpose.Sign -> ({ c.go(Screen.Review) })
-        is com.lockwallet.app.AuthPurpose.LightningSign -> ({ c.go(Screen.LightningSend) })
+        is com.lockwallet.app.AuthPurpose.LightningSign -> ({ c.go(Screen.LightningReview) })
         is com.lockwallet.app.AuthPurpose.AddLightningAddress,
         is com.lockwallet.app.AuthPurpose.RenameLightningAddress,
         is com.lockwallet.app.AuthPurpose.RemoveLightningAddress,

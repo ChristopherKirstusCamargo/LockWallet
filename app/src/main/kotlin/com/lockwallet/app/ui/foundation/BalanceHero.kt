@@ -230,9 +230,14 @@ fun BalanceHero(
                     }
                 }
                 .semantics {
+                    // M-44: the accessible description must never reveal more than the visible
+                    // display. The exact value is only shown on long-press (and then only as
+                    // visible text in the secondary line); exposing it here would hand the exact
+                    // balance to any accessibility service on API < 34, where
+                    // setAccessibilityDataSensitive(YES) does not exist yet.
                     contentDescription = when (val v = state.value) {
                         HeroValue.Hidden -> labels.hidden
-                        is HeroValue.Shown -> labels.balancePrefix + (v.exact ?: v.text)
+                        is HeroValue.Shown -> labels.balancePrefix + v.text
                         else -> labels.balancePrefix + labels.unavailable
                     }
                     customActions = buildList {

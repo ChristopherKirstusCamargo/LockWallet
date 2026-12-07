@@ -292,7 +292,9 @@ private fun ValidatorRow(v: ValidatorInfo, selected: Boolean, onClick: () -> Uni
         Spacer(Modifier.width(12.dp))
         // Unlisted validators have no verified name: lead with the decision facts, the vote account as a small reference.
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text("comissão ${v.commission}% · ${Fmt.solWhole(v.activatedStake)} SOL", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            // M-51: show the effective commission (worst of commission% and commissionBps), as the
+            // curated block already does — the percent field alone can hide a 100% take.
+            Text("comissão ${Fmt.bps(Curated.effectiveBps(v))} · ${Fmt.solWhole(v.activatedStake)} SOL", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text("conta de voto " + TxText.short(v.vote), color = C.dim, fontSize = 12.sp, maxLines = 1, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
         }

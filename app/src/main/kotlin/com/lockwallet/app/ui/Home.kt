@@ -376,6 +376,20 @@ private fun HomeSecurityAttention(c: AppController) {
             ))
         }
         c.migrationWarning?.let { add(it) }
+        if (c.vaultKeySoftware) {
+            add(tr(
+                "This device has no hardware security chip: the vault key is protected by the Android Keystore in software only. See Security Center for details.",
+                "此设备没有硬件安全芯片：保险库密钥仅由 Android Keystore 以软件方式保护。详情请查看安全中心。",
+                "इस डिवाइस में कोई हार्डवेयर सुरक्षा चिप नहीं है: वॉल्ट कुंजी केवल सॉफ़्टवेयर में Android Keystore द्वारा सुरक्षित है। विवरण के लिए सुरक्षा केंद्र देखें।",
+                "Este dispositivo no tiene chip de seguridad por hardware: la clave de la bóveda está protegida por Android Keystore solo en software. Consulta el Centro de Seguridad.",
+                "لا يحتوي هذا الجهاز على شريحة أمان مادية: مفتاح الخزنة محمي بواسطة Android Keystore برمجياً فقط. راجع مركز الأمان للتفاصيل.",
+                "Cet appareil n’a pas de puce de sécurité matérielle : la clé du coffre est protégée par Android Keystore uniquement en logiciel. Voir le Centre de sécurité.",
+                "এই ডিভাইসে কোনো হার্ডওয়্যার নিরাপত্তা চিপ নেই: ভল্টের চাবি শুধুমাত্র সফটওয়্যারে Android Keystore দ্বারা সুরক্ষিত। বিস্তারিত জানতে নিরাপত্তা কেন্দ্র দেখুন।",
+                "Este aparelho não tem chip de segurança por hardware: a chave do cofre é protegida pelo Android Keystore apenas em software. Veja os detalhes na Central de Segurança.",
+                "Perangkat ini tidak memiliki chip keamanan perangkat keras: kunci brankas hanya dilindungi Android Keystore secara perangkat lunak. Lihat Pusat Keamanan.",
+                "اس ڈیوائس میں کوئی ہارڈویئر سیکیورٹی چپ نہیں ہے: والٹ کی چابی صرف سافٹ ویئر میں Android Keystore کے ذریعے محفوظ ہے۔ تفصیل کے لیے سیکیورٹی سینٹر دیکھیں۔",
+            ))
+        }
     }
     if (warnings.isEmpty()) return
 

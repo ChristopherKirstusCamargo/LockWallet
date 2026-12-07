@@ -1,5 +1,6 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.PhraseGrid
 import com.lockwallet.app.ui.foundation.SectionCaption
 import android.content.Intent
 import android.net.Uri
@@ -451,7 +452,20 @@ fun NetworkScreen(c: AppController) {
             strong = true,
         )
         SectionCaption(tr("Custom primary (optional)", "自定义主节点（可选）", "कस्टम सर्वर (वैकल्पिक)", "Servidor propio (opcional)", "خادم مخصص (اختياري)", "Serveur personnalisé (optionnel)", "কাস্টম সার্ভার (ঐচ্ছিক)", "Servidor próprio (opcional)", "Server kustom (opsional)", "کسٹم سرور (اختیاری)"), modifier = Modifier.padding(top = 8.dp))
-        Field(primary, { primary = it.trim().take(512) }, tr("Server URL (blank = default)", "主节点 — 留空使用默认", "प्राथमिक — खाली = डिफ़ॉल्ट", "Principal — vacío = predeterminado", "الرئيسي — فارغ = افتراضي", "Principal — vide = défaut", "প্রধান — খালি = ডিফল্ট", "URL do servidor (vazio = padrão)", "Utama — kosong = bawaan", "بنیادی — خالی = ڈیفالٹ"), keyboard = KeyboardType.Uri, mono = true)
+        Field(primary, { primary = it.trim().take(512) }, tr("Server URL (blank = default)", "主节点 — 留空使用默认", "प्राथमिक — खाली = डिफ़ॉल्ट", "Principal — vacío = predeterminado", "الرئيسي — فارغ = افتراضي", "Principal — vide = défaut", "প্রধান — খালি = ডিফল্ট", "URL do servidor (vazio = padrão)", "Utama — kosong = bawaan", "بنیادی — خالی = ڈیفالٹ"), keyboard = KeyboardType.Uri, mono = true, secret = true)
+        // M-43: the stored URL may carry an API key — it is masked while typing, like the SPR field.
+        if (c.prefs.customRpc) Text(color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp), text = tr(
+            "If the URL contains an API key, it is stored sealed on this device and is never shown.",
+            "如果网址包含 API 密钥，它会密封保存在本设备上，永不显示。",
+            "यदि URL में API कुंजी है, तो वह इस डिवाइस पर सील करके रखी जाती है और कभी दिखाई नहीं देती।",
+            "Si la URL contiene una clave de API, se guarda sellada en este dispositivo y nunca se muestra.",
+            "إذا كان الرابط يحتوي على مفتاح API، فسيُحفظ مختومًا على هذا الجهاز ولا يُعرض أبدًا.",
+            "Si l'URL contient une clé API, elle est conservée scellée sur cet appareil et n'est jamais affichée.",
+            "URL-এ API কী থাকলে, তা এই ডিভাইসে সিল করে রাখা হয় এবং কখনো দেখানো হয় না।",
+            "Se a URL tiver uma chave de API, ela fica selada neste aparelho e nunca é exibida.",
+            "Jika URL berisi kunci API, kunci itu disimpan tersegel di perangkat ini dan tidak pernah ditampilkan.",
+            "اگر URL میں API کلید ہو تو وہ اس ڈیوائس پر مہر بند محفوظ رہتی ہے اور کبھی دکھائی نہیں دیتی۔",
+        ))
         Text(color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp), text = tr(
             "The independent fallback server is pinned by the app and cannot be replaced by a custom URL.",
             "备用独立校验节点由应用固定，不可被自定义 URL 替换。",
@@ -467,8 +481,16 @@ fun NetworkScreen(c: AppController) {
     }
 }
 
+/**
+ * Endpoint text for display: scheme stripped and query/fragment dropped, so an API key in
+ * `?api-key=` can never leak into the "Primary" row (M-43: the old 48-char truncation still
+ * showed ~15 key characters of a Helius URL). The path, if any, is kept — it carries no secret.
+ */
+internal fun endpointDisplayLabel(url: String): String =
+    url.substringBefore('?').substringBefore('#').removePrefix("https://").removePrefix("http://")
+
 private fun hostLabel(url: String?, max: Int = 48): String =
-    url?.removePrefix("https://")?.let { if (it.length > max) it.take(max - 1) + "…" else it }
+    url?.let { endpointDisplayLabel(it) }?.let { if (it.length > max) it.take(max - 1) + "…" else it }
         ?: tr("none", "无", "कोई नहीं", "ninguno", "لا يوجد", "aucun", "নেই", "nenhuma", "tidak ada", "کوئی نہیں")
 
 // ======================================================================= wallet detail (Perfil)
@@ -509,6 +531,9 @@ fun Detail(c: AppController, p: Platform, id: String) {
             }
         },
     ) {
+            // L-07: errors set on this screen (e.g. biometrics could not be enabled at vault creation)
+            // must be visible; Detail previously rendered no error at all.
+            ErrorText(c.error)
             // Origin line + inline stats (X profile), first in the list under the header (never behind the collapsed bar).
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ic.KEY, C.dim, 15.dp); Spacer(Modifier.width(6.dp))
@@ -614,7 +639,8 @@ fun Reveal(c: AppController) {
     DisposableEffect(words) { onDispose { words.forEach { it.fill('\u0000') } } }
     Screen(S.PHRASE_TITLE, onBack = { c.home() }, help = Help.PHRASE, bottom = { Primary(S.HIDE, icon = Ic.EYE_OFF) { c.home() } }) {
         Notice(S.REVEAL_NOTE, Ic.EYE_OFF, strong = true)
-        WordGrid(words)
+        // L-54: PhraseGrid renders nothing until tapped (WordGrid composed the words under blur).
+        PhraseGrid(words)
     }
 }
 
@@ -642,23 +668,30 @@ fun Export(c: AppController, p: Platform) {
                 val gw = remember(g) { secretWords(g) }
                 DisposableEffect(gw) { onDispose { gw.forEach { it.fill('\u0000') } } }
                 Notice(S.EXPORT_PW_NOTE, Ic.WARN, strong = true)
-                WordGrid(gw, tag = "export-password")
+                // L-54: PhraseGrid renders nothing until tapped (WordGrid composed the words under blur).
+                PhraseGrid(gw, tag = "export-password")
                 ErrorText(c.error)
                 if (c.busy) Busy() else Primary(S.EXPORT_SAVE, icon = Ic.FILE) { val copy = g.copyOf(); c.prepareExport(copy) { name -> p.createDocument(name) } }
             }
         } else {
             val passwordBytes = remember(pw) { utf8NfcByteLength(pw) }
+            // M-32: same strength floor as export sealing (checked on a wiped CharArray copy, never a String).
+            val passwordWeak = remember(pw) {
+                val chars = pw.toCharArray()
+                try { RecoveryPasswords.isWeakExportPassword(chars) } finally { chars.fill('\u0000') }
+            }
             Field(pw, { pw = it.take(256) }, tr("Password", "密码", "पासवर्ड", "Contraseña", "كلمة المرور", "Mot de passe", "পাসওয়ার্ড", "Senha", "Kata sandi", "پاس ورڈ"), secret = true)
             Field(pw2, { pw2 = it.take(256) }, S.EXPORT_CONFIRM, secret = true)
             when {
                 pw.isNotEmpty() && passwordBytes < 0 -> ErrorText(S.EXPORT_PW_INVALID_UNICODE)
                 pw.isNotEmpty() && passwordBytes < RecoveryPasswords.MIN_BYTES -> ErrorText(S.EXPORT_PW_TOO_SHORT)
                 pw.isNotEmpty() && passwordBytes > RecoveryPasswords.MAX_BYTES -> ErrorText(S.EXPORT_PW_TOO_LONG)
+                pw.isNotEmpty() && passwordWeak -> ErrorText(S.EXPORT_PW_WEAK)
             }
             if (pw2.isNotEmpty() && pw != pw2) ErrorText(S.EXPORT_MISMATCH)
             ErrorText(c.error)
             val passwordLengthValid = passwordBytes in RecoveryPasswords.MIN_BYTES..RecoveryPasswords.MAX_BYTES
-            if (c.busy) Busy() else Primary(S.EXPORT_SAVE, enabled = passwordLengthValid && pw == pw2, icon = Ic.FILE) {
+            if (c.busy) Busy() else Primary(S.EXPORT_SAVE, enabled = passwordLengthValid && !passwordWeak && pw == pw2, icon = Ic.FILE) {
                 val chars = pw.toCharArray(); pw = ""; pw2 = ""
                 c.prepareExport(chars) { name -> p.createDocument(name) }
             }
@@ -882,6 +915,9 @@ private fun ColumnScope.UpdateSheet(c: AppController) {
                 )
             }
             Secondary(tr("Hide (continues in background)", "隐藏（后台继续）", "छिपाएँ (पृष्ठभूमि में जारी)", "Ocultar (sigue en segundo plano)", "إخفاء (يستمر في الخلفية)", "Masquer (continue en arrière-plan)", "লুকান (পটভূমিতে চলবে)", "Minimizar (continua de fundo)", "Sembunyikan (lanjut di latar)", "چھپائیں (پس منظر میں جاری)")) { sheets.dismiss() }
+            // L-61: a download must be cancellable — without this the updater stays
+            // busy until the process dies (or the total deadline fires).
+            Secondary(tr("Cancel update", "取消更新", "अपडेट रद्द करें", "Cancelar actualización", "إلغاء التحديث", "Annuler la mise à jour", "আপডেট বাতিল করুন", "Cancelar atualização", "Batalkan pembaruan", "اپ ڈیٹ منسوخ کریں")) { AppUpdater.cancelUpdate() }
         }
         is AppUpdater.Phase.Verifying, is AppUpdater.Phase.Installing -> {
             val label = if (phase is AppUpdater.Phase.Verifying) {

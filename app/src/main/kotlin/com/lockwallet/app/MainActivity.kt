@@ -1,6 +1,7 @@
 package com.lockwallet.app
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.net.Uri
 import android.os.Bundle
@@ -162,10 +163,22 @@ open class MainActivity : FragmentActivity() {
                 copyAddress = { addr ->
                     // Public address only (never a secret: the phrase/keys have no copy action anywhere).
                     val cm = getSystemService(ClipboardManager::class.java)
-                    cm?.setPrimaryClip(ClipData.newPlainText("Endereço Solana", addr))
+                    // M-42: EXTRA_IS_SENSITIVE (API 33+) keeps the copied address — including
+                    // the shielded address — out of keyboard clipboard history/suggestions.
+                    // The flag is a compile-time String constant, safe on older APIs.
+                    val clip = ClipData.newPlainText("Endereço Solana", addr).apply {
+                        description.extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                    cm?.setPrimaryClip(clip)
                     // CLPR: schedule via application-scoped main Handler so Activity recreation never drops cleanup.
                     scheduleClipboardClear(applicationContext, addr)
                     // Android 13+ shows its own copy confirmation; a toast would duplicate it.
+                    if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, S.COPIED, Toast.LENGTH_SHORT).show()
+                },
+                copySensitiveAddress = { addr ->
+                    // Shielded address (M-46): marked sensitive so it is not shown in clipboard
+                    // previews/history, and auto-cleared like any copied address below.
+                    copyToClipboard(addr, sensitive = true)
                     if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, S.COPIED, Toast.LENGTH_SHORT).show()
                 },
                 openUrl = { url ->
@@ -194,6 +207,18 @@ open class MainActivity : FragmentActivity() {
             )
             App(controller, platform)
         }
+    }
+
+    /**
+     * M-46: a sensitive (shielded) address is copied with `ClipDescription.EXTRA_IS_SENSITIVE`
+     * (API 33+; ignored on older releases) so the system copy UI and keyboards do not surface it
+     * in previews or history. Every copied address is still auto-cleared after [CLIPBOARD_CLEAR_MS].
+     */
+    private fun copyToClipboard(addr: String, sensitive: Boolean) {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm?.setPrimaryClip(if (sensitive) sensitiveAddressClip(addr) else ClipData.newPlainText("Endereço Solana", addr))
+        // CLPR: schedule via application-scoped main Handler so Activity recreation never drops cleanup.
+        scheduleClipboardClear(applicationContext, addr)
     }
 
     override fun onUserInteraction() {
@@ -331,33 +356,84 @@ open class MainActivity : FragmentActivity() {
         const val MAX_IMPORT_BYTES = 1024
 
         private const val CLIPBOARD_CLEAR_MS = 120_000L
+        // M-42: the pending clear is persisted (wall-clock deadline) so it survives
+        // process death and reboot — the previous in-memory-only timer lost the clear
+        // entirely when the process died within the 120 s window. The value is a
+        // public address, not a secret, so plain SharedPreferences is appropriate.
+        private const val CLIPBOARD_CLEAR_PREFS = "clipboard-clear"
+        private const val CLIPBOARD_CLEAR_ADDR = "addr"
+        private const val CLIPBOARD_CLEAR_DEADLINE_WALL_MS = "deadlineWallMs"
         private val appClipboardHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
         @Volatile private var pendingClipboardAddr: String? = null
         @Volatile private var pendingClipboardDeadlineMs: Long = 0L
         @Volatile private var pendingClipboardRunnable: Runnable? = null
 
         internal fun scheduleClipboardClear(appCtx: android.content.Context, addr: String) {
+            persistClipboardClear(appCtx, addr, System.currentTimeMillis() + CLIPBOARD_CLEAR_MS)
+            armClipboardClear(appCtx, addr, CLIPBOARD_CLEAR_MS)
+        }
+
+        private fun armClipboardClear(appCtx: android.content.Context, addr: String, delayMs: Long) {
             pendingClipboardRunnable?.let { appClipboardHandler.removeCallbacks(it) }
             pendingClipboardAddr = addr
-            pendingClipboardDeadlineMs = android.os.SystemClock.elapsedRealtime() + CLIPBOARD_CLEAR_MS
+            pendingClipboardDeadlineMs = android.os.SystemClock.elapsedRealtime() + delayMs
             val r = Runnable {
                 clearClipboardIfMatch(appCtx, addr)
                 if (pendingClipboardAddr == addr) {
                     pendingClipboardAddr = null
                     pendingClipboardDeadlineMs = 0L
                 }
+                clearPersistedClipboardClear(appCtx)
             }
             pendingClipboardRunnable = r
-            appClipboardHandler.postDelayed(r, CLIPBOARD_CLEAR_MS)
+            appClipboardHandler.postDelayed(r, delayMs)
         }
 
         internal fun flushExpiredClipboardIfDue(appCtx: android.content.Context) {
-            val addr = pendingClipboardAddr ?: return
-            val deadline = pendingClipboardDeadlineMs
-            if (deadline > 0L && android.os.SystemClock.elapsedRealtime() >= deadline) {
-                clearClipboardIfMatch(appCtx, addr)
-                pendingClipboardAddr = null
-                pendingClipboardDeadlineMs = 0L
+            val addr = pendingClipboardAddr
+            if (addr != null) {
+                val deadline = pendingClipboardDeadlineMs
+                if (deadline > 0L && android.os.SystemClock.elapsedRealtime() >= deadline) {
+                    clearClipboardIfMatch(appCtx, addr)
+                    pendingClipboardAddr = null
+                    pendingClipboardDeadlineMs = 0L
+                    clearPersistedClipboardClear(appCtx)
+                }
+                return
+            }
+            // Restarted process: recover the persisted deadline (wall clock, so it
+            // also survives a reboot, unlike elapsedRealtime). If already due, clear
+            // now; otherwise re-arm the in-process timer for the remaining time.
+            val persisted = readPersistedClipboardClear(appCtx) ?: return
+            val (persistedAddr, persistedDeadlineWallMs) = persisted
+            val remainingMs = persistedDeadlineWallMs - System.currentTimeMillis()
+            if (remainingMs <= 0L) {
+                clearClipboardIfMatch(appCtx, persistedAddr)
+                clearPersistedClipboardClear(appCtx)
+            } else {
+                armClipboardClear(appCtx, persistedAddr, remainingMs)
+            }
+        }
+
+        private fun persistClipboardClear(appCtx: android.content.Context, addr: String, deadlineWallMs: Long) {
+            runCatching {
+                appCtx.getSharedPreferences(CLIPBOARD_CLEAR_PREFS, android.content.Context.MODE_PRIVATE).edit()
+                    .putString(CLIPBOARD_CLEAR_ADDR, addr)
+                    .putLong(CLIPBOARD_CLEAR_DEADLINE_WALL_MS, deadlineWallMs)
+                    .apply()
+            }
+        }
+
+        private fun readPersistedClipboardClear(appCtx: android.content.Context): Pair<String, Long>? = runCatching {
+            val sp = appCtx.getSharedPreferences(CLIPBOARD_CLEAR_PREFS, android.content.Context.MODE_PRIVATE)
+            val addr = sp.getString(CLIPBOARD_CLEAR_ADDR, null) ?: return@runCatching null
+            val deadline = sp.getLong(CLIPBOARD_CLEAR_DEADLINE_WALL_MS, 0L)
+            if (deadline <= 0L) null else addr to deadline
+        }.getOrNull()
+
+        private fun clearPersistedClipboardClear(appCtx: android.content.Context) {
+            runCatching {
+                appCtx.getSharedPreferences(CLIPBOARD_CLEAR_PREFS, android.content.Context.MODE_PRIVATE).edit().clear().apply()
             }
         }
 
@@ -400,11 +476,22 @@ private fun MainActivity.readProfilePhotoBounded(uri: Uri): BoundedPhotoRead = t
  * Secret paste (recovery phrase / private key): read the clipboard once, then wipe it so other apps and the keyboard's
  * clipboard history cannot read the secret again.
  */
-/** Screens where a tap authorizes, signs or reveals: touches through partial overlays are refused there. */
+/** Screens where a tap authorizes, signs or reveals: touches through partial overlays are refused there.
+ *  ShowPhrase, Quiz and RestoreInput reveal the recovery phrase, exactly like Reveal/Export. */
 internal fun sensitiveScreen(s: Screen): Boolean =
-    s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy ||
+    s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.LightningReview || s == Screen.Privacy ||
         s == Screen.LightningSend || (s is Screen.Settings && s.section == SettingsSection.LIGHTNING) ||
-        s is Screen.Reveal || s is Screen.Export
+        s is Screen.Reveal || s is Screen.Export ||
+        s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.RestoreInput
+
+/** M-46: builds the clip for a shielded address, marked sensitive on API 33+. */
+internal fun sensitiveAddressClip(addr: String): ClipData {
+    val clip = ClipData.newPlainText("Endereço confidencial", addr)
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+    }
+    return clip
+}
 
 internal fun readAndClearClipboard(ctx: android.content.Context, max: Int): String? {
     val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return null

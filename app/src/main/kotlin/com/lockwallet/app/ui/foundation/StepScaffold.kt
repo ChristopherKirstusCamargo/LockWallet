@@ -291,7 +291,9 @@ fun Emblem(icon: Ic, side: Dp, modifier: Modifier = Modifier, live: Boolean = fa
  * the owner wipes them. Two columns when each cell gets ≥ 132 dp × font scale, otherwise one.
  */
 @Composable
-fun PhraseGrid(words: List<CharArray>, tag: String = "word-grid") {
+fun PhraseGrid(words: List<CharArray>, tag: String = "word-grid",
+               /** M-31: reported once the user actually reveals the words (lets the caller require a reveal before the quiz). */
+               onRevealed: (() -> Unit)? = null) {
     var revealed by remember { mutableStateOf(false) }
     val fontScale = LocalDensity.current.fontScale
     androidx.compose.runtime.CompositionLocalProvider(
@@ -331,7 +333,7 @@ fun PhraseGrid(words: List<CharArray>, tag: String = "word-grid") {
                 }
                 if (!revealed) Column(
                     Modifier.matchParentSize().clip(RoundedCornerShape(16.dp))
-                        .pressable { revealed = true }.testTag("reveal-words").padding(16.dp),
+                        .pressable { revealed = true; onRevealed?.invoke() }.testTag("reveal-words").padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     Box(Modifier.size(52.dp).clip(CircleShape).background(C.text), contentAlignment = Alignment.Center) {

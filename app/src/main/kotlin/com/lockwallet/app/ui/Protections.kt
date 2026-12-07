@@ -184,7 +184,7 @@ private fun DailyLimitSheet(c: AppController) {
     val cur = c.chain.policy.dailyLimitLamports
     var text by remember { mutableStateOf("") }
     Text("Limite diário", color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-    Body("Máximo de SOL que pode sair em 24 horas corridas. Diminuir vale na hora. Aumentar ou desligar pede o PIN e vale 24 h depois.")
+    Body("Máximo de SOL que pode sair em 24 horas corridas. Diminuir vale na hora. Aumentar ou desligar pede o PIN e vale 24 h depois. Envios de token não entram neste limite em SOL: cada token tem um limite diário próprio, definido na tela de envio do token. Sem limite definido, o envio do token é bloqueado enquanto este limite estiver ativo.")
     Card(padding = 16.dp) {
         DetailLine("Atual", if (cur > 0L) Fmt.sol(cur) + " SOL" else "Desligado")
     }
@@ -209,6 +209,12 @@ fun ContactsScreen(c: AppController, p: Platform) {
         Primary("Adicionar contato", icon = Ic.PLUS, tag = "contact-add") { c.error = null; sheets.show { ContactSheet(c, p, null) } }
     }) {
         if (pol.allowlistOnly) Notice("“Somente contatos” está ativo: um contato novo pode receber 24 h depois de adicionado.", Ic.LIST_CHECK, Help.ALLOWLIST)
+        // M-25: a damaged book reads with only its intact entries, and mutations are refused until the
+        // unreadable entries are discarded — otherwise the next add would silently delete them.
+        if (pol.contactsDamaged) {
+            Notice(S.CONTACTS_DAMAGED, Ic.WARN, strong = true)
+            Secondary("Descartar entradas danificadas", tag = "contact-repair") { c.chain.repairContacts() }
+        }
         if (list.isEmpty()) {
             QuietEmpty(Ic.CONTACTS, "Nenhum contato", "Salve os endereços que você já conferiu para enviar sem copiar do histórico.", Modifier.padding(top = 96.dp))
         } else {

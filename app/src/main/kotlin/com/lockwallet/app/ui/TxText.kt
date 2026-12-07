@@ -11,13 +11,22 @@ import com.lockwallet.data.rpc.PrepBlocker
 object TxText {
     fun short(k: SolanaPublicKey) = k.toBase58().let { it.take(4) + "…" + it.takeLast(4) }
 
+    /**
+     * L-32: the "O que será assinado" list shows every address in full (grouped in 4s, so a human can compare
+     * character by character — the same rendering as the main counterparty above it). 4+4 truncation made a
+     * lookalike address (same first/last 4 chars) indistinguishable from the legitimate one in exactly the
+     * list the user checks before signing. This object has a single call site (the Review screen); [short]
+     * stays as-is for summaries and list rows elsewhere.
+     */
+    private fun long(k: SolanaPublicKey) = groupedAddress(k.toBase58())
+
     fun op(o: Op, me: SolanaPublicKey, token: (SolanaPublicKey) -> String = { short(it) }): String = when (o) {
         is Op.SolTransfer -> {
             val s = Fmt.sol(o.lamports); val f = who(o.from, me); val t = who(o.to, me)
             tr("Transfer $s SOL from $f to $t", "将 $s SOL 从 $f 转至 $t", "$f से $t को $s SOL भेजें", "Transferir $s SOL de $f a $t", "تحويل $s SOL من $f إلى $t", "Transférer $s SOL de $f vers $t", "$f থেকে $t-এ $s SOL পাঠান", "Transferir $s SOL de $f para $t", "Transfer $s SOL dari $f ke $t", "$f سے $t کو $s SOL منتقل کریں")
         }
         is Op.CreateAccountWithSeed -> {
-            val a = short(o.address); val s = Fmt.sol(o.lamports)
+            val a = long(o.address); val s = Fmt.sol(o.lamports)
             tr("Create stake account $a (seed \"${o.seed}\") with $s SOL", "使用 $s SOL 创建质押账户 $a（种子 \"${o.seed}\"）", "$s SOL के साथ स्टेक खाता $a (सीड \"${o.seed}\") बनाएँ", "Crear cuenta de stake $a (semilla \"${o.seed}\") con $s SOL", "إنشاء حساب رهن $a (بذرة \"${o.seed}\") بمبلغ $s SOL", "Créer le compte de stake $a (graine \"${o.seed}\") avec $s SOL", "$s SOL দিয়ে স্টেক অ্যাকাউন্ট $a (সিড \"${o.seed}\") তৈরি করুন", "Criar conta de stake $a (semente \"${o.seed}\") com $s SOL", "Buat akun stake $a (seed \"${o.seed}\") dengan $s SOL", "$s SOL کے ساتھ اسٹیک اکاؤنٹ $a (سیڈ \"${o.seed}\") بنائیں")
         }
         is Op.StakeInitialize -> {
@@ -25,31 +34,31 @@ object TxText {
             tr("Set $w as stake and withdraw authority, no lockup", "将 $w 设为质押与提取权限，无锁定期", "$w को स्टेक और निकासी प्राधिकारी बनाएँ, बिना लॉकअप", "Definir $w como autoridad de stake y retiro, sin bloqueo", "تعيين $w كصلاحية رهن وسحب دون قفل زمني", "Définir $w comme autorité de stake et retrait, sans lockup", "$w-কে স্টেক ও উত্তোলন কর্তৃপক্ষ নির্ধারণ করুন", "Definir $w como autoridade de stake e de saque, sem lockup", "Tetapkan $w sebagai otoritas stake dan tarik, tanpa lockup", "$w کو اسٹیک اور واپسی کا اختیار دیں، بغیر لاک اپ")
         }
         is Op.StakeDelegate -> {
-            val s = short(o.stake); val v = short(o.vote)
+            val s = long(o.stake); val v = long(o.vote)
             tr("Delegate account $s to validator $v", "将账户 $s 委托给验证节点 $v", "खाता $s को वैलिडेटर $v को सौंपें", "Delegar la cuenta $s al validador $v", "تفويض الحساب $s للمدقق $v", "Déléguer le compte $s au validateur $v", "$s অ্যাকাউন্টটি ভ্যালিডেটর $v-কে ডেলিগেট করুন", "Delegar a conta $s ao validador $v", "Delegasikan akun $s ke validator $v", "اکاؤنٹ $s کو ویلیڈیٹر $v کو تفویض کریں")
         }
         is Op.StakeDeactivate -> {
-            val s = short(o.stake)
+            val s = long(o.stake)
             tr("Deactivate stake account $s (withdrawable after cooldown)", "停用质押账户 $s（冷却结束后可提取）", "स्टेक खाता $s निष्क्रिय करें (कूलडाउन के बाद निकासी योग्य)", "Desactivar la cuenta de stake $s (retirable tras enfriamiento)", "إيقاف حساب الرهن $s (قابل للسحب بعد التهدئة)", "Désactiver le compte de stake $s (retirable après refroidissement)", "স্টেক অ্যাকাউন্ট $s নিষ্ক্রিয় করুন", "Desativar a conta de stake $s (o SOL fica sacável após o resfriamento)", "Nonaktifkan akun stake $s (dapat ditarik setelah pendinginan)", "اسٹیک اکاؤنٹ $s غیر فعال کریں")
         }
         is Op.StakeWithdraw -> {
-            val l = Fmt.sol(o.lamports); val s = short(o.stake); val t = who(o.to, me)
+            val l = Fmt.sol(o.lamports); val s = long(o.stake); val t = who(o.to, me)
             tr("Withdraw $l SOL from stake account $s to $t", "从质押账户 $s 提取 $l SOL 至 $t", "स्टेक खाता $s से $t में $l SOL निकालें", "Retirar $l SOL de la cuenta de stake $s a $t", "سحب $l SOL من حساب الرهن $s إلى $t", "Retirer $l SOL du compte de stake $s vers $t", "স্টেক অ্যাকাউন্ট $s থেকে $t-এ $l SOL তুলুন", "Sacar $l SOL da conta de stake $s para $t", "Tarik $l SOL dari akun stake $s ke $t", "اسٹیک اکاؤنٹ $s سے $t کو $l SOL نکالیں")
         }
         is Op.StakeSplit -> {
-            val l = Fmt.sol(o.lamports); val s = short(o.stake); val d = short(o.dest)
+            val l = Fmt.sol(o.lamports); val s = long(o.stake); val d = long(o.dest)
             tr("Split: move $l SOL from $s to new account $d", "拆分：将 $l SOL 从 $s 移至新账户 $d", "विभाजन: $s से नए खाते $d में $l SOL भेजें", "Dividir: mover $l SOL de $s a la nueva cuenta $d", "تقسيم: نقل $l SOL من $s إلى الحساب الجديد $d", "Diviser : déplacer $l SOL de $s vers le nouveau compte $d", "বিভাজন: $s থেকে নতুন অ্যাকাউন্ট $d-এ $l SOL সরান", "Dividir: mover $l SOL de $s para a nova conta $d", "Pisah: pindahkan $l SOL dari $s ke akun baru $d", "تقسیم: $s سے نئے اکاؤنٹ $d میں $l SOL منتقل کریں")
         }
         is Op.StakeMerge -> {
-            val s = short(o.source); val d = short(o.dest)
+            val s = long(o.source); val d = long(o.dest)
             tr("Merge account $s into $d (source is closed)", "将账户 $s 合并至 $d（源账户关闭）", "खाता $s को $d में मिलाएँ (स्रोत बंद होगा)", "Unir la cuenta $s en $d (la de origen se cierra)", "دمج الحساب $s في $d (يُغلق المصدر)", "Fusionner le compte $s dans $d (source fermée)", "$s অ্যাকাউন্টটি $d-এ একত্র করুন", "Unir a conta $s na conta $d (a de origem é fechada)", "Gabungkan akun $s ke $d (akun asal ditutup)", "اکاؤنٹ $s کو $d میں ضم کریں")
         }
         is Op.TokenTransfer -> {
-            val u = Fmt.units(o.amount, o.decimals); val tk = token(o.mint); val p = program(o.program); val d = short(o.dest)
+            val u = Fmt.units(o.amount, o.decimals); val tk = token(o.mint); val p = program(o.program); val d = long(o.dest)
             tr("Transfer $u $tk ($p) to account $d", "向账户 $d 转账 $u $tk ($p)", "खाता $d को $u $tk ($p) भेजें", "Transferir $u $tk ($p) a la cuenta $d", "تحويل $u $tk ($p) إلى الحساب $d", "Transférer $u $tk ($p) vers le compte $d", "$d অ্যাকাউন্টে $u $tk ($p) পাঠান", "Transferir $u $tk ($p) para a conta $d", "Transfer $u $tk ($p) ke akun $d", "اکاؤنٹ $d کو $u $tk ($p) منتقل کریں")
         }
         is Op.TokenClose -> {
-            val a = short(o.account); val d = who(o.dest, me)
+            val a = long(o.account); val d = who(o.dest, me)
             tr("Close empty token account $a; deposit returns to $d", "关闭空代币账户 $a；押金退回至 $d", "खाली टोकन खाता $a बंद करें; जमा $d को लौटेगा", "Cerrar cuenta de token vacía $a; el depósito vuelve a $d", "إغلاق حساب الرمز الفارغ $a؛ تعود الوديعة إلى $d", "Fermer le compte de jeton vide $a ; dépôt rendu à $d", "খালি টোকেন অ্যাকাউন্ট $a বন্ধ করুন; জামানত $d-এ ফিরবে", "Fechar a conta de token vazia $a; o depósito volta para $d", "Tutup akun token kosong $a; deposit kembali ke $d", "خالی ٹوکن اکاؤنٹ $a بند کریں؛ ڈپازٹ $d کو واپس ملے گا")
         }
         is Op.CreateAta -> {
@@ -61,7 +70,7 @@ object TxText {
     }
 
     private fun who(k: SolanaPublicKey, me: SolanaPublicKey) =
-        if (k == me) tr("you", "您", "आप", "ti", "أنت", "vous", "আপনি", "você", "Anda", "آپ") else short(k)
+        if (k == me) tr("you", "您", "आप", "ti", "أنت", "vous", "আপনি", "você", "Anda", "آپ") else long(k)
 
     fun program(p: SolanaPublicKey) = if (p == ProgramIds.TOKEN_2022) "Token-2022" else "SPL Token"
 
@@ -104,6 +113,7 @@ object TxText {
         PrepBlocker.FEE_UNAVAILABLE -> tr("Could not calculate fee. Blocked for safety.", "无法计算手续费，已安全拦截。", "शुल्क गणना विफल। सुरक्षा हेतु रोका गया।", "No se pudo calcular la comisión. Bloqueado.", "تعذر حساب الرسوم. تم الحظر للأمان.", "Impossible de calculer les frais. Bloqué.", "ফি গণনা করা যায়নি। ব্লক করা হয়েছে।", "Não foi possível calcular a taxa. Bloqueado por segurança.", "Gagal menghitung biaya. Diblokir.", "فیس کا حساب ممکن نہ ہو سکا۔ بلاک کر دیا گیا۔")
         PrepBlocker.SIMULATION_FAILED -> tr("Simulation failed: the network would reject this transaction.", "模拟执行失败：链上将会拒绝此交易。", "सिमुलेशन विफल: नेटवर्क इसे अस्वीकार कर देगा।", "La simulación falló: la red rechazaría esta transacción.", "فشلت المحاكاة: سترفض الشبكة هذه المعاملة.", "La simulation a échoué : le réseau rejetterait la transaction.", "সিমুলেশন ব্যর্থ: নেটওয়ার্ক এটি প্রত্যাখ্যান করবে।", "A simulação falhou: a rede recusaria esta transação.", "Simulasi gagal: jaringan akan menolak transaksi ini.", "سمولیشن ناکام: نیٹ ورک اس ٹرانزیکشن کو مسترد کر دے گا۔")
         PrepBlocker.SIMULATION_UNAVAILABLE -> tr("Could not simulate right now (offline). Without simulation, nothing is signed.", "当前无法模拟（离线）。未经模拟测试绝不签名。", "अभी सिमुलेशन संभव नहीं (ऑफ़लाइन)। बिना जाँच हस्ताक्षर नहीं होते।", "No se pudo simular ahora (sin conexión). Sin prueba nada se firma.", "تعذرت المحاكاة الآن. بدون اختبار لا يُوقّع شيء.", "Impossible de simuler hors ligne. Sans test, rien n’est signé.", "এখন সিমুলেট করা যায়নি। পরীক্ষা ছাড়া স্বাক্ষর করা হয় না।", "Não foi possível testar a transação agora (sem conexão). Sem teste, nada é assinado.", "Gagal melakukan simulasi saat ini. Tanpa uji, tidak ada tanda tangan.", "اس وقت سمولیشن ممکن نہیں۔ ٹیسٹ کے بغیر دستخط نہیں ہوتے۔")
+        PrepBlocker.INTENT_MISMATCH -> tr("What will be signed does not match what was reviewed (amount, destination or operation). Blocked for safety — nothing is signed.", "将要签署的内容与已审核的内容不符（金额、目的地或操作）。已安全拦截，不会签署任何内容。", "हस्ताक्षर की जाने वाली चीज़ समीक्षा से मेल नहीं खाती (राशि, गंतव्य या क्रिया)। सुरक्षा हेतु रोका गया — कुछ हस्ताक्षरित नहीं होगा।", "Lo que se firmaría no coincide con lo revisado (monto, destino u operación). Bloqueado por seguridad: nada se firma.", "ما سيُوقَّع لا يطابق ما تمت مراجعته (المبلغ أو الوجهة أو العملية). تم الحظر للأمان — لن يُوقَّع شيء.", "Ce qui serait signé ne correspond pas à ce qui a été relu (montant, destination ou opération). Bloqué par sécurité — rien n’est signé.", "যা স্বাক্ষর করা হবে তা পর্যালোচনার সাথে মেলে না (পরিমাণ, গন্তব্য বা অপারেশন)। নিরাপত্তার জন্য ব্লক করা হয়েছে — কিছুই স্বাক্ষরিত হবে না।", "O que seria assinado não corresponde ao que foi revisado (valor, destino ou operação). Bloqueado por segurança — nada é assinado.", "Yang akan ditandatangani tidak cocok dengan yang ditinjau (jumlah, tujuan, atau operasi). Diblokir demi keamanan — tidak ada yang ditandatangani.", "جو دستخط کیا جائے گا وہ جائزہ سے مطابقت نہیں رکھتا (رقم، منزل یا عمل)۔ حفاظتی طور پر بلاک کر دیا گیا — کچھ دستخط نہیں ہوگا۔")
     }
 
     fun state(s: TransactionState): String = when (s) {

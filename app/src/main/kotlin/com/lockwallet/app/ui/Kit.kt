@@ -698,13 +698,17 @@ fun Busy(text: String = S.WORKING) = Row(Modifier.fillMaxWidth().padding(vertica
 
 @Composable
 fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, tag: String? = null, mono: Boolean = false,
-          keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, minLines: Int = 1, trailing: (@Composable () -> Unit)? = null) =
+          keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, minLines: Int = 1, trailing: (@Composable () -> Unit)? = null,
+          /** M-29: the caller may reveal a secret field on demand (eye toggle); masked by default. */
+          secretVisible: Boolean = false) =
     OutlinedTextField(value, onChange, modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = minLines == 1, minLines = minLines, shape = RoundedCornerShape(20.dp),
         textStyle = TextStyle(fontSize = 16.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, color = C.text),
         // Password keyboard type also tells IMEs not to learn/suggest (no Compose flag for IME_FLAG_NO_PERSONALIZED_LEARNING).
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
-        visualTransformation = if (secret && minLines == 1) PasswordVisualTransformation() else VisualTransformation.None, trailingIcon = trailing,
+        // M-29: every secret field is masked, including multi-line ones (the recovery phrase used to be
+        // the only secret rendered in clear text). secretVisible is the explicit eye-toggle opt-in.
+        visualTransformation = if (secret && !secretVisible) PasswordVisualTransformation() else VisualTransformation.None, trailingIcon = trailing,
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.text, unfocusedBorderColor = C.glassBorder, focusedLabelColor = C.text,
             unfocusedLabelColor = C.dim, cursorColor = C.text, focusedContainerColor = C.surface, unfocusedContainerColor = C.surface))
 
@@ -792,44 +796,6 @@ fun secretWords(chars: CharArray): List<CharArray> {
         if (sep && start >= 0) { out += chars.copyOfRange(start, i); start = -1 }
     }
     return out
-}
-
-/**
- * Numbered word chips with a tap-to-reveal blur. Adapts to the phone: two columns when each cell gets at least
- * 132 dp × font scale, otherwise one column (320 dp phones, large fonts). Wipes nothing itself: the owner wipes.
- */
-@Composable
-fun WordGrid(words: List<CharArray>, tag: String = "word-grid") {
-    var revealed by remember { mutableStateOf(false) }
-    val fontScale = LocalDensity.current.fontScale
-    // BIP-39 words are always numbered 1..N in English left-to-right (§15.8).
-    androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().testTag(tag)) {
-            val cols = if ((maxWidth - 32.dp) / 2 >= 132.dp * fontScale) 2 else 1
-            Column(Modifier.fillMaxWidth().surface().padding(12.dp).then(if (revealed) Modifier else Modifier.blur(18.dp)),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val rows = (words.size + cols - 1) / cols
-                for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (col in 0 until cols) {
-                        val i = col * rows + r
-                        Row(Modifier.weight(1f).clip(CircleShape).background(C.glass).padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (i < words.size) {
-                                Text("${i + 1}", color = C.dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 26.dp).padding(end = 4.dp))
-                                SecretChars(words[i], Modifier.weight(1f).testTag("word-${i + 1}"))
-                            }
-                        }
-                    }
-                }
-            }
-            if (!revealed) Column(Modifier.matchParentSize().clip(RoundedCornerShape(24.dp)).pressable { revealed = true }.testTag("reveal-words"),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(Ic.EYE, size = 28.dp); Spacer(Modifier.height(8.dp))
-                Text(S.TAP_TO_REVEAL, color = C.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            }
-        }
-    }
 }
 
 /** Wipes the given secret arrays when the composable leaves the screen. */

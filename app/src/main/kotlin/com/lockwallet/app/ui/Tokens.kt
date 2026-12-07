@@ -41,10 +41,26 @@ fun TokenAvatar(label: String, size: Dp = 44.dp, modifier: Modifier = Modifier) 
         Text(label.filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { "?" }, color = C.text, fontSize = (size.value * 0.34f).sp, fontWeight = FontWeight.Bold)
     }
 
+/**
+ * Display units of a holding. When the mint cannot be read its decimals are unknown, so the raw base-unit
+ * count must never be shown as if it were the token amount (M-53: 1.500.000 base units of a 6-decimal token
+ * would read as "1500000", ~10^6x the real value). "—" marks the value unavailable; the row already explains
+ * that the mint is unreadable, and sending is blocked while `mint == null`.
+ */
+internal fun displayUnitsOf(amount: Long, decimals: Int?, compact: Boolean): String =
+    decimals?.let { if (compact) Compact.units(amount, it, Compact.enabled) else Fmt.units(amount, it) } ?: "—"
+
+/** Display amount of a holding (see [displayUnitsOf]). */
+internal fun displayAmountOf(h: TokenHolding, compact: Boolean): String = displayUnitsOf(h.state.amount, h.mint?.decimals, compact)
+
+/** True when the display amount was compacted ("1,25 mi") and the exact value is not what is shown (L-84). */
+internal fun isCompacted(h: TokenHolding): Boolean =
+    Compact.enabled && (h.mint?.let { Compact.short(Amounts.toDecimal(h.state.amount, it.decimals)) != null } ?: false)
+
 /** Exact amount (used to fill "Máx"; never compact). */
-private fun amountOf(h: TokenHolding) = h.mint?.let { Fmt.units(h.state.amount, it.decimals) } ?: h.state.amount.toString()
+private fun amountOf(h: TokenHolding) = displayAmountOf(h, compact = false)
 /** Amount for display: compact from one million units up when "Valores grandes" is compact. */
-private fun shownAmountOf(h: TokenHolding) = h.mint?.let { Compact.units(h.state.amount, it.decimals, Compact.enabled) } ?: h.state.amount.toString()
+private fun shownAmountOf(h: TokenHolding) = displayAmountOf(h, compact = true)
 
 @Composable
 fun TokenRows(c: AppController) {
@@ -100,6 +116,11 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
             // AnimatedNumber, which is for inline values only.
             HeroNumberText(if (c.hideBalance) "••••" else shownAmountOf(h) + (unit?.let { " $it" } ?: ""), C.text, C.dim,
                 Modifier.fillMaxWidth(), maxSize = 40.sp, minSize = 9.sp, weight = FontWeight.Bold, align = TextAlign.Center)
+            // L-84: a compact hero ("1,25 mi") understates the holding; show the exact value underneath whenever
+            // compaction changed it, mirroring the Review screen. Nothing to add when the mint is unreadable
+            // (both render "—") or when compaction is off.
+            if (!c.hideBalance && isCompacted(h)) Text("Exato: ${amountOf(h)}" + (unit?.let { " $it" } ?: ""),
+                color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val line = when {
                     unnamed -> "Token sem nome"
@@ -118,7 +139,7 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
             if (h.mint?.mintAuthority != null) { Divider(); ListRow("Emissor pode criar mais", Ic.WARN, help = Help.MINT_AUTH, chevron = false) }
             if (h.state.delegate != null) {
                 Divider()
-                val delAmt = h.mint?.let { Compact.units(h.state.delegatedAmount, it.decimals, Compact.enabled) } ?: h.state.delegatedAmount.toString()
+                val delAmt = displayUnitsOf(h.state.delegatedAmount, h.mint?.decimals, Compact.enabled)
                 ListRow(
                     "Há um delegado",
                     Ic.WARN,
@@ -149,6 +170,8 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
 
 @Composable
 fun SendToken(c: AppController, p: Platform, account: String) {
+    @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
+    val sheets = LocalSheets.current
     val h = c.chain.holding(account)
     var to by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
@@ -190,7 +213,45 @@ fun SendToken(c: AppController, p: Platform, account: String) {
         )
         AddressField(to, { to = it; if (c.error != null) c.error = null }, "token-to", c, p, "Carteira de destino") { scanning = true }
         if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
+        // M-15: the SOL daily limit never covered token sends. While it is on, this mint has its own daily
+        // cap in native units; with no cap set, the send is blocked. Set it here, on this token's screen.
+        if (h != null && mintDecimals != null && c.chain.policy.dailyLimitLamports > 0L) {
+            val mint = h.state.mint.toBase58()
+            val pol = c.chain.policy
+            val cap = pol.dailyTokenLimitUnits(mint)
+            val pend = pol.tokenPending(mint)
+            Group("Limite diário do token", Help.DAILY_LIMIT) {
+                ListRow(
+                    "Limite diário de $name", Ic.GAUGE,
+                    value = when {
+                        pend != null -> "Vale em 24 h"
+                        cap > 0L -> Fmt.units(cap, mintDecimals)
+                        else -> "Não definido"
+                    },
+                    help = Help.DAILY_LIMIT, tag = "token-daily-limit",
+                ) { sheets.show { TokenLimitSheet(c, mint, name, mintDecimals) } }
+            }
+        }
         PrivacyDisclosureCard()
         Row(verticalAlignment = Alignment.CenterVertically) { Body("Conta de token", modifier = Modifier.weight(1f)); HelpIcon(Help.ATA, 16.dp) }
+    }
+}
+
+/** M-15: per-mint daily token cap, in native token units. Mirrors the SOL DailyLimitSheet. */
+@Composable
+private fun TokenLimitSheet(c: AppController, mint: String, name: String, decimals: Int) {
+    val sheets = LocalSheets.current
+    val cur = c.chain.policy.dailyTokenLimitUnits(mint)
+    var text by remember { mutableStateOf("") }
+    Text("Limite diário do token", color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Body("Máximo deste token que pode sair em 24 horas corridas, em unidades do token. O limite diário em SOL nunca cobre envios de token. Diminuir ou remover vale na hora. Definir ou aumentar pede o PIN e vale 24 h depois. Sem limite definido, o envio deste token é bloqueado enquanto o limite diário em SOL estiver ativo.")
+    Card(padding = 16.dp) {
+        DetailLine("Atual", if (cur > 0L) Fmt.units(cur, decimals) + " $name" else "Não definido")
+    }
+    AmountEntry(text, { text = it }, name.take(8), "token-limit-amount", onMax = null)
+    ErrorText(c.error)
+    if (c.busy) Busy() else {
+        Primary("Salvar limite", enabled = text.isNotBlank(), tag = "token-limit-save") { c.chain.requestTokenLimit(mint, text, decimals); sheets.dismiss() }
+        if (cur > 0L) Secondary("Remover limite", tag = "token-limit-off") { c.chain.requestTokenLimit(mint, "", decimals); sheets.dismiss() }
     }
 }

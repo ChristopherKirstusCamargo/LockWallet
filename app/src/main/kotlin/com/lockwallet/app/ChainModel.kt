@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import com.lockwallet.app.ui.S
 import com.lockwallet.app.ui.TxText
 import com.lockwallet.core.solana.Amounts
+import com.lockwallet.core.solana.Base58
 import com.lockwallet.core.solana.Ed25519Curve
 import com.lockwallet.core.solana.ProgramIds
 import com.lockwallet.core.solana.SolanaPublicKey
@@ -31,6 +32,7 @@ import com.lockwallet.data.rpc.RpcException
 import com.lockwallet.data.rpc.RpcTransport
 import com.lockwallet.data.rpc.TransactionDetail
 import com.lockwallet.data.rpc.TxCoordinator
+import com.lockwallet.data.rpc.reconcileIntentWithOps
 import com.lockwallet.data.rpc.withAutoBudget
 import com.lockwallet.data.rpc.TxIntent
 import com.lockwallet.data.rpc.TxJournal
@@ -41,11 +43,13 @@ import com.lockwallet.data.rpc.StakeView
 import com.lockwallet.data.rpc.EpochInfo
 import com.lockwallet.data.rpc.ValidatorInfo
 import com.lockwallet.core.solana.ix.StakeIx
+import com.lockwallet.core.solana.tx.TransactionState
 import com.lockwallet.core.solana.state.StakeLifecycle
 import com.lockwallet.core.solana.Pda
 import com.lockwallet.core.solana.ix.AtaIx
 import com.lockwallet.core.solana.ix.TokenIx
 import com.lockwallet.core.solana.analyzer.AnalysisContext
+import com.lockwallet.core.solana.analyzer.TransactionAnalyzer
 import com.lockwallet.core.solana.state.TokenState
 import com.lockwallet.core.solana.MalformedException
 import com.lockwallet.core.solana.ParsedShieldedAddress
@@ -96,6 +100,20 @@ data class Activity(val signature: String, val title: String, val amount: String
 /** How long a validator snapshot stays fresh on screen before it is re-read. */
 const val VALIDATORS_TTL_MS = 60_000L
 
+/**
+ * M-27: issuer-chosen symbols/names are untrusted display data. A malicious mint can claim the symbol
+ * "SOL", "USDC" or "USDT"; the review hero already refused those, but the "Valor" line, the intent
+ * summary and "O que será assinado" rendered the raw name. One shared rule: only a short alphanumeric
+ * symbol that is not a well-known currency code is shown as-is; anything else renders as the neutral
+ * "Token" (the mint address is always shown alongside it in the review).
+ */
+internal fun safeTokenDisplayName(raw: String): String {
+    val ok = raw.length in 1..12 &&
+        raw.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "._-" } &&
+        raw.uppercase() !in setOf("SOL", "USDC", "USDT")
+    return if (ok) raw else "Token"
+}
+
 class ChainModel(private val c: AppController, private val prefs: Prefs, transport: RpcTransport?, dataDir: File?) {
     class UserError(message: String) : Exception(message)
 
@@ -121,12 +139,36 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         private set
     var lightningPrepared by mutableStateOf<PreparedTx?>(null)
     var lightningSelectedDest by mutableStateOf<String?>(null)
+    /** H-07: set when the Lightning pre-flight balance read was single-source (or a custom primary is in
+     *  use); shown in the biometric prompt / PIN screen before signing, as an extra pre-sign warning
+     *  alongside the Lightning Review (M-24). Cleared on lock/cancel and at the start of every new
+     *  [sendLightningSol]. */
+    var lightningVerifiedWarning by mutableStateOf<String?>(null)
+    /** M-24: Review content for the Lightning flow — same evidence as the traditional Review. */
+    var lightningReview by mutableStateOf<ReviewInfo?>(null)
     var lightningEstimatedBudget by mutableStateOf<com.lockwallet.data.rpc.ComputeBudget?>(null)
     var lightningAllBudgets by mutableStateOf<Map<com.lockwallet.data.rpc.LightningMultiplier, com.lockwallet.data.rpc.ComputeBudget>>(
         com.lockwallet.data.rpc.TxCoordinator.floorLightningBudgets()
     )
     var lightningQuotesLive by mutableStateOf(false)
     var lightningFeeError by mutableStateOf<String?>(null)
+    /** H-08: destination defences computed by the last [sendLightningSol] attempt for [lightningDestChecksAddress]
+     *  (lookalike warnings, new-destination acknowledgement, typed tail). The Lightning send screen shows
+     *  them; the model re-verifies the confirmation before authorizing. Cleared on cancel/lock/submit. */
+    var lightningDestChecksAddress by mutableStateOf<String?>(null)
+        private set
+    var lightningDestWarnings by mutableStateOf<List<String>>(emptyList())
+        private set
+    var lightningDestAck by mutableStateOf<String?>(null)
+        private set
+    var lightningDestSuffix by mutableStateOf<String?>(null)
+        private set
+    private fun clearLightningDestChecks() {
+        lightningDestChecksAddress = null
+        lightningDestWarnings = emptyList()
+        lightningDestAck = null
+        lightningDestSuffix = null
+    }
     /** Serializes final policy check + signing + spend recording across all send paths (LW-RT-02). */
     private val spendMutex = kotlinx.coroutines.sync.Mutex()
     var privacyAddress by mutableStateOf<String?>(null)
@@ -151,11 +193,20 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     var stakes by mutableStateOf<Loadable<Pair<List<StakeView>, EpochInfo>>>(Loadable.Idle)
     var validators by mutableStateOf<Loadable<List<ValidatorInfo>>>(Loadable.Idle)
     val records = mutableStateMapOf<String, TxRecord>()
-    /** mint → symbol, from verified on-chain metadata only (Phase E). */
+    /** mint → symbol, from verified on-chain metadata only (Phase E). Values are sanitized by [safeTokenDisplayName]. */
     val tokenSymbols = mutableStateMapOf<String, String>()
     val tokenLabel: (SolanaPublicKey) -> String = { m -> tokenSymbols[m.toBase58()] ?: (m.toBase58().take(4) + "…") }
     private var retry: (suspend () -> Unit)? = null
-    private val details = HashMap<String, TransactionDetail?>()
+    /** M-24: re-prepares the Lightning transfer from the Lightning Review screen. */
+    private var lightningRetry: (suspend () -> Unit)? = null
+    /**
+     * L-89: transaction-detail cache. Mutated from `Dispatchers.IO` (`loadActivity`, inside `net { }`) while
+     * `select()`/`applyConfig()` clear it on the Main thread — and three refresh loops can run `refreshHome()`
+     * concurrently. A plain HashMap is not thread-safe there. A synchronized map (not ConcurrentHashMap: this
+     * cache stores explicit nulls for "fetched, no detail", which ConcurrentHashMap forbids) keeps the exact
+     * `containsKey`/null semantics; values are immutable and the map is never iterated.
+     */
+    private val details = java.util.Collections.synchronizedMap(HashMap<String, TransactionDetail?>())
 
     suspend fun <T> net(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
@@ -171,15 +222,30 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         private set
 
     fun select(id: String) { leavePrivacy(); generation++; prefs.selectedWallet = id; balance = Loadable.Idle; activity = emptyList(); tokens = Loadable.Idle; stakes = Loadable.Idle; validators = Loadable.Idle; details.clear(); onSelect() }
+
+    /**
+     * M-09: drops the deleted wallet's transaction journal records (matched by its address).
+     * The Lightning policy is app-wide, not per-wallet, so it is only cleared by the caller when
+     * the last wallet is gone (see AppController).
+     */
+    fun forgetWallet(addressBase58: String) { journal.deleteForWallet(addressBase58) }
     /** Hook for token/stake state reset (Phase E/F). */
     internal var onSelect: () -> Unit = {}
 
+    /** Bumped whenever a prepared transaction is discarded (cancelReview/lock): a prepare() that
+     *  suspended on RPC must not resurrect its slot afterwards (L-20). */
+    private val prepareEpoch = AtomicLong(0L)
+
     fun onLock() {
+        prepareEpoch.incrementAndGet()
         prepared?.let { coordinator.cancel(it) }
         lightningPrepared?.let { coordinator.cancel(it) }
         leavePrivacy()
         prepared = null; review = null; lightningPrepared = null; lightningSelectedDest = null
+        lightningVerifiedWarning = null
+        lightningReview = null; lightningRetry = null
         lightningEstimatedBudget = null; lightningQuotesLive = false; lightningFeeError = null; retry = null
+        clearLightningDestChecks()
     }
 
     private fun closePrivacySession() {
@@ -328,6 +394,29 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         return Triple(warnings, if (isNew) S.ACK_NEW_RECIPIENT else null, confirmSuffixFor(to.toBase58(), isNew))
     }
 
+    /** H-08: poisoning check for a Lightning destination. The known set also includes the other trusted
+     *  addresses, so a lookalike of an already-trusted address is caught too. */
+    internal fun lightningPoisoning(to: SolanaPublicKey, w: WalletInfo): String? =
+        poisoning(to, w, extraKnown = lightningPolicy.trustedAddresses().map { it.address })
+
+    /** H-08: destination defences for Envio Relâmpago — the SAME rules as a normal send (lookalike
+     *  warning, new-destination acknowledgement, typed tail). Extracted so the send path itself is
+     *  regression-tested without the native session. A lookalike warning on an otherwise known
+     *  destination still demands an explicit acknowledgement: unlike the Review screen, Lightning
+     *  has no review step where the warning would otherwise be seen. */
+    internal fun lightningProtections(to: SolanaPublicKey, w: WalletInfo, nowMs: Long?): Triple<List<String>, String?, String?> {
+        val warnings = buildList { lightningPoisoning(to, w)?.let { add(it) } }
+        val isNew = isNewDestination(to.toBase58(), nowMs)
+        val suffix = confirmSuffixFor(to.toBase58(), isNew)
+        val ack = when {
+            suffix != null -> null // the typed tail replaces the tick box, as on Review
+            isNew -> S.ACK_NEW_RECIPIENT
+            warnings.isNotEmpty() -> warnings.first() // acknowledge the warning itself
+            else -> null
+        }
+        return Triple(warnings, ack, suffix)
+    }
+
     fun preparePrivacyWithdraw(recipient: String, amountText: String) = c.launchOp {
         val amount = UserAmount.sol(amountText)
         val session = privacySession ?: throw UserError("A sessão confidencial foi encerrada.")
@@ -363,6 +452,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         extraAck: String? = null,
         extraConfirmSuffix: String? = null,
     ) {
+        // L-19: arming a privacy operation discards the traditional and Lightning slots too.
+        discardPrepared()
+        cancelLightning()
         val session = privacySession ?: run { message.fill(0); throw UserError("A sessão confidencial foi encerrada.") }
         try {
             val parsed = JSONObject(net { session.privacyPreparedReview() })
@@ -397,7 +489,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 )
             }
             try {
-                enforcePrivacyPolicy(operation, counterparty, shieldedCounterparty, amount)
+                enforcePrivacyPolicy(operation, counterparty, shieldedCounterparty, amount, prepared.feeLamports)
             } catch (e: Exception) {
                 coordinator.cancelPrivacy(prepared)
                 throw e
@@ -439,7 +531,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             privacyShieldedDest = null
             throw UserError(S.BLOCKHASH_EXPIRED)
         }
-        enforcePrivacyPolicy(p.operation, p.publicCounterparty, privacyShieldedDest, p.amountLamports)
+        enforcePrivacyPolicy(p.operation, p.publicCounterparty, privacyShieldedDest, p.amountLamports, p.feeLamports)
         c.go(Screen.Authorize(AuthPurpose.PrivacySign(w.id)))
     }
 
@@ -465,7 +557,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
         // Re-check optional send protections right before signing, matching signAndSubmit().
         try {
-            enforcePrivacyPolicy(prepared.operation, prepared.publicCounterparty, shieldedDest, prepared.amountLamports)
+            enforcePrivacyPolicy(prepared.operation, prepared.publicCounterparty, shieldedDest, prepared.amountLamports, prepared.feeLamports)
         } catch (e: Exception) {
             session.close()
             throw e
@@ -501,6 +593,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             closePrivacySession()
             session.close()
         }
+        // M-16: record the debit BEFORE the broadcast (see recordPolicySpend). The privacy
+        // journal carries no amount by design, so this is the only recording for this send.
+        if (privacyCounts(prepared.operation, prepared.publicCounterparty)) {
+            recordPolicySpend(prepared.amountLamports, prepared.feeLamports, Base58.encode(signature))
+        }
         val record = try {
             net { coordinator.submitPrivacyV1(prepared, signature) }
         } catch (e: Exception) {
@@ -510,7 +607,6 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             signature.fill(0)
         }
         records[record.signature] = record
-        if (privacyCounts(prepared.operation, prepared.publicCounterparty)) recordPolicySpend(prepared.amountLamports)
         privacyPrepared = null
         privacyReview = null
         privacyShieldedDest = null
@@ -547,7 +643,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val g = generation
         val t = try {
             val list = net { reader.tokens(w.address) }
-            if (g == generation) list.forEach { h -> h.symbol?.let { tokenSymbols[h.state.mint.toBase58()] = it } }
+            if (g == generation) list.forEach { h -> h.symbol?.let { tokenSymbols[h.state.mint.toBase58()] = safeTokenDisplayName(it) } }
             Loadable.Ready(list, System.currentTimeMillis())
         } catch (e: RpcException) { Loadable.Failed(S.rpc(e), tokens.valueOrNull()) }
         if (g == generation) tokens = t
@@ -588,7 +684,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     /** Reconcile every unresolved local record (same signed bytes only). Returns true if something changed. */
     suspend fun reconcileTick(): Boolean {
-        val pending = net { journal.all().filter { it.unresolved } }
+        val all = net { journal.all() }
+        // M-16: recompose daily-limit debits lost by the old post-broadcast recording (runs even
+        // when no record is pending — a FINALIZED record is exactly the lost-debit case).
+        reconcilePolicySpends(all)
+        val pending = all.filter { it.unresolved }
         if (pending.isEmpty()) return false
         var changed = false
         for (r in pending) {
@@ -598,6 +698,44 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
         if (changed) { balance = Loadable.Idle; refreshHome(); if (stakes !is Loadable.Idle) refreshStakes() }
         return changed
+    }
+
+    /**
+     * M-16 defence in depth: recompose the daily-limit debit from the signed-transaction journal.
+     * Any SEND_SOL record that was signed — and therefore may have landed on-chain — but whose
+     * debit was never recorded (the app died between broadcast and the old post-broadcast
+     * recording, or the journal write after `sendTransaction` threw) is counted now. Records
+     * already counted are skipped via their signature, so a debit is never counted twice.
+     * Only SEND_SOL records count: token sends are not in the SOL limit, and privacy records
+     * carry no amount in the journal by design, so their debit relies solely on the
+     * pre-broadcast recording in [recordPolicySpend]. Touches the network only when an
+     * unrecorded candidate exists; with no verified network clock this tick, nothing is
+     * recorded and the next tick retries. Never throws.
+     */
+    private suspend fun reconcilePolicySpends(all: List<TxRecord>) {
+        val recorded = policy.recordedSpendSignatures().toMutableSet()
+        // Cheap local pre-check (no network, no clock): only fetch verified network time when an
+        // unrecorded, countable debit exists at all. This is a superset of the window filter in
+        // [spendRecompositionCandidates]; the pure function below stays authoritative.
+        if (all.none { r ->
+                r.kind == TxKind.SEND_SOL && r.state.signed &&
+                    r.state != TransactionState.EXPIRED &&
+                    !(r.state == TransactionState.FAILED && r.statusVerified) &&
+                    (r.amountUnits ?: 0L) > 0L && r.signature !in recorded
+            }) return
+        val nowMs = fetchNetworkTimeOrNull() ?: return
+        var recomposed = 0
+        for (r in spendRecompositionCandidates(all, recorded, nowMs)) {
+            policy.recordUnanchoredSpend(r.amountUnits ?: continue)
+            policy.markSpendRecorded(r.signature)
+            recorded += r.signature
+            recomposed++
+        }
+        if (recomposed > 0) {
+            // Anchor the recomposed debits (and any other pending unanchored spend) to the verified clock.
+            policy.reconcileUnanchored(nowMs)
+            policyVersion++
+        }
     }
 
     // ------------------------------------------------------------------ send protections
@@ -628,38 +766,76 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (intent.kind != TxKind.SEND_SOL && intent.kind != TxKind.SEND_TOKEN) return
         val dest = intent.counterparty ?: return
         if (!policyActive()) return
-        val lamports = if (intent.kind == TxKind.SEND_SOL) intent.amountUnits ?: 0L else 0L
+        if (intent.kind == TxKind.SEND_TOKEN) {
+            // M-15: token sends never counted toward the SOL limit; they have their own per-mint daily cap
+            // in native units (no cap set = blocked while a SOL daily limit is on).
+            val mint = intent.mint ?: throw UserError("O token deste envio não pôde ser conferido.")
+            verdict(policy.checkToken(dest, mint, intent.amountUnits ?: 0L, policyNow(), ownAddresses))
+            return
+        }
+        // L-23: the daily limit promises a ceiling on SOL leaving the wallet ("Máximo de SOL que pode sair"),
+        // so the network fee counts too — a SOL send at exactly the limit would otherwise leave limit + fee.
+        val lamports = if (intent.kind == TxKind.SEND_SOL) {
+            val amount = intent.amountUnits ?: 0L
+            val fee = intent.budget?.totalFeeLamports ?: 0L
+            if (amount > Long.MAX_VALUE - fee) Long.MAX_VALUE else amount + fee
+        } else 0L
         verdict(policy.check(dest, lamports, policyNow(), ownAddresses))
     }
 
     /** Envio Relâmpago: the regular send policy (contacts-only + daily limit) for a SOL transfer to [dest]. */
-    private suspend fun enforceLightningPolicy(dest: String, lamports: Long) {
+    private suspend fun enforceLightningPolicy(dest: String, lamports: Long, feeLamports: Long = 0L) {
         if (!policyActive()) return
-        verdict(policy.check(dest, lamports, policyNow(), ownAddresses))
+        // L-23: see enforcePolicy — the fee is part of the outflow. Saturating: amount and fee are both bounded
+        // (PIN-only cap 0,5 SOL, fee cap 0,005 SOL), so this cannot wrap in practice.
+        val total = if (lamports > Long.MAX_VALUE - feeLamports) Long.MAX_VALUE else lamports + feeLamports
+        verdict(policy.check(dest, total, policyNow(), ownAddresses))
     }
 
-    private fun privacyCounts(operation: String, counterparty: String?): Boolean =
-        operation == "transfer_sol" || (operation == "withdraw_sol" && counterparty !in ownAddresses)
+    /**
+     * H-06: the single public address a confidential withdrawal may return to without counting
+     * against the daily limit — the active wallet's own address, i.e. the wallet that owns the
+     * confidential balance being withdrawn. Every other destination counts in full, including
+     * other wallets held in this app: an imported wallet (even the attacker's) used to be exempt
+     * because [ownAddresses] listed every wallet, which annulled the daily limit for the whole
+     * confidential balance (and, via a prior deposit, for public SOL converted to it).
+     * `deposit_sol` stays exempt by design (not a loss: the SOL remains in the user's own
+     * confidential balance).
+     */
+    internal fun privacyReturnAddress(): String? = wallet()?.address?.toBase58()
+
+    /** H-06: extracted (like [withdrawProtections]) so the withdrawal limit decision is
+     *  regression-tested without the native privacy session. Fail-closed: a null counterparty
+     *  or no active wallet counts. */
+    internal fun privacyCounts(operation: String, counterparty: String?): Boolean =
+        operation == "transfer_sol" ||
+            (operation == "withdraw_sol" && (counterparty == null || counterparty != privacyReturnAddress()))
 
     private suspend fun enforcePrivacyPolicy(
         operation: String,
         counterparty: String?,
         shieldedCounterparty: String?,
         amount: Long,
+        feeLamports: Long = 0L,
     ) {
         if (!policyActive() || operation == "deposit_sol") return
         val now = policyNow()
+        // L-23: the fee is part of the outflow whenever the operation itself is counted (see enforcePolicy).
+        val counted = if (amount > Long.MAX_VALUE - feeLamports) Long.MAX_VALUE else amount + feeLamports
         when (operation) {
             "transfer_sol" -> {
                 val fullShielded = shieldedCounterparty
                     ?.let { ParsedShieldedAddress.parseOrNull(it)?.takeIf { p -> p.canonicalBase58 == it }?.canonicalBase58 }
                     ?: throw UserError("A identidade confidencial completa (97 bytes) não pôde ser conferida.")
                 val ownShielded = setOfNotNull(privacyAddress)
-                verdict(policy.checkShielded(fullShielded, amount, now, ownShielded))
+                verdict(policy.checkShielded(fullShielded, counted, now, ownShielded))
             }
             "withdraw_sol" -> {
                 val dest = counterparty ?: throw UserError("O destino da operação não pôde ser conferido.")
-                verdict(policy.check(dest, if (privacyCounts(operation, dest)) amount else 0L, now, ownAddresses))
+                // H-06: only the return to the active wallet is exempt from the allowlist; any other
+                // own wallet (e.g. imported) must be a matured contact in allowlist mode, and always
+                // counts against the daily limit (see privacyCounts).
+                verdict(policy.check(dest, if (privacyCounts(operation, dest)) counted else 0L, now, setOfNotNull(privacyReturnAddress())))
             }
             else -> throw UserError("Operação confidencial não reconhecida.")
         }
@@ -673,21 +849,65 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 val left = r.removePrefix(com.lockwallet.app.policy.SendPolicy.LIMIT_PREFIX).toLongOrNull() ?: 0L
                 throw UserError("Acima do limite diário. Disponível nas próximas 24 h: ${Fmt.sol(left)} SOL.")
             }
+            if (r.startsWith(com.lockwallet.app.policy.SendPolicy.TOKEN_LIMIT_PREFIX)) {
+                // M-15: "tokenlimit:<mint>|<remaining native units>".
+                val payload = r.removePrefix(com.lockwallet.app.policy.SendPolicy.TOKEN_LIMIT_PREFIX)
+                val mint = payload.substringBefore("|")
+                val left = payload.substringAfter("|", "").toLongOrNull() ?: 0L
+                val name = tokenSymbols[mint] ?: "token"
+                val cap = policy.dailyTokenLimitUnits(mint)
+                if (cap <= 0L) throw UserError(
+                    "Envio de $name bloqueado: com o limite diário ativo, cada token precisa de um limite diário " +
+                        "próprio. Defina-o na tela de envio do token."
+                )
+                val decimals = tokens.valueOrNull()?.firstOrNull { it.state.mint.toBase58() == mint }?.mint?.decimals
+                val leftStr = if (decimals != null) "${Fmt.units(left, decimals)} $name" else "$left unidades de $name"
+                throw UserError("Acima do limite diário de $name. Disponível nas próximas 24 h: $leftStr.")
+            }
             throw UserError(r)
         }
     }
 
-    private suspend fun recordPolicySpend(lamports: Long) {
+    /**
+     * L-23: records the full SOL outflow — amount + network fee — so the rolling 24 h window sees what really
+     * left the wallet. The fee is the prepared transaction's shown fee (the upper bound computed from the exact
+     * bytes, never below the protocol fee); recording the bound can only block a later send earlier, never later.
+     * [signature] makes the recording idempotent (M-16): retrying the same signed bytes never counts twice.
+     */
+    private suspend fun recordPolicySpend(amountLamports: Long, feeLamports: Long = 0L, signature: String? = null) {
+        val lamports = if (amountLamports > Long.MAX_VALUE - feeLamports) Long.MAX_VALUE else amountLamports + feeLamports
         if (lamports <= 0L) return
+        if (signature != null && policy.isSpendRecorded(signature)) return
         // Always recorded (even with no limit set) so a limit enabled later already sees today's sends.
-        // Never consult System.currentTimeMillis() (R5): if verified dual-RPC time is unreachable after broadcast,
-        // persist in the unanchored ledger and anchor on the next verified network clock.
+        // M-16: the debit is persisted BEFORE the broadcast, never after it. The old order
+        // (broadcast, then a slow dual-RPC clock fetch, then the write) lost the whole debit
+        // whenever the process died during the fetch or the journal write after sendTransaction
+        // threw. The unanchored ledger is written first — a purely local, synchronous write with
+        // no network call in front of it — so the debit survives a process death at any later
+        // point; the verified network clock only anchors it afterwards (best effort; settle()
+        // anchors it on the next check if the clock is unreachable now). A signed transaction
+        // that may land counts as spent, matching the existing conservative rule for UNKNOWN
+        // records. [signature] makes the recording idempotent: retrying the same signed bytes
+        // (same deterministic Ed25519 signature) never counts the debit twice. A submit that
+        // throws before any broadcast may over-count one debit for up to 24 h — fails closed
+        // toward the limit, never the other way. Never consult System.currentTimeMillis() (R5).
+        policy.recordUnanchoredSpend(lamports)
+        if (signature != null) policy.markSpendRecorded(signature)
+        val netNow = fetchNetworkTimeOrNull()
+        if (netNow != null) policy.reconcileUnanchored(netNow)
+        policyVersion++
+    }
+
+    /** M-15: mirror of [recordPolicySpend] for a token send, in the mint's native units. */
+    private suspend fun recordTokenSpend(mint: String, units: Long) {
+        if (units <= 0L) return
+        // Always recorded (even with no limit set) so a limit enabled later already sees today's token sends.
         val netNow = fetchNetworkTimeOrNull()
         if (netNow != null) {
             policy.reconcileUnanchored(netNow)
-            policy.recordSpend(lamports, netNow)
+            policy.recordTokenSpend(mint, units, netNow)
         } else {
-            policy.recordUnanchoredSpend(lamports)
+            policy.recordUnanchoredTokenSpend(mint, units)
         }
         policyVersion++
     }
@@ -702,7 +922,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
      */
     private fun isNewDestination(address: String, nowMs: Long? = null): Boolean {
         val contact = policy.contact(address)
-        if (contact == null) return address !in prefs.recipients && address !in ownAddresses
+        // H-06: only the active wallet's own address is "known" by construction. Any other wallet
+        // held in this app (imported or created) is a new destination until it is in the recipient
+        // history or a matured contact — otherwise importing an attacker's wallet would also
+        // dispense the acknowledgement and the typed tail.
+        if (contact == null) return address !in prefs.recipients && address != privacyReturnAddress()
         val now = nowMs ?: return true // no verified network clock: fail closed, keep the confirmation.
         val freshSince = now - com.lockwallet.app.policy.SendPolicy.COOLDOWN_MS
         return contact.addedAtMs > freshSince || (contact.editedAtMs != null && contact.editedAtMs > freshSince)
@@ -732,19 +956,36 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         }
     }
 
+    /** M-15: per-mint daily token cap in native units (blank = remove the cap, i.e. block the token). */
+    fun requestTokenLimit(mint: String, text: String, decimals: Int) = c.launchOp {
+        val units = if (text.isBlank()) 0L else UserAmount.units(text, decimals)
+        if (policy.tokenLimitChangeLoosens(mint, units)) {
+            c.go(Screen.Authorize(AuthPurpose.LoosenPolicy(PolicyChange.TokenLimit(mint, units))))
+        } else {
+            policy.requestTokenLimit(mint, units, policyNow()); policyVersion++
+        }
+    }
+
     /** Called after the PIN for a loosening change. */
     internal suspend fun applyPolicyLoosening(change: PolicyChange) {
-        when (change) {
-            PolicyChange.ConfirmNewOff -> policy.confirmNewAddress = false
-            PolicyChange.AllowlistOff -> if (policy.allowlistOnly) policy.requestAllowlistOff(policyNow())
-            is PolicyChange.Limit -> policy.requestLimit(change.lamports, policyNow())
+        // L-24: a second loosening while another is pending is refused by SendPolicy (IllegalStateException);
+        // surface it as a user-facing error instead of the generic "unexpected" message.
+        try {
+            when (change) {
+                PolicyChange.ConfirmNewOff -> policy.confirmNewAddress = false
+                PolicyChange.AllowlistOff -> if (policy.allowlistOnly) policy.requestAllowlistOff(policyNow())
+                is PolicyChange.Limit -> policy.requestLimit(change.lamports, policyNow())
+                is PolicyChange.TokenLimit -> policy.requestTokenLimit(change.mint, change.units, policyNow())
+            }
+        } catch (e: IllegalStateException) {
+            throw UserError(e.message ?: S.UNEXPECTED)
         }
         policyVersion++
     }
 
     /** Applies matured pending changes and reconciles unanchored spends/contacts using verified network time. */
     suspend fun settlePolicy() {
-        if (policy.pending() == null && policy.unanchoredSpendLamports() == 0L &&
+        if (policy.pending() == null && policy.unanchoredSpendLamports() == 0L && !policy.needsTokenSettle() &&
             policy.contacts().none { it.addedAtMs == com.lockwallet.app.policy.SendPolicy.UNANCHORED_CONTACT_TIME }
         ) return
         runCatching { net { net.networkTimeMs() } }.getOrNull()?.let { policy.settle(it); policyVersion++ }
@@ -817,7 +1058,25 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     /** Applies the removal after PIN. Removing only tightens the policy. */
-    internal fun applyRemoveContact(address: String) { policy.removeContact(address); policyVersion++ }
+    internal fun applyRemoveContact(address: String) {
+        try {
+            policy.removeContact(address)
+        } catch (e: IllegalArgumentException) {
+            c.error = e.message
+            return
+        }
+        // M-26 (partial): a removed contact must not keep its "known destination" status — the recipient
+        // history would otherwise keep dispensing the typed-tail confirmation for that address forever.
+        // Removing the address from the history restores the new-destination confirmation on the next send.
+        prefs.recipients = prefs.recipients - address
+        policyVersion++
+    }
+
+    /** M-25: drops only the unreadable address-book entries, keeping every readable contact. */
+    fun repairContacts() {
+        policy.discardDamagedEntries()
+        policyVersion++
+    }
 
     // ------------------------------------------------------------------ send SOL
 
@@ -832,6 +1091,20 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val (intent, info) = net { buildSol(w, to, amountText, max, destNowMs) }
         prepare(intent, info) { doReviewSol(toText, amountText, max) }
     }
+
+    /** H-07: the exact single-source warning, shared verbatim by the traditional send and Lightning. */
+    private fun singleSourceWarning(): String = com.lockwallet.app.ui.tr(
+        en = "State read from a single RPC or custom primary without independent cross-verification.",
+        zh = "状态来自单一 RPC 或自定义主节点，未经独立交叉验证。",
+        hi = "स्वतंत्र क्रॉस-सत्यापन के बिना एकल RPC या कस्टम प्राथमिक नोड से स्थिति पढ़ी गई।",
+        es = "Estado leído de un solo RPC o primario personalizado sin verificación cruzada independiente.",
+        ar = "تمت قراءة الحالة من خادم RPC واحد أو خادم مخصص دون تحقق مستقل متقاطع.",
+        fr = "État lu depuis un seul RPC ou un nœud personnalisé sans vérification croisée indépendante.",
+        bn = "স্বতন্ত্র ক্রস-যাচাই ছাড়াই একক RPC বা কাস্টম প্রাইমারি থেকে অবস্থা পড়া হয়েছে।",
+        pt = "Estado lido de um único RPC ou servidor personalizado sem confirmação independente.",
+        id = "Status dibaca dari satu RPC atau server kustom tanpa verifikasi silang independen.",
+        ur = "آزاد کراس تصدیق کے بغیر واحد RPC یا کسٹم سرور سے اسٹیٹ پڑھی گئی۔",
+    )
 
     private fun buildSol(w: WalletInfo, to: SolanaPublicKey, amountText: String, max: Boolean, destNowMs: Long? = null): Pair<TxIntent, ReviewInfo> {
         val me = w.address
@@ -852,18 +1125,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (dest == null && amount < rent0) throw UserError(S.newAccountMin(rent0))
         val warnings = mutableListOf<String>()
         if (!balRead.crossChecked || !destRead.crossChecked || prefs.customRpc) {
-            warnings += com.lockwallet.app.ui.tr(
-                en = "State read from a single RPC or custom primary without independent cross-verification.",
-                zh = "状态来自单一 RPC 或自定义主节点，未经独立交叉验证。",
-                hi = "स्वतंत्र क्रॉस-सत्यापन के बिना एकल RPC या कस्टम प्राथमिक नोड से स्थिति पढ़ी गई।",
-                es = "Estado leído de un solo RPC o primario personalizado sin verificación cruzada independiente.",
-                ar = "تمت قراءة الحالة من خادم RPC واحد أو خادم مخصص دون تحقق مستقل متقاطع.",
-                fr = "État lu depuis un seul RPC ou un nœud personnalisé sans vérification croisée indépendante.",
-                bn = "স্বতন্ত্র ক্রস-যাচাই ছাড়াই একক RPC বা কাস্টম প্রাইমারি থেকে অবস্থা পড়া হয়েছে।",
-                pt = "Estado lido de um único RPC ou servidor personalizado sem confirmação independente.",
-                id = "Status dibaca dari satu RPC atau server kustom tanpa verifikasi silang independen.",
-                ur = "آزاد کراس تصدیق کے بغیر واحد RPC یا کسٹم سرور سے اسٹیٹ پڑھی گئی۔",
-            )
+            warnings += singleSourceWarning()
         }
         poisoning(to, w)?.let { warnings += it }
         if (dest != null && dest.owner != ProgramIds.SYSTEM) warnings += S.destOwnedBy(dest.owner.toBase58())
@@ -880,30 +1142,58 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     /** Address poisoning (spec §13.6): see [com.lockwallet.app.policy.Lookalike]. */
-    internal fun poisoning(to: SolanaPublicKey, w: WalletInfo): String? {
+    internal fun poisoning(to: SolanaPublicKey, w: WalletInfo, extraKnown: Iterable<String> = emptyList()): String? {
         val t = to.toBase58()
-        val known = prefs.recipients + c.wallets.map { it.address.toBase58() } + policy.contacts().map { it.address }
+        val known = com.lockwallet.app.policy.knownWithEmbedded(
+            prefs.recipients + c.wallets.map { it.address.toBase58() } + policy.contacts().map { it.address } + extraKnown)
         val look = com.lockwallet.app.policy.Lookalike.find(t, known.distinct())
         return look?.let { S.similarTo(it) }
     }
 
     /** Builds, analyses, prices and simulates; then shows the Review screen (refusals are shown there too). */
     internal suspend fun prepare(intent: TxIntent, info: ReviewInfo, again: suspend () -> Unit) {
-        prepared?.let { coordinator.cancel(it) }
+        // L-19: the three prepared slots are independent — arming one discards the other two, so a
+        // stale review can never be signed against a balance another flow already spent.
+        val epoch = prepareEpoch.get()
+        discardPrepared()
+        cancelLightning()
+        cancelPrivacyReview()
         enforcePolicy(intent)
         val p = net { coordinator.prepare(if (intent.autoBudget) intent else intent.withAutoBudget()) }
-        prepared = p; review = info
+        // L-20: a cancel or a lock may have fired while suspended on RPC above. Never resurrect
+        // the slot (or navigate to Review) after that — drop the fresh prepare instead.
+        if (prepareEpoch.get() != epoch || c.locked) { coordinator.cancel(p); return }
+        // L-81: the ReviewInfo lines were computed with the pre-budget fee; once the prepare has
+        // run, the prepared values are exact — show the simulated balance-after and the final fee.
+        val lines = if (p.signable) info.lines.map { (k, v) ->
+            when (k) {
+                "Saldo depois" -> k to (p.simulatedPayerLamports?.let { "${Fmt.solGrouped(it)} SOL" } ?: v)
+                "Taxa" -> k to (p.feeLamports?.let { "${Fmt.sol(it)} SOL" } ?: v)
+                else -> k to v
+            }
+        } else info.lines
+        prepared = p; review = if (lines == info.lines) info else info.copy(lines = lines)
         retry = again
         c.go(Screen.Review)
     }
 
-    fun cancelReview() { prepared?.let { coordinator.cancel(it) }; prepared = null; review = null; c.home() }
+    /** Discards the armed traditional transaction without navigating (L-19: home() must do this too). */
+    fun discardPrepared() { prepared?.let { coordinator.cancel(it) }; prepared = null; review = null }
+
+    fun cancelReview() { prepareEpoch.incrementAndGet(); discardPrepared(); c.home() }
 
     /** "Assinar": refresh validity first; the PIN screen follows. */
     fun authorize() = c.launchOp {
         val p = prepared ?: return@launchOp
         val w = wallet() ?: return@launchOp
         if (!p.signable || p.intent.wallet != w.address) return@launchOp
+        // M-22: re-check intent vs decoded bytes here, not only in prepare(): `prepared` lives in
+        // mutable memory, and a swapped object (or a message replaced between Review and the PIN
+        // prompt) must never reach signing even if it carries a consistent-looking hash.
+        if (reconcileIntentWithOps(p.intent, p.analysis.ops).isNotEmpty()) {
+            notice = TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.INTENT_MISMATCH)
+            return@launchOp
+        }
         if (!net { coordinator.stillValid(p) }) { notice = S.BLOCKHASH_EXPIRED; return@launchOp }
         enforcePolicy(p.intent)
         c.go(Screen.Authorize(AuthPurpose.Sign(w.id)))
@@ -917,6 +1207,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         lightningPrepared?.let { coordinator.cancel(it) }
         lightningPrepared = null
         lightningSelectedDest = null
+        lightningVerifiedWarning = null
+        clearLightningDestChecks()
+        lightningReview = null
+        lightningRetry = null
     }
 
     fun lightningRemainingCooldownMs(): Long {
@@ -962,6 +1256,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (lightningPolicy.trustedAddress(key.toBase58()) != null) {
             throw UserError("Este endereço já está cadastrado.")
         }
+        // H-08: a lookalike of a known address must never become a trusted address — the planting step
+        // itself is refused (PIN+biometria+cooldown are unchanged for legitimate addresses). The address
+        // can still be paid through the normal send flow, which warns instead of blocking.
+        poisoning(key, w, extraKnown = lightningPolicy.trustedAddresses().map { it.address })?.let { throw UserError(it) }
         val netNow = policyNow()
         val clk = c.provider.attemptClock()
         val rem = lightningPolicy.remainingCooldownMs(netNow, clk.bootCount(), clk.elapsedRealtimeMs())
@@ -1081,33 +1379,74 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     /**
-     * Prepares and authorizes an Envio Relâmpago SOL transfer strictly to a previously registered
+     * Prepares an Envio Relâmpago SOL transfer strictly to a previously registered
      * trusted address, using an isolated [TxCoordinator.lightningBudgetFor] compute budget.
+     *
+     * H-08: [typedTail]/[acked] carry the destination confirmation collected on the Lightning send
+     * screen (typed tail for a new destination, acknowledgement otherwise). The model re-verifies
+     * them against the freshly computed defences before any authorization — a direct call without
+     * the confirmation pauses the send instead of authorizing it.
+     *
+     * M-24: the prepared transfer is shown on the Lightning Review screen (decoded ops,
+     * simulation, binding hash, analyzer warnings) and only authorized from there —
+     * the biometric/PIN step still happens afterwards via [authorizeLightning].
      */
     fun sendLightningSol(
         trustedAddress: String,
         amountText: String,
         multiplier: com.lockwallet.data.rpc.LightningMultiplier,
-    ) = c.launchOp {
+        typedTail: String? = null,
+        acked: Boolean = false,
+    ) = c.launchOp { doSendLightningSol(trustedAddress, amountText, multiplier, typedTail, acked) }
+
+    private suspend fun doSendLightningSol(
+        trustedAddress: String,
+        amountText: String,
+        multiplier: com.lockwallet.data.rpc.LightningMultiplier,
+        typedTail: String? = null,
+        acked: Boolean = false,
+    ) {
+        // M-12: capture the session epoch before any suspension. If the vault locks while the RPC
+        // prepare is in flight (e.g. onStop -> lockNow), onLock() cancels the old lightningPrepared
+        // — but without this check the coroutine would resume, create a *new* lightningPrepared
+        // and fire the biometric prompt over the lock screen. Abort instead; nothing is signed.
+        val startEpoch = c.lifecycleEpochSnapshot
         val w = wallet() ?: throw UserError(S.NO_WALLET)
         if (lightningPolicy.isTampered()) throw UserError("Armazenamento do Envio Relâmpago inválido.")
         val trusted = lightningPolicy.trustedAddress(trustedAddress)
             ?: throw UserError("Selecione um endereço previamente cadastrado nos Endereços confiáveis.")
         val to = SolanaPublicKey.fromBase58OrNull(trusted.address) ?: throw UserError(S.BAD_ADDRESS)
         if (to == w.address) throw UserError(S.SELF_SEND)
-        val pinOnlyMode = !c.lightningBiometricReady
         val amount = UserAmount.sol(amountText)
-        if (pinOnlyMode && amount > com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS) {
-            throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL por transferência.")
+        // M-14: the 0.5 SOL per-transfer cap applies in both modes — a biometric session must
+        // never sign a Lightning transfer above it. Fail fast here so the user is told before
+        // the biometric prompt; signLightningAndSubmit re-checks under spendMutex.
+        if (amount > com.lockwallet.app.policy.LightningPolicy.MAX_LAMPORTS_PER_TRANSFER) {
+            throw UserError("O limite máximo do Envio Relâmpago é de 0,5 SOL por transferência.")
         }
         // R4-S1: Envio Relâmpago obeys the same send protections as a regular send (contacts-only mode with its
         // 24 h aging and the daily limit). A trusted address only shortens the review, never the protections.
         enforceLightningPolicy(to.toBase58(), amount)
-        val (intent, budget) = net {
+        // MERGE wart fix (RELATORIO §6.3 item 7): a failed re-prepare must NOT clear the old
+        // review — lightningReview/lightningRetry are only replaced after a successful re-prepare
+        // (assignment below), exactly like the traditional flow, where prepare() only assigns
+        // `prepared`/`review` after coordinator.prepare() succeeds. Clearing here left the
+        // Lightning Review screen showing "Nada para revisar." on any re-prepare failure.
+        lightningVerifiedWarning = null
+        var singleSourceBalance = false
+        var destWasNull = false
+        var destOwner: SolanaPublicKey? = null
+        val (intent, budget, remaining) = net {
             val me = w.address
-            val bal = reader.balance(me)
+            // H-07: same dual-RPC verification as the traditional send (buildSol). The DEST_EXECUTABLE
+            // gate is the only defence against total loss to a program account, so it must rest on two
+            // independent RPCs: a single-source answer cannot be trusted for it — fail closed.
+            val balRead = reader.balanceVerified(me)
+            val bal = balRead.value
             val rent0 = reader.rentExempt(0)
-            val dest = reader.account(to)
+            val destRead = reader.accountVerified(to)
+            val dest = destRead.value
+            if (!destRead.crossChecked) throw UserError(S.LIGHTNING_DEST_UNVERIFIED)
             if (dest?.executable == true) throw UserError(S.DEST_EXECUTABLE)
             val b = coordinator.lightningBudgetFor(
                 com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS,
@@ -1116,37 +1455,123 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             )
             val fee = b.totalFeeLamports
             if (amount <= 0L || amount > bal - fee) throw UserError(S.insufficient(bal, fee))
-            val remaining = bal - amount - fee
-            if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - fee))
+            val rem = bal - amount - fee
+            if (rem in 1 until rent0) throw UserError(S.residual(rent0, bal - fee))
             if (dest == null && amount < rent0) throw UserError(S.newAccountMin(rent0))
-            TxIntent(
-                TxKind.SEND_SOL,
-                me,
-                "Relâmpago (${multiplier.label}): ${Fmt.sol(amount)} SOL → ${trusted.label}",
-                to.toBase58(),
-                amount,
-                9,
-                null,
-                listOf(SystemIx.transfer(me, to, amount)),
-                autoBudget = true,
-                budget = b,
-            ) to b
+            // H-07: a lying balance alone can only fail the transaction on-chain, so a single-source
+            // balance (or a custom primary) warns instead of blocking — but the warning must reach the
+            // user before signing (biometric prompt / PIN screen), alongside the Lightning Review.
+            singleSourceBalance = !balRead.crossChecked || prefs.customRpc
+            destWasNull = dest == null
+            destOwner = dest?.owner
+            Triple(
+                TxIntent(
+                    TxKind.SEND_SOL,
+                    me,
+                    // L-43: the PIN screen shows only this summary before signing, so the abbreviated
+                    // destination rides along with the label — two trusted entries both called
+                    // "Corretora" are otherwise indistinguishable at the moment of authorization.
+                    "Relâmpago (${multiplier.label}): ${Fmt.sol(amount)} SOL → ${trusted.label} (${to.toBase58().take(4)}…${to.toBase58().takeLast(4)})",
+                    to.toBase58(),
+                    amount,
+                    9,
+                    null,
+                    listOf(SystemIx.transfer(me, to, amount)),
+                    autoBudget = true,
+                    budget = b,
+                ),
+                b,
+                rem,
+            )
         }
+        // M-12: the vault locked while the balance/budget reads were in flight — abort before
+        // writing any prepared state or authorizing.
+        if (startEpoch != c.lifecycleEpochSnapshot) throw UserError("Sessão encerrada por segurança. Confirme de novo.")
+        // L-23: the fee is part of the outflow — enforce on amount + shown fee now that the budget is known.
+        enforceLightningPolicy(to.toBase58(), amount, budget.totalFeeLamports)
+        // H-07: assigned here (caller side), not inside net {} — same pattern as lightningEstimatedBudget.
+        lightningVerifiedWarning = if (singleSourceBalance) singleSourceWarning() else null
         lightningEstimatedBudget = budget
+        // L-19: arming a Lightning transfer discards the traditional and privacy slots too.
+        discardPrepared()
+        cancelPrivacyReview()
         lightningPrepared?.let { coordinator.cancel(it) }
-        val prep = net { coordinator.prepare(intent) }
+        val prep = net { coordinator.prepare(intent, TxCoordinator.MAX_LIGHTNING_PRIORITY) }
+        // M-12: the vault locked while prepare was in flight — drop the fresh prepare (it must
+        // never become the new lightningPrepared) and abort before any authorization.
+        if (startEpoch != c.lifecycleEpochSnapshot) {
+            coordinator.cancel(prep)
+            throw UserError("Sessão encerrada por segurança. Confirme de novo.")
+        }
         if (!prep.signable) {
             val reason = prep.blockers.firstOrNull()?.let { TxText.blocker(it) }
                 ?: prep.analysis.blockers.firstOrNull()?.let { TxText.finding(it) }
                 ?: S.FEE_UNKNOWN
             coordinator.cancel(prep)
+            lightningVerifiedWarning = null
             throw UserError(reason)
+        }
+        // H-08: the same destination defences as a normal send — lookalike warning, new-destination
+        // acknowledgement and the typed tail. They run after the prepare so balance/fee/policy failures
+        // still surface first. The pause happens before the Review is built, so the Lightning screen
+        // shows the warnings/confirmation; the next tap re-runs this function and the model
+        // re-verifies the confirmation before any authorization.
+        val (warnings, ackText, suffix) = lightningProtections(to, w, fetchNetworkTimeOrNull())
+        lightningDestChecksAddress = to.toBase58()
+        lightningDestWarnings = warnings
+        lightningDestAck = ackText
+        lightningDestSuffix = suffix
+        if (suffix != null && typedTail != suffix) {
+            coordinator.cancel(prep)
+            return
+        }
+        if (suffix == null && ackText != null && !acked) {
+            coordinator.cancel(prep)
+            return
         }
         lightningPrepared = prep
         lightningSelectedDest = to.toBase58()
+        // M-24: same destination warnings as the traditional send review (buildSol). Named
+        // reviewWarnings (not `warnings`) because the H-08 dest-check list above already owns
+        // that name in this scope; the Review shows this fuller set.
+        val reviewWarnings = mutableListOf<String>()
+        if (destWasNull) reviewWarnings += S.DEST_NEW
+        destOwner?.let { if (it != ProgramIds.SYSTEM) reviewWarnings += S.destOwnedBy(it.toBase58()) }
+        if (!Ed25519Curve.isOnCurve(to.toByteArray())) reviewWarnings += S.DEST_OFF_CURVE
+        poisoning(to, w)?.let { reviewWarnings += it }
+        lightningReview = ReviewInfo(
+            "Envio Relâmpago",
+            listOf(
+                "Valor" to "${Fmt.sol(amount)} SOL",
+                "Identificação" to trusted.label,
+                "Saldo depois" to "${Fmt.solGrouped(remaining)} SOL",
+            ),
+            reviewWarnings,
+            ackText = null,
+        )
+        lightningRetry = { doSendLightningSol(trustedAddress, amountText, multiplier, typedTail, acked) }
+        c.go(Screen.LightningReview)
+    }
+
+    /** M-24: "Confirmar" on the Lightning Review screen — revalidates, then asks biometrics/PIN. */
+    fun authorizeLightning() = c.launchOp {
+        val p = lightningPrepared ?: return@launchOp
+        val w = wallet() ?: return@launchOp
+        if (!p.signable || p.intent.wallet != w.address) return@launchOp
+        if (!net { coordinator.stillValid(p) }) { notice = S.BLOCKHASH_EXPIRED; return@launchOp }
+        try { enforceLightningPolicy(p.intent.counterparty ?: return@launchOp, p.intent.amountUnits ?: 0L) } catch (e: UserError) { notice = e.message; return@launchOp }
         c.authorizeLightningSendInOp()
     }
 
+    /** M-24: "Revisar de novo" on the Lightning Review screen (expired blockhash / policy change). */
+    fun reviewLightningAgain() { val r = lightningRetry ?: return; notice = null; c.launchOp { r() } }
+
+    /** M-24: "Cancelar" on the Lightning Review screen — discards the prepared transfer. */
+    fun cancelLightningReview() { cancelLightning(); c.home() }
+
+    // M-14: [pinOnlyMode] no longer selects the cap — the 0.5 SOL per-transfer cap applies in
+    // both modes (app-level check below + custody backstop), so the parameter is kept for the
+    // M-24 call contract (biometric vs PIN authorization path), not for a different limit.
     internal suspend fun signLightningAndSubmit(s: UnlockedWallet, pinOnlyMode: Boolean) = spendMutex.withLock {
         val p = lightningPrepared
         val selectedDest = lightningSelectedDest
@@ -1154,6 +1579,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         try {
             if (p == null || !p.signable || selectedDest == null || s.info.address != p.intent.wallet) {
                 throw UserError("Nenhuma transferência Relâmpago pronta para assinatura.")
+            }
+            // M-22: same intent-vs-bytes re-check as the traditional path (mutable prepared state).
+            if (reconcileIntentWithOps(p.intent, p.analysis.ops).isNotEmpty()) {
+                throw UserError(TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.INTENT_MISMATCH))
             }
             if (lightningPolicy.isTampered() || lightningPolicy.trustedAddress(selectedDest) == null) {
                 throw UserError("O destinatário não consta nos Endereços confiáveis.")
@@ -1167,24 +1596,56 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 throw UserError(S.BLOCKHASH_EXPIRED)
             }
             val amount = p.intent.amountUnits ?: Long.MAX_VALUE
-            val maxCap = if (pinOnlyMode) com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS else null
-            if (maxCap != null && amount > maxCap) {
-                throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL.")
+            // M-14: re-check the 0.5 SOL per-transfer cap under spendMutex, in both modes.
+            // Custody enforces the same cap for biometric sessions as a backstop.
+            val maxCap = com.lockwallet.app.policy.LightningPolicy.MAX_LAMPORTS_PER_TRANSFER
+            if (amount > maxCap) {
+                throw UserError("O limite máximo do Envio Relâmpago é de 0,5 SOL por transferência.")
             }
             // Re-verify contacts-only mode and the daily limit right before signing under spendMutex
             // (LW-RT-02 / §5.3; R4-S1: contacts-only mode was not applied to Envio Relâmpago).
-            enforceLightningPolicy(selectedDest, amount)
-            sig = c.io { s.signLightningApproved(p.messageBytes, p.messageHash, expectedDest, maxCap) }
+            // L-23: the binding check, on the prepared transaction's shown fee.
+            enforceLightningPolicy(selectedDest, amount, p.feeLamports ?: p.intent.budget?.totalFeeLamports ?: 0L)
+            // M-20: same fresh-context revalidation as the traditional path. Lightning ops are
+            // SOL-only, so the fresh context is empty and no RPC read happens; the call keeps both
+            // signing paths under the same invariant.
+            val freshCtx = net { revalidateContext(p) }
+            sig = c.io { s.signLightningApproved(p.messageBytes, p.messageHash, expectedDest, maxCap, freshCtx) }
         } finally {
             s.close()
         }
+        // M-16: record the debit BEFORE the broadcast (see recordPolicySpend).
+        recordPolicySpend(p.intent.amountUnits ?: 0L, p.feeLamports ?: p.intent.budget?.totalFeeLamports ?: 0L, Base58.encode(sig))
         val rec = net { coordinator.submit(p, sig) }
         p.intent.counterparty?.let { prefs.recipients = prefs.recipients + it }
-        recordPolicySpend(p.intent.amountUnits ?: 0L)
         records[rec.signature] = rec
         lightningPrepared = null
         lightningSelectedDest = null
+        lightningVerifiedWarning = null
+        clearLightningDestChecks()
+        lightningReview = null
+        lightningRetry = null
         c.go(Screen.TxStatus(rec.signature))
+    }
+
+    /**
+     * M-20 (TOCTOU): re-reads the on-chain facts the prepared transaction depends on immediately
+     * before signing and re-runs the analyzer with them. Refuses ([UserError]) when the fresh
+     * analysis is not signable, or when it gains any context-dependent finding the prepare-time
+     * analysis did not have — a frozen account, a newly set delegate, a changed mint policy or
+     * decimals, an unknown or newly delinquent validator. A warning-level change also refuses:
+     * the user reviewed the old state and must re-prepare to see the new one. Any RPC failure
+     * reading the fresh state refuses as well: an unreadable context cannot vouch for the state
+     * the user reviewed. Returns the fresh context for custody, which re-runs the same check as
+     * the last line of defence. Blocking: call inside [net].
+     */
+    internal fun revalidateContext(p: PreparedTx): AnalysisContext {
+        val freshCtx = try { reader.freshContextFor(p.analysis.ops) } catch (_: RpcException) { throw UserError(S.CONTEXT_CHANGED) }
+        val fresh = TransactionAnalyzer.analyze(p.messageBytes, p.intent.wallet, freshCtx)
+        if (!fresh.signable) throw UserError(S.CONTEXT_CHANGED)
+        val gained = fresh.findings.intersect(TransactionAnalyzer.CONTEXT_DEPENDENT_FINDINGS) - p.analysis.findings.toSet()
+        if (gained.isNotEmpty()) throw UserError(S.CONTEXT_CHANGED)
+        return freshCtx
     }
 
     /** Called with the freshly unlocked session (closed here). Signs the approved bytes, persists, sends. */
@@ -1193,17 +1654,34 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val sig: ByteArray
         try {
             if (p == null || !p.signable || s.info.address != p.intent.wallet) { c.go(Screen.Home); return@withLock }
+            // M-22: last check before the signature leaves custody — same re-check as authorize(),
+            // under spendMutex, so nothing swapped in after the PIN prompt can be signed.
+            if (reconcileIntentWithOps(p.intent, p.analysis.ops).isNotEmpty()) {
+                notice = TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.INTENT_MISMATCH)
+                c.go(Screen.Review); return@withLock
+            }
             if (!net { coordinator.stillValid(p) }) { notice = S.BLOCKHASH_EXPIRED; c.go(Screen.Review); return@withLock }
             try { enforcePolicy(p.intent) } catch (e: UserError) { notice = e.message; c.go(Screen.Review); return@withLock }
-            sig = c.io { s.signApproved(p.messageBytes, p.messageHash) }
+            // L-21: a background lock may have fired while suspended above; onLock() cancels the
+            // prepared slot, so re-check before the session signs anything. (A lock landing
+            // during the sign call itself or the broadcast is no longer catchable here — the op
+            // was already authorized and its bytes signed, so completing it is the safe outcome.)
+            if (!p.signable || c.locked) return@withLock
+            val freshCtx = try { net { revalidateContext(p) } } catch (e: UserError) { notice = e.message
+                c.go(Screen.Review); return@withLock }
+            sig = c.io { s.signApproved(p.messageBytes, p.messageHash, freshCtx) }
         } finally { s.close() }
         submitSigned(p, sig)
     }
 
     private suspend fun submitSigned(p: PreparedTx, sig: ByteArray) {
+        // M-16: record the debit BEFORE the broadcast (see recordPolicySpend); only SOL sends count.
+        if (p.intent.kind == TxKind.SEND_SOL) recordPolicySpend(p.intent.amountUnits ?: 0L, p.feeLamports ?: p.intent.budget?.totalFeeLamports ?: 0L, Base58.encode(sig))
+        // M-15/M-16: token sends are recorded per mint (native units) BEFORE broadcast too,
+        // so the per-mint daily cap sees them even if the app dies mid-submit.
+        if (p.intent.kind == TxKind.SEND_TOKEN) p.intent.mint?.let { recordTokenSpend(it, p.intent.amountUnits ?: 0L) }
         val rec = net { coordinator.submit(p, sig) }
         p.intent.counterparty?.let { prefs.recipients = prefs.recipients + it }
-        if (p.intent.kind == TxKind.SEND_SOL) recordPolicySpend(p.intent.amountUnits ?: 0L)
         records[rec.signature] = rec
         prepared = null; review = null
         c.go(Screen.TxStatus(rec.signature))
@@ -1271,7 +1749,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     // ------------------------------------------------------------------ Phase E: SPL / Token-2022
 
     fun holding(account: String): TokenHolding? = tokens.valueOrNull()?.firstOrNull { it.account.toBase58() == account }
-    fun tokenName(h: TokenHolding) = h.symbol ?: h.name ?: (h.state.mint.toBase58().take(4) + "…" + h.state.mint.toBase58().takeLast(4))
+    fun tokenName(h: TokenHolding): String {
+        val raw = h.symbol ?: h.name
+        if (raw != null) return safeTokenDisplayName(raw)
+        return h.state.mint.toBase58().take(4) + "…" + h.state.mint.toBase58().takeLast(4)
+    }
 
     fun setHidden(mint: String, hide: Boolean) {
         val n = if (hide) hidden + mint else hidden - mint
@@ -1310,6 +1792,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val ixs = mutableListOf<com.lockwallet.core.solana.tx.Instruction>()
         val ctxAccounts = HashMap<SolanaPublicKey, com.lockwallet.core.solana.analyzer.TokenAccountFacts>()
         ctxAccounts[h.account] = h.accountFacts()
+        // L-34: who must own the destination token account, for the analyzer to check.
+        var expectedDestOwner: SolanaPublicKey? = null
         val lines = mutableListOf<Pair<String, String>>()
         val destTokenAccount: SolanaPublicKey
         var ataRent = 0L
@@ -1320,6 +1804,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (d.mint != h.state.mint) throw UserError(S.BAD_TOKEN_DEST)
             if (d.frozen) throw UserError(S.TOKEN_FROZEN_DEST)
             destTokenAccount = to
+            expectedDestOwner = d.owner // the pasted account itself is the destination; its owner is the recipient
             ctxAccounts[to] = com.lockwallet.core.solana.analyzer.TokenAccountFacts(to, program, d.mint, d.owner, d.amount, d.delegate != null, d.frozen)
             warnings += S.destIsTokenAccount(d.owner.toBase58())
         } else {
@@ -1339,6 +1824,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 val d = try { TokenState.parseAccount(program, ataAcc.data) } catch (_: MalformedException) { throw UserError(S.BAD_TOKEN_DEST) }
                 if (ataAcc.owner != program || d.mint != h.state.mint || d.owner != to) throw UserError(S.BAD_TOKEN_DEST)
                 if (d.frozen) throw UserError(S.TOKEN_FROZEN_DEST)
+                expectedDestOwner = to
                 ctxAccounts[ata] = com.lockwallet.core.solana.analyzer.TokenAccountFacts(ata, program, d.mint, d.owner, d.amount, d.delegate != null, d.frozen)
             }
             destTokenAccount = ata
@@ -1361,19 +1847,33 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 ur = "آزاد کراس تصدیق کے بغیر واحد RPC یا کسٹم سرور سے اسٹیٹ پڑھی گئی۔",
             ))
         }
-        if (fee < 0L || ataRent < 0L || fee > bal || ataRent > bal - fee) {
-            throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - ataRent) Long.MAX_VALUE else fee + ataRent))
+        // L-82: the fee above is quoted before prepare() attaches the auto-budget, so the real
+        // fee is up to MAX_OWN_PRIORITY higher. Check the balance against that upper bound, and
+        // refuse to leave the SOL balance in the rent-exempt dust range (as the SOL send does).
+        val feeMax = if (fee > Long.MAX_VALUE - TxCoordinator.MAX_OWN_PRIORITY) Long.MAX_VALUE else fee + TxCoordinator.MAX_OWN_PRIORITY
+        if (fee < 0L || ataRent < 0L || feeMax > bal || ataRent > bal - feeMax) {
+            throw UserError(S.insufficient(bal, if (feeMax > Long.MAX_VALUE - ataRent) Long.MAX_VALUE else feeMax + ataRent))
         }
+        val rent0 = reader.rentExempt(0)
+        val remaining = bal - feeMax - ataRent
+        if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - feeMax))
         val name = tokenName(h)
         val isNew = isNewDestination(to.toBase58(), destNowMs)
-        val ctx = AnalysisContext(ctxAccounts, mapOf(h.state.mint to h.mintFacts()!!))
+        val ctx = AnalysisContext(ctxAccounts, mapOf(h.state.mint to h.mintFacts()!!), expectedTokenDestOwner = expectedDestOwner)
         val intent = TxIntent(TxKind.SEND_TOKEN, me, "${Fmt.units(amount, mint.decimals)} $name → ${TxText.short(to)}", to.toBase58(), amount, mint.decimals,
             h.state.mint.toBase58(), ixs, ctx)
+        // M-15: show the mint's own daily cap at review time (the SOL limit never covered this send).
+        val tokenLimitLine = if (destNowMs != null && policy.dailyLimitLamports > 0L) {
+            val cap = policy.dailyTokenLimitUnits(h.state.mint.toBase58())
+            val rem = policy.tokenRemaining(h.state.mint.toBase58(), destNowMs)
+            "Limite diário deste token" to if (cap <= 0L) "não definido — o envio será bloqueado"
+                else "restam ${Fmt.units(rem ?: 0L, mint.decimals)} de ${Fmt.units(cap, mint.decimals)}"
+        } else null
         val info = ReviewInfo("Enviar $name", contactLine(to.toBase58()) + listOf(
             "Valor" to "${Fmt.units(amount, mint.decimals)} $name",
             "Token" to "${TxText.program(program)} · mint ${TxText.short(h.state.mint)}" + if (h.name != null || h.symbol != null) " · nome do emissor, não verificado" else "",
             "Saldo do token depois" to Fmt.units(h.state.amount - amount, mint.decimals),
-        ) + lines, warnings, if (isNew) S.ACK_NEW_RECIPIENT else null, confirmSuffixFor(to.toBase58(), isNew))
+        ) + listOfNotNull(tokenLimitLine) + lines, warnings, if (isNew) S.ACK_NEW_RECIPIENT else null, confirmSuffixFor(to.toBase58(), isNew))
         tokenSymbols[h.state.mint.toBase58()] = name
         return intent to info
     }
@@ -1394,7 +1894,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 ReviewInfo("Fechar conta de token", listOf(
                     "Token" to tokenName(h),
                     "Depósito devolvido a você" to "${Fmt.sol(acc.lamports)} SOL",
-                    "Ganho líquido" to "${Fmt.sol((acc.lamports - fee).coerceAtLeast(0L))} SOL",
+                    // L-85: the net is shown signed — clamping at zero hid a real loss when the final fee
+                    // (base + priority, added by prepare) exceeds the returned rent. A negative net reads as
+                    // a loss ("−0,001 SOL"); the final fee itself is shown by the Review screen.
+                    "Ganho líquido" to "${Fmt.sol(acc.lamports - fee)} SOL",
                 ), listOf(S.CLOSE_NOTE), null)
         }
         prepare(intent, info) { doReviewClose(account) }
@@ -1473,20 +1976,27 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val ixs = listOf(SystemIx.createAccountWithSeed(me, addr, seed, lamports, StakeIx.STAKE_ACCOUNT_SIZE, ProgramIds.STAKE),
                 StakeIx.initialize(addr, me), StakeIx.delegate(addr, voteKey, me))
             val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
+            // L-81: the fee is quoted before prepare() attaches the auto-budget; the real fee is
+            // up to MAX_OWN_PRIORITY higher. Guard the balance/residual checks against that bound
+            // (the Review "Saldo depois" line is then corrected from the simulation in prepare()).
+            val feeMax = if (fee > Long.MAX_VALUE - TxCoordinator.MAX_OWN_PRIORITY) Long.MAX_VALUE else fee + TxCoordinator.MAX_OWN_PRIORITY
             val bal = reader.balance(me)
-            if (fee < 0L || lamports > bal || fee > bal - lamports) {
-                throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - rent) Long.MAX_VALUE else fee + rent))
+            if (fee < 0L || lamports > bal || feeMax > bal - lamports) {
+                throw UserError(S.insufficient(bal, if (feeMax > Long.MAX_VALUE - rent) Long.MAX_VALUE else feeMax + rent))
             }
-            val remaining = bal - lamports - fee
-            if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - fee - rent))
+            val remaining = bal - lamports - feeMax
+            if (remaining in 1 until rent0) throw UserError(S.residual(rent0, bal - feeMax - rent))
             val warnings = mutableListOf(S.STAKE_WARMUP)
             if (v.delinquent) warnings += S.VALIDATOR_DELINQUENT
-            if (v.commission >= 10) warnings += S.highCommission(v.commission)
+            // M-51: the effective commission is the worst of commission% and commissionBps — the
+            // percent field alone can hide a 100% take (commission=0, commissionBps=10000).
+            val effectiveBps = Curated.effectiveBps(v)
+            if (effectiveBps >= 1000) warnings += S.highCommission(effectiveBps / 100)
             if (curatedView == null) warnings += S.NOT_CURATED
             stakeIntent(TxKind.STAKE_CREATE, me, "Stake de ${Fmt.sol(amount)} SOL → ${TxText.short(voteKey)}", amount, ixs, vote) to ReviewInfo("Fazer stake", listOf(
                 "Valor delegado" to "${Fmt.sol(amount)} SOL",
                 "Reserva da conta (devolvida ao sacar)" to "${Fmt.sol(rent)} SOL",
-                "Validador" to "${curatedView?.entry?.name?.let { "$it · " } ?: ""}${TxText.short(voteKey)} · comissão ${v.commission}%",
+                "Validador" to "${curatedView?.entry?.name?.let { "$it · " } ?: ""}${TxText.short(voteKey)} · comissão ${Fmt.bps(effectiveBps)}",
                 "Conta de stake" to "${TxText.short(addr)} (semente \"$seed\")",
                 "Autoridades" to "stake e saque = você · sem lockup",
                 "Saldo depois" to "${Fmt.solGrouped(remaining)} SOL",
@@ -1523,6 +2033,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (v.lifecycle != StakeLifecycle.INACTIVE && v.lifecycle != StakeLifecycle.INITIALIZED) throw UserError(S.STAKE_NOT_INACTIVE)
             val ixs = listOf(StakeIx.withdraw(v.address, me, me, v.lamports))
             val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
+            // L-81: the quoted fee excludes the auto-budget priority (up to MAX_OWN_PRIORITY),
+            // paid from the SOL balance — refuse if even that bound does not fit.
+            val feeMax = if (fee > Long.MAX_VALUE - TxCoordinator.MAX_OWN_PRIORITY) Long.MAX_VALUE else fee + TxCoordinator.MAX_OWN_PRIORITY
+            val bal = reader.balance(me)
+            if (fee < 0L || feeMax > bal) throw UserError(S.insufficient(bal, feeMax))
             stakeIntent(TxKind.STAKE_WITHDRAW, me, "Sacar ${Fmt.sol(v.lamports)} SOL do stake", v.lamports, ixs) to ReviewInfo("Sacar stake", listOf(
                 "Valor sacado (tudo, inclui a reserva)" to "${Fmt.sol(v.lamports)} SOL",
                 "Destino" to "você",
@@ -1553,9 +2068,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val dest = ChainReader.stakeAddress(me, seedIdx)
             val ixs = listOf(SystemIx.createAccountWithSeed(me, dest, seed, rent, StakeIx.STAKE_ACCOUNT_SIZE, ProgramIds.STAKE), StakeIx.split(v.address, dest, me, amount))
             val fee = reader.fee(me, ixs) ?: throw UserError(S.FEE_UNKNOWN)
+            // L-81: see doStakeCreate — the quoted fee excludes the auto-budget priority.
+            val feeMax = if (fee > Long.MAX_VALUE - TxCoordinator.MAX_OWN_PRIORITY) Long.MAX_VALUE else fee + TxCoordinator.MAX_OWN_PRIORITY
             val bal = reader.balance(me)
-            if (fee < 0L || rent > bal || fee > bal - rent) {
-                throw UserError(S.insufficient(bal, if (fee > Long.MAX_VALUE - rent) Long.MAX_VALUE else fee + rent))
+            if (fee < 0L || rent > bal || feeMax > bal - rent) {
+                throw UserError(S.insufficient(bal, if (feeMax > Long.MAX_VALUE - rent) Long.MAX_VALUE else feeMax + rent))
             }
             stakeIntent(TxKind.STAKE_SPLIT, me, "Dividir ${Fmt.sol(amount)} SOL de ${TxText.short(v.address)}", amount, ixs) to ReviewInfo("Dividir stake", listOf(
                 "Movido para a nova conta" to "${Fmt.sol(amount)} SOL",
@@ -1595,9 +2112,38 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             stakeIntent(TxKind.STAKE_MERGE, me, "Unir ${TxText.short(s.address)} em ${TxText.short(d.address)}", s.lamports, ixs) to ReviewInfo("Unir contas de stake", listOf(
                 "Conta que recebe" to "${TxText.short(d.address)} · ${Fmt.sol(d.lamports)} SOL",
                 "Conta unida (fechada)" to "${TxText.short(s.address)} · ${Fmt.sol(s.lamports)} SOL",
-                "Total depois" to "${Fmt.sol(d.lamports + s.lamports)} SOL",
+                "Total depois" to "${Fmt.sol(if (s.lamports > Long.MAX_VALUE - d.lamports) Long.MAX_VALUE else d.lamports + s.lamports)} SOL", // L-40: saturating — a hostile pair of balances must not wrap the display negative
             ), emptyList(), null)
         }
         prepare(intent, info) { doMerge(dest, source) }
+    }
+
+    companion object {
+        /**
+         * M-16: pure filter for journal recomposition of the daily-limit debit. A record is a
+         * candidate when it is a SOL send that was signed (and therefore may have landed), its
+         * outcome is not proven dead, it carries a positive amount, its signature is not already
+         * recorded, and it was created inside the rolling 24 h window around the verified
+         * network clock [nowMs]. EXPIRED records never land; FAILED records confirmed by both
+         * RPC sources ([TxRecord.statusVerified]) definitively failed — both are skipped, every
+         * other signed state (SIGNED/SUBMITTED/UNKNOWN/PROCESSED/CONFIRMED/FINALIZED, or FAILED
+         * without independent confirmation) counts, preserving the conservative rule that
+         * UNKNOWN counts as spent. The journal creation time is the device clock: it is only
+         * used to skip records older than the window, never as the anchor — a backward-skewed
+         * device clock can only skip (not extend) a recomposed debit, and the pre-broadcast
+         * recording already covers every send made by this build.
+         */
+        internal fun spendRecompositionCandidates(
+            records: List<TxRecord>,
+            recordedSignatures: Set<String>,
+            nowMs: Long,
+        ): List<TxRecord> = records.filter { r ->
+            r.kind == TxKind.SEND_SOL && r.state.signed &&
+                r.state != TransactionState.EXPIRED &&
+                !(r.state == TransactionState.FAILED && r.statusVerified) &&
+                (r.amountUnits ?: 0L) > 0L &&
+                r.signature !in recordedSignatures &&
+                r.createdAtMs >= nowMs - com.lockwallet.app.policy.SendPolicy.WINDOW_MS
+        }
     }
 }
