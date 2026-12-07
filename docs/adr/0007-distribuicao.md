@@ -1,6 +1,7 @@
 # ADR 0007 — Sem telemetria/backend/updater; distribuição, assinatura e licença
 
 - **Status:** Aceito; licença decidida: Apache-2.0 (proprietário, 2026-11-19)
+  — **revogado em parte pelo ADR 0027 (5.13.0):** a cláusula "sem updater" foi substituída pelo atualizador interno verificado (`AppUpdater`), em produção desde a 5.5.0. O restante desta decisão (sem Firebase/analytics/crash reporting/backend) permanece válido.
 - **Data:** 2026-11-19
 - **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
 

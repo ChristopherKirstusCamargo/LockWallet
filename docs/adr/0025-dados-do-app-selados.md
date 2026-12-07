@@ -20,6 +20,12 @@
   confirmação de endereço novo ligada, histórico vazio ⇒ todo destino é novo).
 - Se selar for impossível depois da migração, grava-se um valor ilegível (`lwkv2:!`) em vez de texto claro. Antes da
   migração mantém-se o comportamento da 5.10.0 e a migração é repetida no início seguinte.
+- 5.13.0 (M-43): os endpoints RPC (`rpc.primary`, `rpc.spr`) passam a ser selados com o mesmo mecanismo: uma URL
+  Helius pode trazer a API key na query (`?api-key=`), que ficava em texto claro em `ui.xml` e vazava parcialmente
+  na tela de Rede. A migração sela os valores em claro existentes no mesmo commit único; um valor danificado ou
+  forjado depois da migração volta ao endpoint padrão (RPC comum) ou a "não configurado" (SPR) — falha fechada, nunca
+  um endpoint forjado. Na tela de Rede a URL passa a ser exibida só até a query (host) e o campo de edição é
+  mascarado (`secret=true`), como o campo SPR já era.
 
 ## Limites (declarados)
 - Quem tem root e escreve nas preferências ainda pode **remover** uma chave (que volta ao padrão, por exemplo modo somente
@@ -35,4 +41,8 @@
 ## Verificação
 `SealedRecordsTest` (ida e volta, IV novo, vínculo ao nome, qualquer caractere alterado, entrada malformada) e
 `SealedPrefsTest` (migração a partir de texto claro da 5.10.0, reinício, texto claro após a migração, byte invertido, chave
-perdida, falha do Keystore antes/depois da migração, morte entre commit e marcador).
+perdida, falha do Keystore antes/depois da migração, morte entre commit e marcador; 5.13.0: o mesmo para os endpoints
+RPC com API key — migração do texto claro, escrita selada, texto claro após a migração ignorado, byte invertido volta
+ao padrão, remoção ao voltar ao padrão, comportamento sem `SealedRecords` inalterado), `EndpointDisplayTest`
+(a query/fragmento nunca aparece no rótulo exibido) e `NetworkTest` (a URL Helius com `?api-key=` continua válida
+para `validateUrl`, mas a chave nunca aparece no `toString()` de `NetworkConfig`).

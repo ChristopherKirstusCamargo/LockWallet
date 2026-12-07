@@ -4,7 +4,7 @@
     "purpose": "Local envelope LWLE v2 (ADR 0024): positive envelopes (a software KEK stands in for the Android Keystore key) and structural negatives; Argon2id cost is authenticated in the header",
     "source": "Independent Python struct + libsodium Argon2id + RFC 5869 HKDF-SHA-256 (hmac) + pycryptodome AES-GCM",
     "generator": "tools/oracle/generate_lwle_v2.py",
-    "generated": "2026-12-04"
+    "generated": "2026-12-06"
   },
   "positive": [
     {
@@ -13,6 +13,7 @@
       "memory_kib": 65536,
       "iterations": 3,
       "parallelism": 1,
+      "kek_gen": 1,
       "vault_id": "5192c25e041ac389f83774a9b206cf65",
       "material_id": "375e4157595ca15bb47f2e93d2b41840",
       "kind": 1,
@@ -39,6 +40,7 @@
       "memory_kib": 19456,
       "iterations": 2,
       "parallelism": 1,
+      "kek_gen": 1,
       "vault_id": "feeb073efea9b5fbca99e8e1ea90de3a",
       "material_id": "fb7966099cf47d94123a5c9f7178b117",
       "kind": 1,
@@ -65,6 +67,7 @@
       "memory_kib": 32768,
       "iterations": 4,
       "parallelism": 1,
+      "kek_gen": 1,
       "vault_id": "c5732a2c5ff57bb1019e92cc8ce8e6a4",
       "material_id": "daa5e9d011b9c8b533abc63c1942d11b",
       "kind": 2,
@@ -84,6 +87,33 @@
       "master": "e5920870b24d743d10af30643c26e29cce97e99de2857a1a4e5eb96a222f5a20",
       "pin_wrap": "042375fdb11b3c61fae4ecedfe211395e5889cfb914471288b9f77c60180630e",
       "envelope_hex": "4c574c450201c5732a2c5ff57bb1019e92cc8ce8e6a4daa5e9d011b9c8b533abc63c1942d11b0202000000000080d38825563cae32dfd983cef141570d636e81ae1993773275a82ee52ab3ed6001000080000401a29740a88590ec22c0510c5e32b4f77914384004fa45cbf17decfd1a45ae1065d5c5e1aefba37c3980c9e5238cdc25180102000040eebbde4dff8818d00166c81b0000005034a7108e12eaaad8f88b346f2d55aec3f7e906ac973e537a5fc0377c6d98c1faff8398e273149262bf59b0cef1bdcf2297ea0e9502f2939e440de275d57b3922dc438d4697fadcd38f4fe9333abb8309d4cdff23cb7db685d26c258c5614679f861517580846b5390040853b15bcd1ed9bbd1611b039ab116dd1ff4bb344ab13c6119fc4f0d0d64c7c5f3c95b0989b23d1ca52051b4f08ff8178ebda3b6e1cefe268a906e9793f21f8e8"
+    },
+    {
+      "id": "LWLE2-12W-GEN2",
+      "pin": "480917",
+      "memory_kib": 65536,
+      "iterations": 3,
+      "parallelism": 1,
+      "kek_gen": 2,
+      "vault_id": "d2a273961c1a8f993fcfcb6940dfc491",
+      "material_id": "f786e4100abb7e1b98a9704f2bf05e91",
+      "kind": 1,
+      "profile": 1,
+      "account": 0,
+      "pub": "ad5e092b9a86b867cf37fb1855a84f8bea63224dd707bfce3504585528ec466f",
+      "pin_salt": "7ef2156c4a1c5857ae8856a3c10dce91",
+      "wrap_salt": "1a5067e698eedb4fedeab4714059ddfb",
+      "alias_id": "3b0ec5a93fb8713eea6c026c48606abc",
+      "mode": 2,
+      "material": "8672f46b5038ee6a234a5a27f7ba7466",
+      "dek": "7af16ac6d69f4f2909dce5779aeef18d7134adee32fcefd5d5fde60732dd1121",
+      "seed_nonce": "c6ce0eb437f17e76cb87595d",
+      "dekpin_nonce": "acfa92c6ff860d23b0d6d1ba",
+      "hw_iv": "69dd5503606d272a727af56f",
+      "kek": "57a8ef8fdab5603d64c2be2fc7f18da8bd0073cb67b750871c68f7253d9bdcd7",
+      "master": "b66dc0e15b029bb31796b61cc39e72870cc4eb6741b6c0ebec73cf85235a68b3",
+      "pin_wrap": "fc0c4b6afa66c26f6cd92e5354571204768ed9e35b8738c030d6a3838405d0a1",
+      "envelope_hex": "4c574c450201d2a273961c1a8f993fcfcb6940dfc491f786e4100abb7e1b98a9704f2bf05e9101020100000000ad5e092b9a86b867cf37fb1855a84f8bea63224dd707bfce3504585528ec466f010001000003017ef2156c4a1c5857ae8856a3c10dce911a5067e698eedb4fedeab4714059ddfb3b0ec5a93fb8713eea6c026c48606abc0202000010c6ce0eb437f17e76cb87595d00000020651251da13d8771082ebbb5c18af418b859ad6636a07b0bdfeb84f7b53939476acfa92c6ff860d23b0d6d1ba69dd5503606d272a727af56f00405a43e165f123aaf93e85af52a08f13f791a5c00b992546334d50ac0a246cf942151691d6a42fd51c07b0474dc7a8dd53e606fa374298bdd61ed07ece8e87d02a"
     }
   ],
   "negative": [
@@ -188,9 +218,9 @@
       "envelope_hex": "4c574c4502015192c25e041ac389f83774a9b206cf65375e4157595ca15bb47f2e93d2b4184001020100000000ad5e092b9a86b867cf37fb1855a84f8bea63224dd707bfce3504585528ec466f010001000003018d8c88e14bce3f030d879e72fcf59cfa8764e86493ababb28a1a6262573835675d89380a65f56a43cfe28c07a97ebd9b0002000010c550e643fa9cef0c155f670f0000002076fe4265ed3d5e632cf1bca8b6c0ffe1847a9f10c69686f77f8ac216fc6ab85a166d71c7de4d8f295238388602858bc1a1518584149e288500401e776220c14df0b9e37b3960327931fcc7cd925767a7c7e575b8c611c652fd6f2f503cf9e8116c9e694030ee24c2a19bfda2de61b8ee5c19782726c91b10d634"
     },
     {
-      "id": "LWLE2-NEG-KEKGEN-2",
+      "id": "LWLE2-NEG-KEKGEN-3",
       "expected_error": "BAD_KEK_GENERATION",
-      "envelope_hex": "4c574c4502015192c25e041ac389f83774a9b206cf65375e4157595ca15bb47f2e93d2b4184001020100000000ad5e092b9a86b867cf37fb1855a84f8bea63224dd707bfce3504585528ec466f010001000003018d8c88e14bce3f030d879e72fcf59cfa8764e86493ababb28a1a6262573835675d89380a65f56a43cfe28c07a97ebd9b0202000010c550e643fa9cef0c155f670f0000002076fe4265ed3d5e632cf1bca8b6c0ffe10111f9d6b4d0cbbcf91ca014c21dcb06166d71c7de4d8f295238388602858bc1a1518584149e28850040c6e1acc3ae72c31655b15f6703604f7e0c753cf5ea2af0a83cf8ca68e36b42534d72002ac85a112a40b5fa9e82009bd11272fc807f34191b24a8ea3fd346a5cd"
+      "envelope_hex": "4c574c4502015192c25e041ac389f83774a9b206cf65375e4157595ca15bb47f2e93d2b4184001020100000000ad5e092b9a86b867cf37fb1855a84f8bea63224dd707bfce3504585528ec466f010001000003018d8c88e14bce3f030d879e72fcf59cfa8764e86493ababb28a1a6262573835675d89380a65f56a43cfe28c07a97ebd9b0302000010c550e643fa9cef0c155f670f0000002076fe4265ed3d5e632cf1bca8b6c0ffe143a44ab58df3ed193a579115dd2672a8166d71c7de4d8f295238388602858bc1a1518584149e288500403e09e200ab6217a46adcddb0403e86f729c69c1b8a83d15d48a135b3f11bf0a7fa1c789a123e9004d4fcfcea48930b9c06012306db8b6081a02f105f9e0a4589"
     },
     {
       "id": "LWLE2-NEG-AUTH-0",

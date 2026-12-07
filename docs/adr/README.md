@@ -6,7 +6,7 @@
 - [0004](0004-lwrp-v1.md) — LWRP binário v1, KDF, AAD e compatibilidade futura
 - [0005](0005-escopo-mvp.md) — Escopo, fases e ordem de entrega
 - [0006](0006-parser-allowlist.md) — Parser por allowlist, transações desconhecidas e Token-2022
-- [0007](0007-distribuicao.md) — Sem telemetria/backend/updater; distribuição, assinatura e licença
+- [0007](0007-distribuicao.md) — Sem telemetria/backend/updater; distribuição, assinatura e licença (cláusula "sem updater" revogada pelo ADR 0027)
 - [0008](0008-threat-model.md) — Threat model e adversários
 - [0009](0009-backoff.md) — Backoff local, rollback e limites anti-rollback
 - [0010](0010-maquina-de-estados.md) — Máquina de estados unificada, bytes assinados e expiração
@@ -25,3 +25,5 @@
 - [0023](0023-privacy-rings-integracao.md) — Solana Privacy Rings: integração, custódia, RPC e gates de segurança
 - [0024](0024-envelope-lwle-v2-e-atualizacao.md) — Envelope LWLE v2 (custo KDF autenticado, HKDF por arquivo) e atualização automática reversível
 - [0025](0025-dados-do-app-selados.md) — Dados do aplicativo selados (proteções de envio e histórico de destinatários)
+- [0026](0026-reabertura-formal-mainnet.md) — Reabertura formal do portão Mainnet (decisão do proprietário; remediação do achado H-10)
+- [0027](0027-atualizador-interno.md) — Atualizador interno verificado (revoga a cláusula "sem updater" do ADR 0007)

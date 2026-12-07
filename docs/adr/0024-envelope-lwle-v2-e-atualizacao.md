@@ -56,6 +56,13 @@ formato é só do armazenamento local e é automática e reversível até a prim
 ## Fora do escopo desta decisão (e por quê)
 - Rotação da KEK / religar a KEK PIN-only legada à biometria: exige uma autorização por envelope e mexe no alias das
   tentativas de PIN; só o campo `kek_gen` foi reservado.
+  - **Atualização 5.13.0 (H-01): implementado.** `LocalSecureProvider.beginKekMigration` /
+    `completeKekMigration` re-sela todos os envelopes do cofre sob uma KEK nova `PIN_AND_BIOMETRIC`
+    (novo alias; `kek_gen` continua `0x01` — o bump do campo é escopo do H-02), com confirmação
+    diferida por carteira (`.lwle.prev`), reversão do cofre inteiro em caso de falha, re-chaveamento do
+    limitador de PIN para o novo alias e religação dos registros BioVault; a migração é oferecida na
+    Central de Segurança e exige PIN + um prompt biométrico por carteira (consentimento explícito).
+    Dispositivos sem biometria forte cadastrada não migram e mantêm o cofre `PIN_ONLY`.
 - Criptografia pós-quântica para dados locais: o texto cifrado nunca sai do armazenamento privado e as primitivas
   são simétricas (AES-256, Argon2id); não há ganho a justificar o risco.
 
