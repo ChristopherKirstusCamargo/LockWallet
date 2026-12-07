@@ -57,15 +57,41 @@ class WalletDeleteTest {
         assertEquals(CustodyException.Reason.UNKNOWN_WALLET, reason { p.beginUnlock(a.id) })
     }
 
-    @Test fun deletingTheLastWalletLeavesNoVaultAndKeepsAttemptCounters() {
+    @Test fun deletingTheLastWalletTearsDownTheVaultSoItCannotBeResurrected() {
         val p = provider(); val (a, b) = two(p)
         p.completeUnlock(p.beginUnlock(a.id).also { kek.biometricsPresented = 1 }, "111111".toCharArray())
         unlock(p, a.id).use { p.removeWallet(it) }
         val r = p.completeUnlock(p.beginUnlock(b.id).also { kek.biometricsPresented = 1 }, "222222".toCharArray()) as UnlockResult.Failed
         assertTrue(r.failures >= 1)
+        // Snapshot the files an attacker would need for the M-05 resurrection, then delete.
+        val regBytes = File(tmp.root, "registry.lwreg").readBytes()
+        val envBytes = env(b.id).readBytes()
         unlock(p, b.id).use { p.removeWallet(it) }
         assertTrue(p.wallets().isEmpty())
         assertFalse(p.hasVault())
+        // M-05: the KEK is gone (no entry left in the Keystore) and the attempt state files
+        // (MAC'd under the deleted key) are gone.
+        assertTrue(kek.keys.isEmpty())
+        assertFalse(File(tmp.root, "attempts.bin").exists())
+        assertFalse(File(tmp.root, "attempts.mirror").exists())
+        assertFalse(File(tmp.root, "envelopes/upgrade.blocked").exists())
+        // Restoring the snapshot does not resurrect the wallet: the KEK is gone, so the envelope
+        // cannot be opened even with the right PIN.
+        File(tmp.root, "registry.lwreg").writeBytes(regBytes)
+        env(b.id).writeBytes(envBytes)
+        val resurrected = provider()
+        assertEquals(listOf(b.id), resurrected.wallets().map { it.id })
+        assertEquals(CustodyException.Reason.KEY_MISSING, reason { resurrected.beginUnlock(b.id) })
+        // A fresh vault can be created afterwards: the new KEK/MAC key are fresh, and the new
+        // seal resets the attempt state (no stale state under the old key can lock it out).
+        val root2 = tmp.newFolder()
+        val fresh = LocalSecureProvider(root2, kek, clock)
+        val c = PendingMaterial.generate(12).use { m ->
+            val t = fresh.beginNewVault(AuthMode.PIN_ONLY); kek.biometricsPresented = 1
+            fresh.seal(t, m, m.discover(1)[0], "C", newPin = pin.toCharArray())
+        }
+        unlock(fresh, c.id).close()
+        assertTrue(fresh.hasVault())
     }
 
     @Test fun biometricOnlySessionCannotDelete() {

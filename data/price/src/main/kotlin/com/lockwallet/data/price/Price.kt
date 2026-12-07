@@ -24,7 +24,7 @@ fun interface HttpTransport {
  * HTTPS only, no cookies (no CookieHandler installed), no auth, fixed neutral User-Agent (the platform default
  * would reveal the device model), short timeouts, bounded body. Nothing about the user or wallet is sent.
  */
-class HttpsTransport(private val timeoutMs: Int = 4_000) : HttpTransport {
+class HttpsTransport(private val timeoutMs: Int = 4_000, private val totalDeadlineMs: Int = maxOf(timeoutMs * 3, 30_000)) : HttpTransport {
     override fun get(url: String, maxBytes: Int): ByteArray {
         require(url.startsWith("https://")) { "https only" }
         val c = URL(url).openConnection() as HttpsURLConnection
@@ -37,10 +37,14 @@ class HttpsTransport(private val timeoutMs: Int = 4_000) : HttpTransport {
             c.setRequestProperty("User-Agent", "LockWallet")
             c.setRequestProperty("Accept", "application/json")
             if (c.responseCode != 200) throw PriceException("http ${c.responseCode}")
+            // L-30: readTimeout bounds each read, not the response — a slow-drip server (1 byte every
+            // ~timeoutMs) could otherwise hold the price poll open indefinitely. Bound the whole body.
+            val deadlineNs = System.nanoTime() + totalDeadlineMs.toLong() * 1_000_000L
             c.inputStream.use { s ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(4096)
                 while (true) {
+                    if (System.nanoTime() > deadlineNs) throw PriceException("response deadline exceeded")
                     val n = s.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
@@ -168,10 +172,16 @@ class PriceService(
 
     /** Blocking; call off the main thread. Never throws. */
     fun refresh(): PriceState {
-        for (s in sources) {
+        for ((index, s) in sources.withIndex()) {
             try {
                 val p = s.fetch()
-                if (p[Fiat.USD] == null) continue
+                val usd = p[Fiat.USD] ?: continue
+                // L-27: the price is display-only, but a single compromised source could show a wildly
+                // wrong portfolio value. When another independent source also answers, require the USD
+                // quotes to agree within MAX_SOURCE_DIVERGENCE; on disagreement trust neither and keep
+                // the last good quote (reported Stale). A lone answering source is still accepted, so a
+                // single-source outage never blanks the price.
+                if (!usdAgreesWithAnotherSource(index, usd)) return state()
                 last = PriceQuote(p, s.name, elapsed(), changeNow())
                 return state()
             } catch (_: Exception) {
@@ -179,6 +189,16 @@ class PriceService(
             }
         }
         return state()
+    }
+
+    private fun usdAgreesWithAnotherSource(acceptedIndex: Int, usd: BigDecimal): Boolean {
+        for ((i, other) in sources.withIndex()) {
+            if (i == acceptedIndex) continue
+            val otherUsd = try { other.fetch()[Fiat.USD] } catch (_: Exception) { null } ?: continue
+            val denom = usd.max(otherUsd)
+            if (usd.subtract(otherUsd).abs().divide(denom, 8, java.math.RoundingMode.HALF_EVEN) > MAX_SOURCE_DIVERGENCE) return false
+        }
+        return true
     }
 
     fun state(): PriceState {
@@ -192,6 +212,12 @@ class PriceService(
         const val POLL_INTERVAL_MS = 6_000L
         /** The 24 h change moves slowly: refreshed at most once a minute. */
         const val CHANGE_INTERVAL_MS = 60_000L
+        /**
+         * L-27: maximum relative disagreement between two independent USD quotes that still counts as
+         * agreement. Honest inter-exchange SOL/USD divergence is normally well under 1%; 10% only ever
+         * triggers on a compromised/stale source, and then the quote is refused rather than shown.
+         */
+        val MAX_SOURCE_DIVERGENCE = BigDecimal("0.10")
 
         fun default(elapsed: () -> Long): PriceService {
             val http = HttpsTransport()

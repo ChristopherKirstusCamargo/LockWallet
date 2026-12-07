@@ -59,15 +59,18 @@ enum class LightningMultiplier(val factor: Int, val label: String) {
 data class ComputeBudget(val unitLimit: Long, val microLamportsPerUnit: Long) {
     init { require(unitLimit in 1..com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS && microLamportsPerUnit >= 0) }
     val priorityLamports: Long get() = com.lockwallet.core.solana.tx.FeeMath.priority(unitLimit, microLamportsPerUnit)
-    /** Exact network fee of a single-signature message carrying this budget. */
-    val totalFeeLamports: Long get() = com.lockwallet.core.solana.tx.FeeMath.LAMPORTS_PER_SIGNATURE + priorityLamports
+    /** Exact network fee of a single-signature message carrying this budget. Saturating (L-40):
+     * [priorityLamports] already saturates at Long.MAX_VALUE, so a plain `+ 5_000` would wrap negative. */
+    val totalFeeLamports: Long get() =
+        if (priorityLamports > Long.MAX_VALUE - com.lockwallet.core.solana.tx.FeeMath.LAMPORTS_PER_SIGNATURE) Long.MAX_VALUE
+        else com.lockwallet.core.solana.tx.FeeMath.LAMPORTS_PER_SIGNATURE + priorityLamports
     fun instructions(): List<Instruction> = listOf(
         com.lockwallet.core.solana.ix.ComputeBudgetIx.setUnitLimit(unitLimit),
         com.lockwallet.core.solana.ix.ComputeBudgetIx.setUnitPrice(microLamportsPerUnit),
     )
 }
 
-enum class PrepBlocker { BUSY, TOO_LARGE, ANALYZER, FEE_UNAVAILABLE, SIMULATION_FAILED, SIMULATION_UNAVAILABLE }
+enum class PrepBlocker { BUSY, TOO_LARGE, ANALYZER, FEE_UNAVAILABLE, SIMULATION_FAILED, SIMULATION_UNAVAILABLE, INTENT_MISMATCH }
 
 /**
  * Prepared Default Ring V1 transaction. Kept separate from PreparedTx so the
@@ -96,6 +99,7 @@ class PreparedPrivacyTx internal constructor(
         check(!closed) { "mensagem confidencial encerrada" }
         return java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
     }
+    @Volatile
     var signable: Boolean = true
         internal set
 
@@ -120,6 +124,10 @@ class PreparedTx internal constructor(
     val blockers: List<PrepBlocker>,
     state: TransactionState,
 ) {
+    /** L-87: the state is read on Main (cancel) and written on IO (submit); volatile + a single
+     *  monitor make the check-then-act in [submit]/[cancel] atomic, so a cancel can no longer be
+     *  lost between the signable check and the SIGNED transition. */
+    @Volatile
     var state: TransactionState = state
         internal set
     val signable: Boolean get() = blockers.isEmpty() && state == AWAITING_AUTHORIZATION
@@ -135,6 +143,53 @@ class PreparedTx internal constructor(
  * → persist → send → reconcile. Never rebuilds a transaction whose outcome is uncertain; rebroadcasts only
  * the same signed bytes while the blockhash is valid; EXPIRED only with evidence. Blocking API.
  */
+/**
+ * M-48: the journal `detail` of a failed transaction is shown to the user and persisted, but it
+ * comes verbatim from the RPC (`err`). A hostile or defective endpoint could smuggle phishing
+ * text ("send funds to … to recover") into the wallet's own history. Only a closed vocabulary
+ * of Solana transaction/instruction error names plus plain numbers survives; anything else is
+ * replaced by a fixed generic string. Legitimate diagnostics (`InstructionError:0:Custom:6000`,
+ * `BlockhashNotFound`, …) are preserved; unknown-but-legit future variants degrade to the
+ * generic text, which is safe because the FAILED state itself is what matters.
+ */
+internal const val JOURNAL_DETAIL_GENERIC = "falha confirmada pela rede (detalhe técnico omitido)"
+
+private val KNOWN_TX_ERROR_TOKENS = setOf(
+    // TransactionError (solana-program)
+    "AccountInUse", "AccountLoadedTwice", "AccountNotFound", "ProgramAccountNotFound",
+    "InsufficientFundsForFee", "InvalidAccountForFee", "AlreadyProcessed", "BlockhashNotFound",
+    "InstructionError", "CallChainTooDeep", "MissingSignatureForFee", "InvalidAccountIndex",
+    "SignatureFailure", "InvalidProgramForExecution", "SanitizeFailure", "ClusterMaintenance",
+    "AccountBorrowOutstanding", "WouldExceedMaxBlockCostLimit", "UnsupportedVersion",
+    "InvalidWritableAccount", "WouldExceedMaxAccountCostLimit", "WouldExceedMaxAccountDataBlockLimit",
+    "TooManyAccountLocks", "AddressLookupTableNotFound", "InvalidAddressLookupTableOwner",
+    "InvalidAddressLookupTableLookup", "InvalidAddressLookupTableIndex", "InvalidRentPayingAccount",
+    "WouldExceedMaxVoteCostLimit", "WouldExceedMaxAccountDataAllocationsPerTransaction",
+    "WouldExceedMaxAccountDataCostLimit", "DuplicateInstruction", "InsufficientFundsForRent",
+    "InvalidAccountData", "MaxLoadedAccountsDataSizeExceeded",
+    // InstructionError
+    "GenericError", "InvalidArgument", "InvalidInstructionData", "AccountDataTooSmall",
+    "InsufficientFunds", "IncorrectProgramId", "MissingRequiredSignature",
+    "AccountAlreadyInitialized", "UninitializedAccount", "UnbalancedInstruction",
+    "ModifiedProgramId", "ExternalAccountLamportSpend", "ExternalAccountDataModified",
+    "ReadonlyLamportChange", "ReadonlyDataModified", "DuplicateAccountIndex",
+    "ExecutableModified", "RentEpoch", "NotEnoughAccountKeys", "AccountDataSizeChanged",
+    "AccountNotExecutable", "AccountNotRentExempt", "AccountBorrowFailed",
+    "AccountBorrowOutstandingTx", "DuplicateAccountOutOfSync", "Custom",
+    "BuiltinProgramsMustConsumeComputeUnits", "InvalidAccountOwner",
+    "ProgramEnvironmentSetupFailure", "ProgramFailedToComplete", "ProgramFailedToCompile",
+    "Immutable", "IncorrectAuthority", "BorshIoError", "Unknown", "InvalidSeeds",
+    "InvalidRealloc", "CpiDepthExceeded", "ComputationalBudgetExceeded",
+)
+
+internal fun sanitizeJournalDetail(raw: String?): String? {
+    if (raw == null) return null
+    val tokens = raw.split(',', ':').map { it.trim() }.filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return JOURNAL_DETAIL_GENERIC
+    val clean = tokens.all { it in KNOWN_TX_ERROR_TOKENS || it.all(Char::isDigit) }
+    return if (clean) raw.take(200) else JOURNAL_DETAIL_GENERIC
+}
+
 class TxCoordinator(private val net: NetworkManager, private val journal: TxJournal, private val now: () -> Long = System::currentTimeMillis) {
     private val enc = Base64.getEncoder()
 
@@ -250,15 +305,24 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
     private fun measuredBudget(intent: TxIntent, bh: com.lockwallet.core.solana.tx.Blockhash): ComputeBudget {
         val writable = writableKeys(intent.instructions, intent.wallet)
         val probe = ComputeBudget(com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS, 0).instructions() + intent.instructions
-        val units = try {
+        val probeSim = try {
             val m = LegacyMessage.compile(intent.wallet, bh, probe)
-            net.withFallback { it.simulate(WireTransaction.unsigned(m), listOf(intent.wallet)) }.unitsConsumed
+            net.withFallback { it.simulate(WireTransaction.unsigned(m), listOf(intent.wallet)) }
         } catch (_: RpcException) { null } catch (_: IllegalArgumentException) { null }
+        // M-19: a failed probe (err != null) or a zero-consumption report carries no sizing
+        // information. A hostile/defective RPC answering unitsConsumed = 0 would otherwise size the
+        // limit to the 1 000 CU floor and the execution could fail on-chain with the fee charged;
+        // treat it as unknown and fall back to DEFAULT_UNITS.
+        val units = probeSim?.takeIf { it.err == null }?.unitsConsumed?.takeIf { it > 0 }
         val limit = ((units ?: DEFAULT_UNITS) * 6 / 5 + 1_000).coerceIn(1_000, com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS)
         return budgetFor(limit, writable)
     }
 
-    fun prepare(intent: TxIntent): PreparedTx {
+    /**
+     * L-35: the analyzer's priority-fee ceiling for this message. Traditional flows use the app's
+     * 0.001 SOL ceiling ([MAX_OWN_PRIORITY]); only Envio Relâmpago may use the 0.005 SOL ceiling.
+     */
+    fun prepare(intent: TxIntent, maxPriorityLamports: Long = MAX_OWN_PRIORITY): PreparedTx {
         var st = TransactionStateMachine.transition(DRAFT, PREPARED)
         val cluster = net.config.cluster
         val bh = net.withFallback { it.getLatestBlockhash() }
@@ -271,11 +335,18 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         val budget = if (!intent.autoBudget) null else intent.budget ?: measuredBudget(intent, bh.blockhash)
         val ixs = (budget?.instructions() ?: emptyList()) + intent.instructions
         val msg = LegacyMessage.compile(intent.wallet, bh.blockhash, ixs).serialize()
-        val analysis = TransactionAnalyzer.analyze(msg, intent.wallet, intent.context)
+        val analysis = TransactionAnalyzer.analyze(msg, intent.wallet, intent.context, maxPriorityLamports)
         val blockers = mutableListOf<PrepBlocker>()
         if (pendingFor(intent.wallet) != null) blockers += PrepBlocker.BUSY
         if (msg.size + 1 + 64 > LegacyMessage.MAX_TX_SIZE) blockers += PrepBlocker.TOO_LARGE
         if (!analysis.signable) blockers += PrepBlocker.ANALYZER
+        // M-22: the decoded bytes must implement exactly the reviewed intent (value, counterparty,
+        // op sequence per kind). Only meaningful once the analyzer has decoded the message cleanly;
+        // a malformed message is already refused above as ANALYZER. A mismatch blocks signing here,
+        // before any fee/simulation, so the Review screen can only ever show it as a refusal.
+        if (analysis.signable && reconcileIntentWithOps(intent, analysis.ops).isNotEmpty()) {
+            blockers += PrepBlocker.INTENT_MISMATCH
+        }
         if (blockers.isNotEmpty()) return PreparedTx(intent, cluster, analysis, null, null, lvbh, blockers, TransactionStateMachine.transition(st, CANCELLED))
         val fee = shownFee(analysis.maxFeeLamports, try { net.withFallback { it.getFeeForMessage(msg) } } catch (_: RpcException) { null })
         if (fee == null) blockers += PrepBlocker.FEE_UNAVAILABLE
@@ -305,15 +376,20 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
     /** True while the prepared blockhash can still land; checked right before asking for authorization. */
     fun stillValid(p: PreparedTx): Boolean = try { net.withFallback { it.blockHeightForExpiry() } <= p.lastValidBlockHeight } catch (_: RpcException) { false }
 
-    fun cancel(p: PreparedTx) { if (!p.state.terminal && !p.state.signed) p.state = TransactionStateMachine.transition(p.state, CANCELLED) }
+    fun cancel(p: PreparedTx) { synchronized(p) { if (!p.state.terminal && !p.state.signed) p.state = TransactionStateMachine.transition(p.state, CANCELLED) } }
 
     /** Persists the signed bytes (SIGNED) before the first submit, then sends. Returns the stored record. */
     fun submit(p: PreparedTx, signature: ByteArray): TxRecord {
-        check(p.signable) { "not authorizable" }
-        check(net.config.cluster == p.cluster) { "network changed" }
-        require(signature.size == 64)
+        // L-87: check-then-act under the same monitor cancel() uses, so a cancel racing submit
+        // can no longer slip between the signable check and the SIGNED transition. Only the
+        // transition is synchronized — journaling and broadcast run outside the lock.
+        synchronized(p) {
+            check(p.signable) { "not authorizable" }
+            check(net.config.cluster == p.cluster) { "network changed" }
+            require(signature.size == 64)
+            p.state = TransactionStateMachine.transition(p.state, SIGNED)
+        }
         val tx = WireTransaction.assemble(p.messageBytes, listOf(signature))
-        p.state = TransactionStateMachine.transition(p.state, SIGNED)
         val t = now()
         var rec = TxRecord(Base58.encode(signature), p.cluster, p.intent.wallet.toBase58(), p.intent.kind, p.intent.summary, p.intent.counterparty,
             p.intent.amountUnits, p.intent.decimals, p.intent.mint, enc.encodeToString(tx), p.lastValidBlockHeight, p.feeLamports,
@@ -409,10 +485,17 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
      * signature over the same message before handing it to this coordinator.
      */
     fun submitPrivacyV1(p: PreparedPrivacyTx, signature: ByteArray): TxRecord {
-        check(p.signable) { "operação confidencial não autorizável" }
-        check(net.config.cluster == p.cluster) { "network changed" }
-        require(signature.size == 64)
-        val tx = WireTransaction.assembleV1(p.messageBytes, listOf(signature))
+        // L-87: same atomicity as submit(): the signable check and the signable=false flip run
+        // under the monitor close() uses, so a cancel racing submit cannot slip between them.
+        // The blockhash re-check and the broadcast stay outside the lock (network I/O).
+        val tx: ByteArray
+        synchronized(p) {
+            check(p.signable) { "operação confidencial não autorizável" }
+            check(net.config.cluster == p.cluster) { "network changed" }
+            require(signature.size == 64)
+            p.signable = false
+            tx = WireTransaction.assembleV1(p.messageBytes, listOf(signature))
+        }
         // Check blockhash validity once more after the second PIN authorization
         // and immediately before persisting/broadcasting the signed bytes.
         val height = net.withFallback { it.blockHeightForExpiry() }
@@ -420,7 +503,6 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
             p.close()
             throw RpcException(RpcException.Kind.RPC_ERROR, "blockhash expirou antes do envio")
         }
-        p.signable = false
         val t = now()
         var rec = TxRecord(
             Base58.encode(signature), p.cluster, p.wallet.toBase58(), TxKind.PRIVACY_RING,
@@ -486,12 +568,12 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
             }
             if (target == base.state) {
                 if (base.statusVerified) return base
-                return base.copy(statusVerified = true, detail = primaryStatus.err ?: base.detail, updatedAtMs = t).also { journal.put(it) }
+                return base.copy(statusVerified = true, detail = primaryStatus.err?.let { sanitizeJournalDetail(it) } ?: base.detail, updatedAtMs = t).also { journal.put(it) }
             }
             val from = if (base.state == SIGNED) move(base.state, UNKNOWN) else base.state
             if (!TransactionStateMachine.canTransition(from, target)) return base
             return base.copy(state = move(from, target), statusVerified = true,
-                detail = primaryStatus.err ?: base.detail, updatedAtMs = t).also { journal.put(it) }
+                detail = primaryStatus.err?.let { sanitizeJournalDetail(it) } ?: base.detail, updatedAtMs = t).also { journal.put(it) }
         }
         val lvbh = base.lastValidBlockHeight ?: return base
         val height = try { primary.blockHeightForExpiry() } catch (_: RpcException) { return base }

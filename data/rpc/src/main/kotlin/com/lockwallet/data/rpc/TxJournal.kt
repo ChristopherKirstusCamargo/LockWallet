@@ -70,6 +70,26 @@ class TxJournal(
         save(list.sortedBy { it.createdAtMs }.takeLast(MAX))
     }
 
+    /**
+     * M-09: drops every record of one wallet (matched by the wallet address stored in the record)
+     * when that wallet is deleted from the device. Records of other wallets are untouched; when
+     * nothing matches, the file is left alone (no epoch bump, no rewrite).
+     */
+    fun deleteForWallet(walletAddress: String) = synchronized(lock) {
+        val list = load()
+        val kept = list.filterNot { it.wallet == walletAddress }
+        if (kept.size != list.size) save(kept)
+    }
+
+    /** M-09/M-10: removes the journal file and its temp/epoch sidecars entirely. */
+    fun clear() = synchronized(lock) {
+        runCatching { tmpFile().delete() }
+        runCatching { epochFile.delete() }
+        runCatching { file.delete() }
+    }
+
+    private fun tmpFile() = File(file.parentFile, file.name + ".tmp")
+
     private fun load(): List<TxRecord> {
         if (!file.exists()) return emptyList()
         if (file.length() > MAX_FILE_BYTES) throw IllegalStateException("journal too large")
@@ -100,8 +120,14 @@ class TxJournal(
         val content = "$epoch\n${Base64.getEncoder().encodeToString(tag)}".toByteArray(Charsets.UTF_8)
         epochFile.parentFile?.mkdirs()
         val tmp = File(epochFile.parentFile, epochFile.name + ".tmp")
+        runCatching { tmp.delete() } // M-10: drop a stale temp file from an interrupted write
         FileOutputStream(tmp).use { out -> out.write(content); out.fd.sync() }
-        Files.move(tmp.toPath(), epochFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        try {
+            Files.move(tmp.toPath(), epochFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
     }
 
     private fun decodeJournal(bytes: ByteArray, enforceEpoch: Boolean = true): List<TxRecord> {
@@ -178,10 +204,26 @@ class TxJournal(
         }
         if (bytes.size > MAX_FILE_BYTES) throw IllegalStateException("journal too large")
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
+        // M-10: a stale temp file from an interrupted save is garbage, never live data — drop it
+        // before writing, so a crash can never leave a full journal copy abandoned on disk.
+        val tmp = tmpFile()
+        runCatching { tmp.delete() }
         FileOutputStream(tmp).use { out -> out.write(bytes); out.fd.sync() }
-        if (decodeJournal(tmp.readBytes(), enforceEpoch = false) != list) throw IllegalStateException("journal read-back")
-        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        // M-10: a failed read-back used to throw without even deleting the temp file, abandoning
+        // the full journal (with signed transactions) on disk indefinitely. The read-back can
+        // fail two ways — a decoded list that differs, or a decode that throws — both drop the temp.
+        val readBackOk = try {
+            decodeJournal(tmp.readBytes(), enforceEpoch = false) == list
+        } catch (_: Exception) {
+            false
+        }
+        if (!readBackOk) { tmp.delete(); throw IllegalStateException("journal read-back") }
+        try {
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
         if (mac != null) {
             highestEpoch = nextEpoch
             writeEpochWatermark(nextEpoch)

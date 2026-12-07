@@ -29,8 +29,12 @@ internal class FakeKekStore : KekStore {
     val keys = mutableMapOf<String, Entry>()
     private val attemptMacKeys = mutableMapOf<String, ByteArray>()
     var level = KeySecurityLevel.TRUSTED_ENVIRONMENT
+    /** When set, the next encryptor/decryptor creation throws this instead (transient Keystore failure simulation, TST1/M-11). */
+    var failNextOp: KekException? = null
     /** When set, the next encryptor uses this IV (regression vectors). */
     var fixedIv: ByteArray? = null
+    /** Test hook (M-11): when true, the next KekOperation.finish() throws BAD_TAG once. */
+    var failFinishWithBadTagOnce = false
     var biometricsPresented = 0
 
     fun put(aliasId: ByteArray, key: ByteArray, mode: AuthMode) { keys[KekStore.alias(aliasId)] = Entry(key, mode) }
@@ -61,6 +65,7 @@ internal class FakeKekStore : KekStore {
     override fun decryptor(aliasId: ByteArray, iv: ByteArray) = op(aliasId, iv)
 
     private fun op(aliasId: ByteArray, iv: ByteArray?): KekOperation {
+        failNextOp?.let { failNextOp = null; throw it }
         val e = keys[KekStore.alias(aliasId)] ?: throw KekException(KekException.Kind.NOT_FOUND)
         if (e.invalidated) throw KekException(KekException.Kind.INVALIDATED)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -78,6 +83,7 @@ internal class FakeKekStore : KekStore {
             override fun finish(aad: ByteArray, input: ByteArray): ByteArray {
                 if (needs && biometricsPresented <= 0) throw KekException(KekException.Kind.AUTH_REQUIRED)
                 if (needs) biometricsPresented--
+                if (failFinishWithBadTagOnce) { failFinishWithBadTagOnce = false; throw KekException(KekException.Kind.BAD_TAG) }
                 return try { c.updateAAD(aad); c.doFinal(input) } catch (x: AEADBadTagException) { throw KekException(KekException.Kind.BAD_TAG, x) }
             }
         }

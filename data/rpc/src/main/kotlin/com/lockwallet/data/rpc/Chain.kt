@@ -4,7 +4,9 @@ import com.lockwallet.core.solana.MalformedException
 import com.lockwallet.core.solana.Pda
 import com.lockwallet.core.solana.ProgramIds
 import com.lockwallet.core.solana.SolanaPublicKey
+import com.lockwallet.core.solana.analyzer.AnalysisContext
 import com.lockwallet.core.solana.analyzer.MintFacts
+import com.lockwallet.core.solana.analyzer.Op
 import com.lockwallet.core.solana.analyzer.TokenAccountFacts
 import com.lockwallet.core.solana.state.MintState
 import com.lockwallet.core.solana.state.StakeAccountState
@@ -78,6 +80,75 @@ class ChainReader(private val net: NetworkManager) {
     }
     fun epoch(): EpochInfo = net.withFallback { it.getEpochInfo() }
     fun validators(): List<ValidatorInfo> = net.withFallback { it.getVoteAccounts() }
+
+    /**
+     * M-20 (TOCTOU): rebuilds the [AnalysisContext] for exactly the operations in [ops], reading the
+     * current on-chain state immediately before signing — never reusing the prepare-time copy.
+     * Only the facts the analyzer's context checks need are fetched, and only when an op needs
+     * them: token accounts + mints for token ops, the validator map for stake delegation. SOL-only
+     * transactions read nothing and return an empty context.
+     *
+     * Trust bar mirrors prepare time: token accounts come from [accountVerified] (dual-RPC when
+     * available), mints from [NetworkManager.getMultipleAccountsVerified] — a one-node fallback is
+     * not enough for the mint-policy decision, so disagreement or an unavailable secondary fails
+     * closed (throws [RpcException] and the caller must refuse to sign). An account that no longer
+     * exists is omitted, which makes the analyzer block for a source/close account
+     * (`TOKEN_UNVERIFIED_CONTEXT`); a destination omitted the same way is skipped by the analyzer,
+     * exactly as at prepare time when its ATA did not exist yet. Unparseable account/mint bytes fail
+     * closed as [RpcException.Kind.MALFORMED] instead of being silently treated as "unknown".
+     */
+    fun freshContextFor(ops: List<Op>): AnalysisContext {
+        val tokenAddrs = linkedSetOf<SolanaPublicKey>()
+        val mints = linkedSetOf<SolanaPublicKey>()
+        var needsValidators = false
+        for (op in ops) when (op) {
+            is Op.TokenTransfer -> { tokenAddrs += op.source; tokenAddrs += op.dest; mints += op.mint }
+            is Op.TokenClose -> tokenAddrs += op.account
+            is Op.CreateAta -> mints += op.mint
+            is Op.StakeDelegate -> needsValidators = true
+            else -> {}
+        }
+        if (tokenAddrs.isEmpty() && mints.isEmpty() && !needsValidators) return AnalysisContext()
+        val states = HashMap<SolanaPublicKey, TokenAccountState>()
+        val accounts = HashMap<SolanaPublicKey, TokenAccountFacts>()
+        for (addr in tokenAddrs) {
+            val acc = accountVerified(addr).value ?: continue
+            // An existing account owned by another program is not a token account at all: omit it
+            // (the analyzer then blocks for a source/close account, as for an absent one) instead
+            // of feeding non-token bytes to the parser.
+            if (acc.owner !in ProgramIds.TOKEN_PROGRAMS) continue
+            val st = try { TokenState.parseAccount(acc.owner, acc.data) } catch (_: MalformedException) {
+                throw RpcException(RpcException.Kind.MALFORMED, "conta de token ilegível")
+            }
+            states[addr] = st
+            accounts[addr] = TokenAccountFacts(addr, st.program, st.mint, st.owner, st.amount, st.delegate != null, st.frozen)
+        }
+        val mintFacts = HashMap<SolanaPublicKey, MintFacts>()
+        if (mints.isNotEmpty()) {
+            val verified = net.getMultipleAccountsVerified(mints.toList())
+            // The mint verdict is judged with the extensions of a payer-owned account of that mint,
+            // exactly as prepare time judges it with the source holding — never with a third party's
+            // destination account, whose extensions must not decide whether the payer's token can move.
+            val payerExts = HashMap<SolanaPublicKey, List<Int>>()
+            for (op in ops) when (op) {
+                is Op.TokenTransfer -> states[op.source]?.let { payerExts[op.mint] = it.extensions }
+                is Op.TokenClose -> states[op.account]?.let { payerExts[it.mint] = it.extensions }
+                else -> {}
+            }
+            verified.forEachIndexed { i, acc ->
+                val key = mints.elementAt(i)
+                val m = acc?.takeIf { it.owner in ProgramIds.TOKEN_PROGRAMS }?.let { a ->
+                    try { TokenState.parseMint(a.owner, a.data) } catch (_: MalformedException) {
+                        throw RpcException(RpcException.Kind.MALFORMED, "mint ilegível")
+                    }
+                } ?: return@forEachIndexed // missing/unparseable mint stays absent: the analyzer blocks it
+                mintFacts[key] = MintFacts(key, m.program, m.decimals,
+                    TokenPolicy.judge(m.extensions, payerExts[key] ?: emptyList()), m.freezeAuthority != null)
+            }
+        }
+        val validators = if (needsValidators) validators().associate { it.vote to it.delinquent } else null
+        return AnalysisContext(accounts, mintFacts, validators)
+    }
     fun minimumDelegation(): Long = net.withFallback { it.getStakeMinimumDelegation() }
     fun history(owner: SolanaPublicKey, limit: Int = 20): List<SignatureInfo> = net.withFallback { it.getSignaturesForAddress(owner, limit) }
     fun detail(sig: String): TransactionDetail? = net.withFallback { it.getTransaction(sig) }
@@ -138,7 +209,13 @@ class ChainReader(private val net: NetworkManager) {
     }
 
     companion object {
-        const val STAKE_SEEDS = 16
+        /**
+         * Deterministic stake seeds scanned from chain. Must cover every seed [nextStakeSeed]
+         * can hand out (0 until 64): with fewer seeds, accounts at seed ≥ 16 were invisible and
+         * unmanageable whenever getProgramAccounts was unavailable (M-52). 64 keys still fit one
+         * getMultipleAccounts call (≤ 100 keys, batched by 10).
+         */
+        const val STAKE_SEEDS = 64
         fun stakeSeed(i: Int) = "stake:$i"
         fun stakeAddress(owner: SolanaPublicKey, i: Int) = Pda.createWithSeed(owner, stakeSeed(i), ProgramIds.STAKE)
     }

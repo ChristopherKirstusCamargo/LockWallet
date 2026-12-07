@@ -12,6 +12,15 @@ class NetworkTest {
 
     @Test fun customUrlSyntax() {
         assertNotNull(RpcClient.validateUrl("https://rpc.example.com/path?key=1"))
+        // M-43: a Helius URL must keep working — the api-key query is how the API authenticates —
+        // but the key must never leak through the config's string form.
+        val helius = "https://mainnet.helius-rpc.com/?api-key=FAKEKEY-NETWORK-0001"
+        assertNotNull(RpcClient.validateUrl(helius))
+        val cfg = NetworkConfig(Cluster.MAINNET, helius, NetworkConfig.MAINNET_DEFAULT.secondaryUrl)
+        assertEquals(helius, cfg.primaryUrl)
+        assertFalse(cfg.toString(), cfg.toString().contains("api-key"))
+        assertFalse(cfg.toString(), cfg.toString().contains("FAKEKEY"))
+        assertTrue(cfg.toString(), cfg.toString().contains("mainnet.helius-rpc.com"))
         for (bad in listOf(
             "http://rpc.example.com", "https://", "https://user:pw@host", "https://h/#f", "ftp://h",
             "https://h /x", "https://exämple.com", "x".repeat(600),
@@ -437,5 +446,99 @@ class NetworkTest {
         val err = runCatching { factory.createSocket(badCertRaw, "rpc.example.com", 443, true) }.exceptionOrNull()
         assertTrue(err is javax.net.ssl.SSLPeerUnverifiedException)
         assertTrue(lastSsl!!.closedFlag)
+    }
+
+    /** M-18: a malformed pubkey from the RPC is MALFORMED (never an unchecked crash) and the fallback still answers. */
+    @Test fun malformedPubkeyFromRpcIsMalformedAndFallsBackToSecondary() {
+        val f = FakeRpc()
+        f.on(FakeRpc.A, "getGenesisHash") { mainnet }
+        f.on(FakeRpc.B, "getGenesisHash") { mainnet }
+        val badOwner = """{"lamports":1,"owner":"!!!!","data":["","base64"],"executable":false,"rentEpoch":0}"""
+        f.on(FakeRpc.A, "getAccountInfo") { """{"context":{"slot":1},"value":$badOwner}""" }
+        f.on(FakeRpc.B, "getAccountInfo") { """{"context":{"slot":1},"value":{"lamports":7,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}}""" }
+        val c = RpcClient(FakeRpc.A, f)
+        val e = runCatching { c.getAccountInfo(com.lockwallet.core.solana.ProgramIds.SYSTEM) }.exceptionOrNull()
+        assertTrue("expected RpcException MALFORMED, got $e", e is RpcException && e.kind == RpcException.Kind.MALFORMED)
+
+        // The same garbled answer on the primary must not defeat withFallback: the secondary answers.
+        f.on(FakeRpc.A, "getVoteAccounts") { """{"current":[{"votePubkey":"!!!!","nodePubkey":"11111111111111111111111111111111","activatedStake":1,"commission":5,"lastVote":1}],"delinquent":[]}""" }
+        f.on(FakeRpc.B, "getVoteAccounts") { """{"current":[{"votePubkey":"${com.lockwallet.core.solana.ProgramIds.SYSTEM.toBase58()}","nodePubkey":"11111111111111111111111111111111","activatedStake":1,"commission":5,"lastVote":1}],"delinquent":[]}""" }
+        val n = NetworkManager(NetworkConfig(Cluster.MAINNET, FakeRpc.A, FakeRpc.B), f, sleeper = {})
+        assertEquals(1, ChainReader(n).validators().size)
+        assertEquals(1, f.calls.count { it.first == FakeRpc.B && it.second == "getVoteAccounts" })
+    }
+
+    /** L-29: a reply that is not JSON-RPC 2.0 is malformed, even when id/result look usable. */
+    @Test fun rpcReplyWithoutJsonrpc20IsRejected() {
+        val v10 = RpcClient(FakeRpc.A) { _, _, _ -> """{"jsonrpc":"1.0","id":1,"result":5}""" }
+        val e1 = runCatching { v10.getBlockHeight() }.exceptionOrNull()
+        assertTrue("expected RpcException MALFORMED, got $e1", e1 is RpcException && e1.kind == RpcException.Kind.MALFORMED)
+        val noField = RpcClient(FakeRpc.A) { _, _, _ -> """{"id":1,"result":5}""" }
+        val e2 = runCatching { noField.getBlockHeight() }.exceptionOrNull()
+        assertTrue("expected RpcException MALFORMED, got $e2", e2 is RpcException && e2.kind == RpcException.Kind.MALFORMED)
+        val ok = RpcClient(FakeRpc.A) { _, _, _ -> """{"jsonrpc":"2.0","id":1,"result":5}""" }
+        assertEquals(5L, ok.getBlockHeight())
+    }
+
+    /** L-31: account keys, token mints and owners in getTransaction must be real pubkeys, not display strings. */
+    @Test fun transactionDetailRejectsNonPubkeyFields() {
+        fun response(meta: String, keys: String): String =
+            """{"jsonrpc":"2.0","id":1,"result":{"blockTime":null,"transaction":{"message":{"accountKeys":$keys}},"meta":$meta}}"""
+        val sys = "11111111111111111111111111111111"
+        val goodMeta = """{"fee":5000,"err":null,"preBalances":[10],"postBalances":[5],"preTokenBalances":[],"postTokenBalances":[]}"""
+        for (badKeys in listOf("""["!!!!"]""", """["$sys","not-base58"]""", """["$sys","${"1".repeat(31)}"]""")) {
+            val c = RpcClient(FakeRpc.A) { _, _, _ -> response(goodMeta, badKeys) }
+            val e = runCatching { c.getTransaction("sig") }.exceptionOrNull()
+            assertTrue("keys $badKeys accepted", e is RpcException && e.kind == RpcException.Kind.MALFORMED)
+        }
+        val badMintMeta = """{"fee":5000,"err":null,"preBalances":[10],"postBalances":[5],"preTokenBalances":[],"postTokenBalances":[{"accountIndex":0,"mint":"!!!!","owner":"$sys","uiTokenAmount":{"amount":"1","decimals":0}}]}"""
+        val badMint = RpcClient(FakeRpc.A) { _, _, _ -> response(badMintMeta, """["$sys"]""") }
+        val eMint = runCatching { badMint.getTransaction("sig") }.exceptionOrNull()
+        assertTrue("bad mint accepted", eMint is RpcException && eMint.kind == RpcException.Kind.MALFORMED)
+        val badOwnerMeta = """{"fee":5000,"err":null,"preBalances":[10],"postBalances":[5],"preTokenBalances":[],"postTokenBalances":[{"accountIndex":0,"mint":"$sys","owner":"!!!!","uiTokenAmount":{"amount":"1","decimals":0}}]}"""
+        val badOwner = RpcClient(FakeRpc.A) { _, _, _ -> response(badOwnerMeta, """["$sys"]""") }
+        val eOwner = runCatching { badOwner.getTransaction("sig") }.exceptionOrNull()
+        assertTrue("bad owner accepted", eOwner is RpcException && eOwner.kind == RpcException.Kind.MALFORMED)
+        val good = RpcClient(FakeRpc.A) { _, _, _ -> response(goodMeta, """["$sys"]""") }
+        assertEquals(5000L, good.getTransaction("sig")!!.fee)
+    }
+
+    /** L-30: a DNS resolver that never answers fails the call within the timeout instead of hanging it. */
+    @Test fun dnsLookupTimeoutFailsClosed() {
+        fun ip(raw: String) = java.net.InetAddress.getByName(raw)
+        val startedNs = System.nanoTime()
+        val hanging = HttpsRpcTransport(timeoutMs = 100, dns = DnsResolver { Thread.sleep(60_000); listOf(ip("1.1.1.1")) })
+        val e = runCatching { hanging.validateResolvedHost("https://rpc.custom-node.example/v1") }.exceptionOrNull()
+        val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+        assertTrue("expected RpcException TRANSPORT, got $e", e is RpcException && e.kind == RpcException.Kind.TRANSPORT)
+        assertTrue("DNS timeout took ${elapsedMs}ms, expected well under 10s", elapsedMs < 10_000L)
+    }
+
+    /** L-30: an already-expired global deadline refuses to connect at all (no TCP attempt). */
+    @Test fun pinnedFactoryRefusesToConnectPastGlobalDeadline() {
+        fun ip(raw: String) = java.net.InetAddress.getByName(raw)
+        var delegateCalled = false
+        val neverDelegate = object : javax.net.ssl.SSLSocketFactory() {
+            override fun getDefaultCipherSuites(): Array<String> = emptyArray()
+            override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+            override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean): java.net.Socket =
+                throw UnsupportedOperationException("must not be reached").also { delegateCalled = true }
+            override fun createSocket(host: String?, port: Int): java.net.Socket = throw UnsupportedOperationException()
+            override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int): java.net.Socket =
+                throw UnsupportedOperationException()
+            override fun createSocket(host: java.net.InetAddress?, port: Int): java.net.Socket = throw UnsupportedOperationException()
+            override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int): java.net.Socket =
+                throw UnsupportedOperationException()
+        }
+        val factory = PinnedIpSslSocketFactory(
+            delegate = neverDelegate,
+            sniHost = "rpc.example.com",
+            approvedAddresses = listOf(ip("1.1.1.1")),
+            connectTimeoutMs = 2_000,
+            deadlineNs = System.nanoTime() - 1L,
+        )
+        val e = runCatching { factory.createSocket(ip("1.1.1.1"), 443) }.exceptionOrNull()
+        assertTrue("expected deadline IOException, got $e", e is java.io.IOException && e.message?.contains("deadline") == true)
+        assertTrue(!delegateCalled)
     }
 }

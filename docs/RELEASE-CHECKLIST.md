@@ -45,6 +45,7 @@ Nos comandos abaixo, `$BT` representa `$ANDROID_HOME/build-tools/36.0.0`.
 - **Verificação independente de proveniência contra o CI:**
   - Como `LockWallet.apk` é assinado diretamente a partir do `app-release-unsigned.apk` emitido pelo workflow público `ci.yml` (apenas aplicando `zipalign` + bloco APK Signature Scheme v2/v3, sem recompilar código fora do CI), qualquer auditor pode extrair ambos os APKs (`unzip`) e confirmar que todos os arquivos internos (`classes*.dex`, `lib/arm64-v8a/liblockwallet_privacy.so`, `lib/x86_64/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) possuem **hashes SHA-256 idênticos byte a byte** ao artefato `lockwallet-unsigned-release-apk` do GitHub Actions.
   - Fontes conhecidas de variação ao recompilar do zero em outra máquina fora do mesmo runner CI: caminhos absolutos de build do Rust/NDK caso `CARGO_HOME`/diretório base divirjam; por isso a verificação primária recomendada compara entradas ZIP contra o artefato público do runner `ubuntu-24.04`.
+  - O artefato do CI expira em 90 dias (`retention-days: 90` em `ci.yml`, o máximo do GitHub). Depois disso, a proveniência continua verificável pelo SBOM CycloneDX publicado com a Release, que registra o SHA-256 do `app-release-unsigned.apk` (`--apk-sha256`); guarde o SBOM junto com os artefatos da Release.
 
 ## 4. Varredura de segredos antes de cada push
 

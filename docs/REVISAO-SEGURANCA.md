@@ -105,6 +105,12 @@ daria uma sensação de segurança que o app não pode garantir.
 - `./gradlew ciCheck`: 5.590 testes JVM/Robolectric (0 falhas, 0 erros, 0 ignorados), lint release (0 erros),
   guardas de arquitetura e inspeção do manifest do APK release. Por módulo: app 2.767, custody/local 465, core/solana 833, core/crypto 215, data/rpc 1.302, data/price 8.
 - `cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib`: 4 testes.
+
+> **Proveniência das contagens (L-92):** os números acima são da execução desta revisão (26/11/2026) e valem para
+> ela — não são a contagem corrente. A execução de campanha de 29/11/2026 registou **5.619** JUnit e **4** Rust
+> ([`final-report.json`](verification/final-report.json), commit `6c5ea80cbb`); a diferença (+29 JUnit) é outra
+> execução, não um erro de soma. Contagem estática atual no repositório: **113** arquivos `*Test*.kt`
+> (`15.511` linhas) e **5** testes `#[test]` em `native/privacy-ring/src/lib.rs`.
 - `./gradlew :data:rpc:mainnetTest`: simulação real na Mainnet das mensagens de envio e stake, sem assinar nem enviar
   (fora da suíte hermética por depender da rede). Passou em 26/11/2026.
 

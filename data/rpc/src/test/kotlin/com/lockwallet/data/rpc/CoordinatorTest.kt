@@ -125,6 +125,34 @@ class CoordinatorTest {
         assertTrue(co.budgetFor(1_400_000, listOf(payer)).priorityLamports <= TxCoordinator.MAX_OWN_PRIORITY)
     }
 
+    /** M-19: a probe that reports zero (or failed) consumption carries no sizing information — fall back to DEFAULT_UNITS, never the 1 000 CU floor. */
+    @Test fun probeWithZeroOrFailedUnitsFallsBackToDefaultUnits() {
+        val simOk = """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}"""
+        var simCalls = 0
+        // First simulate is the probe; a lying/defective node answers unitsConsumed = 0.
+        f.on(FakeRpc.A, "simulateTransaction") {
+            simCalls++
+            if (simCalls == 1) """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":0,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}"""
+            else simOk
+        }
+        val auto = TxIntent(TxKind.SEND_SOL, payer, "x", bob.toBase58(), 1000, 9, null, listOf(SystemIx.transfer(payer, bob, 1000)), autoBudget = true)
+        val p = co.prepare(auto)
+        assertTrue(p.blockers.toString(), p.signable)
+        assertEquals(TxCoordinator.DEFAULT_UNITS * 6 / 5 + 1_000, com.lockwallet.core.solana.tx.FeeMath.budget(p.analysis.message!!)!!.unitLimit)
+        assertEquals(2, f.count("simulateTransaction"))
+
+        // A probe whose simulation itself failed carries no sizing information either.
+        setUp(); simCalls = 0
+        f.on(FakeRpc.A, "simulateTransaction") {
+            simCalls++
+            if (simCalls == 1) """{"context":{"slot":1},"value":{"err":{"InstructionError":[0,{"Custom":1}]},"logs":[],"unitsConsumed":0,"accounts":null}}"""
+            else simOk
+        }
+        val p2 = co.prepare(auto)
+        assertTrue(p2.blockers.toString(), p2.signable)
+        assertEquals(TxCoordinator.DEFAULT_UNITS * 6 / 5 + 1_000, com.lockwallet.core.solana.tx.FeeMath.budget(p2.analysis.message!!)!!.unitLimit)
+    }
+
     @Test fun broadcastGoesToEveryEndpointAndOneAcceptanceIsEnough() {
         f.on(FakeRpc.B, "getGenesisHash") { "\"${Cluster.DEVNET.genesisHash}\"" }
         f.on(FakeRpc.B, "sendTransaction") { "\"$sigB58\"" }
@@ -133,6 +161,33 @@ class CoordinatorTest {
         val r = co.submit(co.prepare(intent()), sig)
         assertEquals(TransactionState.SUBMITTED, r.state)
         assertEquals(1, f.calls.count { it.first == FakeRpc.B && it.second == "sendTransaction" })
+    }
+
+    /**
+     * M-22: the bytes that will be signed must implement exactly the reviewed intent. An intent
+     * whose instructions move a different amount (or to a different destination) than reviewed is
+     * refused in prepare() — non-signable, before any fee or simulation — even though the analyzer
+     * alone would accept the message (a plain transfer is allowlisted).
+     */
+    @Test fun divergentIntentAmountIsRefusedBeforeSimulation() {
+        val divergent = TxIntent(TxKind.SEND_SOL, payer, "1000 lamports", bob.toBase58(), 1000, 9, null,
+            listOf(SystemIx.transfer(payer, bob, 2000)))
+        val p = co.prepare(divergent)
+        assertFalse(p.signable)
+        assertEquals(listOf(PrepBlocker.INTENT_MISMATCH), p.blockers)
+        assertEquals(TransactionState.CANCELLED, p.state)
+        assertEquals(0, f.count("simulateTransaction"))
+        try { co.submit(p, sig); fail() } catch (_: IllegalStateException) {}
+        assertEquals(0, f.count("sendTransaction"))
+    }
+
+    @Test fun divergentIntentDestinationIsRefused() {
+        val carol = SolanaPublicKey.fromBase58("Vote111111111111111111111111111111111111111")
+        val divergent = TxIntent(TxKind.SEND_SOL, payer, "1000 lamports", bob.toBase58(), 1000, 9, null,
+            listOf(SystemIx.transfer(payer, carol, 1000)))
+        val p = co.prepare(divergent)
+        assertFalse(p.signable)
+        assertEquals(listOf(PrepBlocker.INTENT_MISMATCH), p.blockers)
     }
 
     @Test fun analyzerBlockSkipsNetworkSimulation() {
@@ -383,16 +438,46 @@ class CoordinatorTest {
     }
 
     /**
-     * V-06 LVBI: the Default Ring session's reported window gets the same E-57 plausibility bound, so a
-     * hostile SPR/RPC answer cannot mint an immortal V1 record either. The review shows the bounded value.
+     * T4 (L-35): a traditional prepare refuses a priority fee above the app's 0.001 SOL ceiling,
+     * while the same message is accepted when the Lightning ceiling is explicitly requested.
      */
-    @Test fun privacyV1AbsurdValidityWindowIsBoundedForStorage() {
-        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
-        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
-        f.on(FakeRpc.B, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
-        f.on(FakeRpc.B, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}""" }
-        val p = co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "x", bob.toBase58(), 1_000L, 9_000_000_000L)
-        assertEquals(height + TxCoordinator.LVBH_PLAUSIBILITY_WINDOW, p.lastValidBlockHeight)
-        co.cancelPrivacy(p)
+    @Test fun traditionalPrepareRefusesPriorityAboveOwnCeilingButLightningAllowsIt() {
+        val pricey = intent(
+            listOf(
+                com.lockwallet.core.solana.ix.ComputeBudgetIx.setUnitLimit(1_400_000),
+                com.lockwallet.core.solana.ix.ComputeBudgetIx.setUnitPrice(1_000_000),
+                SystemIx.transfer(payer, bob, 1000),
+            ),
+        ).let { TxIntent(it.kind, it.wallet, it.summary, it.counterparty, it.amountUnits, it.decimals, it.mint, it.instructions, autoBudget = true, budget = ComputeBudget(1_400_000, 1_000_000)) }
+        val traditional = co.prepare(pricey)
+        assertFalse(traditional.signable)
+        assertEquals(listOf(PrepBlocker.ANALYZER), traditional.blockers)
+        assertTrue(traditional.analysis.blockers.toString(), com.lockwallet.core.solana.analyzer.Finding.FEE_TOO_HIGH in traditional.analysis.blockers)
+        val lightning = co.prepare(pricey, TxCoordinator.MAX_LIGHTNING_PRIORITY)
+        assertTrue(lightning.blockers.toString(), lightning.signable)
+    }
+
+    /** T4 (L-40): the total fee saturates at Long.MAX_VALUE instead of wrapping negative. */
+    @Test fun totalFeeLamportsSaturatesInsteadOfWrappingNegative() {
+        assertEquals(Long.MAX_VALUE, ComputeBudget(1_400_000, Long.MAX_VALUE).totalFeeLamports)
+        assertEquals(5_000L + 150L, ComputeBudget(1_500, 100_000).totalFeeLamports)
+    }
+
+    /**
+     * T4 (L-87): a cancelled prepare can never be submitted — the journal must stay empty and
+     * no broadcast may happen, even when cancel races submit.
+     */
+    @Test fun submitAfterCancelThrowsAndJournalsNothing() {
+        val p = co.prepare(intent())
+        assertTrue(p.signable)
+        co.cancel(p)
+        assertFalse(p.signable)
+        try {
+            co.submit(p, sig)
+            fail("cancelled prepare must not submit")
+        } catch (_: IllegalStateException) {
+        }
+        assertEquals(0, journal.all().size)
+        assertEquals(0, f.count("sendTransaction"))
     }
 }

@@ -66,6 +66,36 @@ class PriceTest {
         assertEquals(BigDecimal("1"), s.quote.prices[Fiat.USD])
     }
 
+    /** L-27: two independent sources that disagree beyond the band are trusted neither; a lone source still answers. */
+    @Test fun divergentSourcesAreNotTrusted() {
+        fun src(name: String, usd: String) = object : PriceSource {
+            override val name = name
+            override fun fetch() = mapOf(Fiat.USD to BigDecimal(usd))
+        }
+        // 2x apart: trust neither, keep no quote.
+        assertEquals(PriceState.Unavailable, PriceService(listOf(src("A", "100"), src("B", "200")), { 0 }).refresh())
+        // Within the band: the first source is accepted.
+        assertEquals(BigDecimal("100"), (PriceService(listOf(src("A", "100"), src("B", "109")), { 0 }).refresh() as PriceState.Fresh).quote.prices[Fiat.USD])
+        // Exactly at the boundary counts as agreement.
+        assertTrue(PriceService(listOf(src("A", "100"), src("B", "110")), { 0 }).refresh() is PriceState.Fresh)
+        // A lone answering source is still accepted (outage of the other must not blank the price).
+        val lone = PriceService(listOf(src("A", "100"), object : PriceSource {
+            override val name = "B"
+            override fun fetch(): Map<Fiat, BigDecimal> = throw PriceException("down")
+        }), { 0 })
+        assertTrue(lone.refresh() is PriceState.Fresh)
+        // A divergent pair never overwrites a good earlier quote; it is reported Stale.
+        var bUsd = "101"
+        val svc = PriceService(listOf(src("A", "100"), object : PriceSource {
+            override val name = "B"
+            override fun fetch() = mapOf(Fiat.USD to BigDecimal(bUsd))
+        }), { now }, 20_000)
+        assertEquals(BigDecimal("100"), (svc.refresh() as PriceState.Fresh).quote.prices[Fiat.USD])
+        bUsd = "200"; now += 25_000
+        val st = svc.refresh() as PriceState.Stale
+        assertEquals(BigDecimal("100"), st.quote.prices[Fiat.USD])
+    }
+
     @Test fun rejectsMalformedOrImplausibleData() {
         fun bad(body: String) = PriceService(listOf(CoinbaseSource(transport(mapOf(cb to body)))), { 0 }).refresh()
         assertEquals(PriceState.Unavailable, bad(cbBody(usd = "\"0\"")))

@@ -133,4 +133,49 @@ class ChainReaderTest {
         f.on(FakeRpc.A, "getVoteAccounts") { """{"current":[{"votePubkey":"${k("vote").toBase58()}","nodePubkey":"${k("bob").toBase58()}","activatedStake":42,"commission":5,"lastVote":99,"epochVoteAccount":true,"rootSlot":1,"epochCredits":[[1,2,"x"]]}],"delinquent":[]}""" }
         assertTrue(runCatching { c.getVoteAccounts() }.exceptionOrNull() is RpcException)
     }
+
+    /** T4 (L-28): a commission above 2^32 must not truncate into a small value (2^32+5 → 5). */
+    @Test fun voteAccountsCommissionCheckedBeforeNarrowingToInt() {
+        val f = FakeRpc(); val c = RpcClient(FakeRpc.A, f)
+        fun body(commission: String) = """{"current":[{"votePubkey":"${k("vote").toBase58()}","nodePubkey":"${k("bob").toBase58()}","activatedStake":42,"commission":$commission,"lastVote":99,"epochVoteAccount":true,"rootSlot":1}],"delinquent":[]}"""
+        for (bad in listOf("4294967301", "101", "-1")) {
+            f.on(FakeRpc.A, "getVoteAccounts") { body(bad) }
+            val e = runCatching { c.getVoteAccounts() }.exceptionOrNull()
+            assertTrue(bad, e is RpcException && e.kind == RpcException.Kind.MALFORMED)
+        }
+        f.on(FakeRpc.A, "getVoteAccounts") { body("100") }
+        assertEquals(100, c.getVoteAccounts().single().commission)
+    }
+
+    /** T4 (L-28): the same truncation guard on inflation-reward commission. */
+    @Test fun inflationRewardCommissionCheckedBeforeNarrowingToInt() {
+        val f = FakeRpc(); val c = RpcClient(FakeRpc.A, f)
+        for (bad in listOf("4294967301", "101")) {
+            f.on(FakeRpc.A, "getInflationReward") { """[{"epoch":0,"amount":1,"postBalance":2,"commission":$bad}]""" }
+            val e = runCatching { c.getInflationReward(listOf(k("vote")), 0) }.exceptionOrNull()
+            assertTrue(bad, e is RpcException && e.kind == RpcException.Kind.MALFORMED)
+        }
+        f.on(FakeRpc.A, "getInflationReward") { """[{"epoch":0,"amount":1,"postBalance":2,"commission":7}]""" }
+        assertEquals(7, c.getInflationReward(listOf(k("vote")), 0).single()!!.commission)
+    }
+
+    /** T4 (M-52): a stake account at seed ≥ 16 must be listed even when getProgramAccounts is disabled. */
+    @Test fun stakesAtHighSeedsAreVisibleWithoutGetProgramAccounts() {
+        val f = FakeRpc(); val n = net(f)
+        val payer = k("payer")
+        f.on(FakeRpc.A, "getEpochInfo") { """{"absoluteSlot":10,"blockHeight":10,"epoch":1,"slotIndex":2,"slotsInEpoch":432000,"transactionCount":1}""" }
+        val seed20 = ChainReader.stakeAddress(payer, 20).toBase58()
+        f.on(FakeRpc.A, "getMultipleAccounts") { body ->
+            val ks = body.substringAfter("[[").substringBefore("]").split(",").map { it.trim('"') }
+            ks.joinToString(",", """{"context":{"slot":1},"value":[""", "]}") {
+                if (it == seed20) account(ProgramIds.STAKE, acc["stake0_hex"] as String, 2_002_282_880) else "null"
+            }
+        }
+        f.on(FakeRpc.A, "getProgramAccounts") { throw RpcException(RpcException.Kind.RPC_ERROR, "disabled") }
+        f.on(FakeRpc.A, "getInflationReward") { """[null]""" }
+        val (s, _) = ChainReader(n).stakes(payer)
+        val v = s.single()
+        assertEquals(ChainReader.stakeAddress(payer, 20), v.address); assertEquals("stake:20", v.seed)
+        assertTrue(v.controlledBy(payer))
+    }
 }

@@ -12,6 +12,9 @@ import java.net.Socket
 import java.net.URI
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
@@ -19,8 +22,35 @@ import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-class RpcException(val kind: Kind, message: String, val rpcCode: Long? = null) : Exception(message) {
+/**
+ * Failure of an RPC call. [message] is a fixed, app-authored literal — except when
+ * [serverSupplied] is true, in which case it is a sanitized copy of the remote server's
+ * JSON-RPC `error.message`, kept for diagnostics only. Server text is untrusted: a
+ * hostile or custom RPC can put phishing instructions in it, so it must never be shown
+ * in the UI (H-09); [com.lockwallet.app.ui.S.rpc] renders only fixed text for such errors.
+ */
+class RpcException(
+    val kind: Kind,
+    message: String,
+    val rpcCode: Long? = null,
+    val serverSupplied: Boolean = false,
+) : Exception(message) {
     enum class Kind { TRANSPORT, HTTP, RATE_LIMITED, RPC_ERROR, MALFORMED, WRONG_NETWORK }
+}
+
+/**
+ * Sanitizes untrusted text received from a remote RPC server before it is stored anywhere:
+ * control characters (including newlines, which could forge multi-line log/UI lines), DEL,
+ * and Unicode bidi controls (a classic spoofing vector) become spaces, whitespace runs
+ * collapse, and the result is truncated. The sanitized text is diagnostics-only — it is
+ * never rendered in the UI (see [com.lockwallet.app.ui.S.rpc]).
+ */
+internal fun sanitizeServerText(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    for (ch in raw) {
+        if (ch < ' ' || ch == '\u007f' || ch in '\u202a'..'\u202e' || ch in '\u2066'..'\u2069') sb.append(' ') else sb.append(ch)
+    }
+    return sb.toString().trim().replace(Regex("\\s+"), " ").take(300)
 }
 
 /** Pluggable DNS resolver so custom RPC endpoints validate resolved IPs and pin the socket without TOCTOU. */
@@ -61,6 +91,32 @@ class HttpsRpcTransport(
 
     fun clearPinnedHosts() = pinnedSessionIps.clear()
 
+    companion object {
+        /** Daemon workers for bounded DNS lookups (L-30); shared so one stuck lookup cannot wedge a per-call thread. */
+        private val dnsExecutor = Executors.newCachedThreadPool { r -> Thread(r, "lockwallet-dns").apply { isDaemon = true } }
+    }
+
+    /**
+     * L-30: `InetAddress.getAllByName` has no timeout — a hostile or broken resolver could stall the
+     * calling thread forever. Resolve on a daemon worker and bound the wait by [timeoutMs]; a stuck
+     * lookup fails the call instead of hanging it. The worker itself cannot be interrupted out of a
+     * native lookup, so it is left to finish (daemon: it never blocks process exit).
+     */
+    private fun resolveWithTimeout(host: String): List<InetAddress> {
+        val future = dnsExecutor.submit<List<InetAddress>> { dns.resolve(host) }
+        return try {
+            future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            throw RpcException(RpcException.Kind.TRANSPORT, "dns timeout")
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw (e.cause as? RpcException) ?: RpcException(RpcException.Kind.TRANSPORT, "dns failed")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw RpcException(RpcException.Kind.TRANSPORT, "dns failed")
+        }
+    }
+
     private fun addrKey(addr: InetAddress): String =
         addr.address.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
@@ -68,7 +124,7 @@ class HttpsRpcTransport(
         val validUrl = RpcClient.validateUrl(url) ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad url")
         val uri = try { URI(validUrl) } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "bad url") }
         val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: throw RpcException(RpcException.Kind.TRANSPORT, "bad host")
-        val resolved = try { dns.resolve(host) } catch (_: Exception) { throw RpcException(RpcException.Kind.TRANSPORT, "dns failed") }
+        val resolved = resolveWithTimeout(host)
         if (resolved.isEmpty() || resolved.any { RpcClient.isDisallowedAddress(it) }) {
             throw RpcException(RpcException.Kind.TRANSPORT, "disallowed rpc address")
         }
@@ -76,6 +132,10 @@ class HttpsRpcTransport(
         val uniqueApproved = resolved.filter { seen.add(addrKey(it)) }
         if (uniqueApproved.isEmpty()) throw RpcException(RpcException.Kind.TRANSPORT, "dns empty")
 
+        // L-30: the built-in defaults and Helius are deliberately exempt from mid-session DNS-change
+        // detection — they sit behind CDNs whose public IPs rotate legitimately, so pinning the first
+        // answer would false-positive and break the default endpoints. The remaining guards still
+        // apply (public-IP-only answers, TLS with system CAs, genesis hash per endpoint).
         val defaultHosts = setOf("api.mainnet-beta.solana.com", "solana-rpc.publicnode.com")
         val normHost = host.lowercase().trimEnd('.')
         if (normHost !in defaultHosts && !normHost.endsWith(".helius-rpc.com") && normHost != "helius-rpc.com") {
@@ -107,15 +167,18 @@ class HttpsRpcTransport(
             }
         }
         val payload = body.toByteArray(Charsets.UTF_8)
+        // L-30: the global deadline bounds DNS + every IP attempt + handshake + body, not just the reads
+        // after the socket exists. It is computed before the factory so the IP-failover loop can enforce it.
+        val deadlineNs = System.nanoTime() + totalDeadlineMs.toLong() * 1_000_000L
         val factory = PinnedIpSslSocketFactory(
             delegate = sslSocketFactoryProvider(),
             sniHost = rawHost,
             approvedAddresses = approvedIps,
             connectTimeoutMs = timeoutMs,
             hostnameVerifier = hostnameVerifierProvider(),
+            deadlineNs = deadlineNs,
         )
         try {
-            val deadlineNs = System.nanoTime() + totalDeadlineMs.toLong() * 1_000_000L
             factory.createSocket(rawHost, port).use { sock ->
                 sock.soTimeout = remainingSoTimeoutMs(deadlineNs)
                 val reqHeader = buildString {
@@ -301,6 +364,8 @@ internal class PinnedIpSslSocketFactory(
     val approvedAddresses: List<InetAddress>,
     private val connectTimeoutMs: Int,
     private val hostnameVerifier: HostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier(),
+    /** Global deadline for the whole connection (DNS + every IP attempt + handshake); null = per-attempt timeouts only. */
+    private val deadlineNs: Long? = null,
 ) : SSLSocketFactory() {
     init {
         require(sniHost.isNotBlank()) { "sniHost required" }
@@ -324,9 +389,12 @@ internal class PinnedIpSslSocketFactory(
         }
     }
 
+    /** Milliseconds left on the global deadline, or null when no deadline was supplied. */
+    private fun remainingDeadlineMs(): Long? = deadlineNs?.let { ((it - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L) }
+
     private fun completeTlsHandshake(ssl: SSLSocket): SSLSocket {
         try {
-            ssl.soTimeout = connectTimeoutMs
+            ssl.soTimeout = remainingDeadlineMs()?.let { minOf(it, connectTimeoutMs.toLong()).coerceAtLeast(1L).toInt() } ?: connectTimeoutMs
             ssl.sslParameters = ssl.sslParameters.apply {
                 endpointIdentificationAlgorithm = "HTTPS"
                 runCatching { serverNames = listOf(SNIHostName(sniHost)) }
@@ -362,6 +430,10 @@ internal class PinnedIpSslSocketFactory(
         }
         var lastError: IOException? = null
         for (addr in candidates) {
+            // L-30: the global deadline caps the whole failover loop — without this, N approved IPs ×
+            // (connect + handshake) could run far past totalDeadlineMs on a slow/hostile network.
+            val remainingMs = remainingDeadlineMs()
+            if (remainingMs != null && remainingMs <= 0L) throw IOException("connection deadline exceeded")
             if (!isApprovedAddress(addr)) {
                 throw IOException("disallowed or unapproved IP")
             }
@@ -370,7 +442,7 @@ internal class PinnedIpSslSocketFactory(
                 if (localAddress != null || localPort > 0) {
                     raw.bind(InetSocketAddress(localAddress, localPort))
                 }
-                raw.connect(InetSocketAddress(addr, tlsPort), connectTimeoutMs)
+                raw.connect(InetSocketAddress(addr, tlsPort), remainingMs?.let { minOf(it, connectTimeoutMs.toLong()).coerceAtLeast(1L).toInt() } ?: connectTimeoutMs)
                 val wrapped = delegate.createSocket(raw, sniHost, tlsPort, true)
                 val ssl = wrapped as? SSLSocket ?: run {
                     runCatching { wrapped.close() }
@@ -475,6 +547,9 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
         val body = """{"jsonrpc":"2.0","id":$reqId,"method":"$method","params":$params}"""
         val text = transport.post(url, body, maxBytes)
         val root = try { J.obj(MiniJson.parse(text)) } catch (e: MiniJson.JsonException) { throw RpcException(RpcException.Kind.MALFORMED, "bad json") }
+        // L-29: a JSON-RPC 2.0 reply always carries "jsonrpc":"2.0". Anything else (an error page, a
+        // cached 1.0 body, a confused proxy) is malformed, even when id/error/result look usable.
+        if (root["jsonrpc"] != "2.0") throw RpcException(RpcException.Kind.MALFORMED, "missing jsonrpc 2.0")
         // A reply for another request (proxy cache, confused or hostile node) is never used.
         val rid = (root["id"] as? MiniJson.Num)?.text
         if (rid != null && rid != reqId.toString()) throw RpcException(RpcException.Kind.MALFORMED, "response id mismatch")
@@ -482,9 +557,12 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
         root["error"]?.let { e ->
             val eo = J.obj(e)
             val code = (eo["code"] as? MiniJson.Num)?.text?.toLongOrNull()
-            val msg = (eo["message"] as? String)?.take(300) ?: "rpc error"
-            if (code == 429L) throw RpcException(RpcException.Kind.RATE_LIMITED, msg, code)
-            throw RpcException(RpcException.Kind.RPC_ERROR, msg, code)
+            // H-09: the server's `message` is untrusted (a hostile/custom RPC can put phishing
+            // text here). Keep a sanitized copy for diagnostics only and mark it as
+            // server-supplied, so the UI renders a fixed message instead of echoing it.
+            val msg = (eo["message"] as? String)?.let(::sanitizeServerText)?.takeIf { it.isNotEmpty() } ?: "rpc error"
+            if (code == 429L) throw RpcException(RpcException.Kind.RATE_LIMITED, msg, code, serverSupplied = true)
+            throw RpcException(RpcException.Kind.RPC_ERROR, msg, code, serverSupplied = true)
         }
         if ("result" !in root) J.bad("no result")
         return root["result"]
@@ -564,10 +642,21 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
     fun getTransaction(sig: String): TransactionDetail? {
         val r = call("getTransaction", """[${JsonOut.str(sig)},{"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":1}]""", 1024 * 1024) ?: return null
         val o = J.obj(r); val meta = J.obj(o["meta"]); val msg = J.obj(J.obj(o["transaction"])["message"])
-        val staticKeys = J.arr(msg["accountKeys"]).map { J.str(it) }
+        // L-31: account keys are pubkeys by protocol; a non-Base58 key is a malformed answer, never
+        // displayed as a (misleading) address in history.
+        val staticKeys = J.arr(msg["accountKeys"]).map { rawKey ->
+            val s = J.str(rawKey)
+            if (SolanaPublicKey.fromBase58OrNull(s) == null) J.bad("account key")
+            s
+        }
         val loaded = meta["loadedAddresses"]?.let { J.obj(it) }
-        val loadedWritable = loaded?.get("writable")?.let { J.arr(it).map { key -> J.str(key) } }.orEmpty()
-        val loadedReadonly = loaded?.get("readonly")?.let { J.arr(it).map { key -> J.str(key) } }.orEmpty()
+        fun loadedKeys(n: String): List<String> {
+            val keys = loaded?.get(n)?.let { J.arr(it).map { key -> J.str(key) } }.orEmpty()
+            if (keys.any { SolanaPublicKey.fromBase58OrNull(it) == null }) J.bad("loaded account key")
+            return keys
+        }
+        val loadedWritable = loadedKeys("writable")
+        val loadedReadonly = loadedKeys("readonly")
         val keys = staticKeys + loadedWritable + loadedReadonly
         if (keys.isEmpty() || keys.distinct().size != keys.size) J.bad("account keys")
         fun bal(n: String): List<Long> = J.arr(meta[n]).map {
@@ -590,7 +679,11 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
         val changes = idx.map { i ->
             val a = pre.firstOrNull { it.first.first == i }; val b = post.firstOrNull { it.first.first == i }
             val src = (b ?: a)!!
-            TokenBalanceChange(J.str(src.first.second["mint"]), src.first.second["owner"] as? String, a?.first?.third ?: 0, b?.first?.third ?: 0, src.second)
+            val mint = J.str(src.first.second["mint"])
+            if (SolanaPublicKey.fromBase58OrNull(mint) == null) J.bad("token mint")
+            val owner = src.first.second["owner"] as? String
+            if (owner != null && SolanaPublicKey.fromBase58OrNull(owner) == null) J.bad("token owner")
+            TokenBalanceChange(mint, owner, a?.first?.third ?: 0, b?.first?.third ?: 0, src.second)
         }
         val fee = J.long(meta["fee"])
         if (fee < 0L) J.bad("negative transaction fee")
@@ -631,21 +724,23 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
 
     fun getTokenAccountsByOwner(owner: SolanaPublicKey, program: SolanaPublicKey): List<AccountData> =
         J.arr(value(call("getTokenAccountsByOwner", """[${q(owner)},{"programId":${q(program)}},{"encoding":"base64","commitment":"confirmed"}]""", 4 * 1024 * 1024))).map {
-            val o = J.obj(it); account(SolanaPublicKey.fromBase58(J.str(o["pubkey"])), o["account"])
+            val o = J.obj(it); account(rpcPubkey(J.str(o["pubkey"])), o["account"])
         }
 
     /** Stake accounts whose withdrawer is [withdrawer] (memcmp at offset 44 of StakeStateV2). */
     fun getStakeAccountsByWithdrawer(stakeProgram: SolanaPublicKey, withdrawer: SolanaPublicKey): List<AccountData> =
         J.arr(call("getProgramAccounts", """[${q(stakeProgram)},{"encoding":"base64","commitment":"confirmed","filters":[{"dataSize":200},{"memcmp":{"offset":44,"bytes":${q(withdrawer)}}}]}]""", 4 * 1024 * 1024)).map {
-            val o = J.obj(it); account(SolanaPublicKey.fromBase58(J.str(o["pubkey"])), o["account"])
+            val o = J.obj(it); account(rpcPubkey(J.str(o["pubkey"])), o["account"])
         }
 
     fun getVoteAccounts(): List<ValidatorInfo> {
         val r = J.obj(call("getVoteAccounts", """[{"commitment":"confirmed","keepUnstakedDelinquents":false}]""", 24 * 1024 * 1024))
         fun list(n: String, delinquent: Boolean) = J.arr(r[n]).map {
             val o = J.obj(it)
-            val commission = J.long(o["commission"]).toInt(); if (commission > 100) J.bad("commission")
-            if (commission < 0) J.bad("commission")
+            // L-28: validate the range BEFORE narrowing Long→Int — a hostile value such as
+            // 2^32+5 used to truncate to 5 and pass the check below it.
+            val commissionRaw = J.long(o["commission"]); if (commissionRaw !in 0..100) J.bad("commission")
+            val commission = commissionRaw.toInt()
             // Optional fields: absent ⇒ unknown; present but malformed ⇒ the whole answer is rejected (strict parser).
             // Real mainnet answers contain sentinel rows ([u64::MAX, u64::MAX, u64::MAX]) on some vote accounts; a row
             // must be well-formed JSON (3 unsigned integers) but rows that don't fit (saturated) are dropped, never
@@ -657,7 +752,7 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
                 else EpochCredit(r.first, r.second, r.third)
             }.takeLast(10)
             val bps = J.longOrNull(o["inflationRewardsCommissionBps"])?.also { if (it !in 0..10_000) J.bad("commissionBps") }?.toInt()
-            ValidatorInfo(SolanaPublicKey.fromBase58(J.str(o["votePubkey"])), SolanaPublicKey.fromBase58(J.str(o["nodePubkey"])),
+            ValidatorInfo(rpcPubkey(J.str(o["votePubkey"])), rpcPubkey(J.str(o["nodePubkey"])),
                 commission, J.longSat(o["activatedStake"]), J.long(o["lastVote"]), delinquent, credits, bps)
         }
         return list("current", false) + list("delinquent", true)
@@ -672,14 +767,27 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
         if (keys.isEmpty()) return emptyList()
         val v = J.arr(call("getInflationReward", """[[${keys.joinToString(",") { q(it) }}],{"epoch":$epoch,"commitment":"confirmed"}]"""))
         if (v.size != keys.size) J.bad("reward count")
-        return v.map { x -> x?.let { val o = J.obj(it); InflationReward(J.long(o["epoch"]), J.long(o["amount"]), J.long(o["postBalance"]), J.longOrNull(o["commission"])?.toInt()) } }
+        return v.map { x -> x?.let { val o = J.obj(it)
+            // L-28: same Long→Int truncation guard as getVoteAccounts — reject out-of-range
+            // commission instead of silently wrapping it (e.g. 2^32+5 → 5).
+            val c = J.longOrNull(o["commission"])?.also { if (it !in 0..100) J.bad("commission") }?.toInt()
+            InflationReward(J.long(o["epoch"]), J.long(o["amount"]), J.long(o["postBalance"]), c) } }
     }
+
+    /**
+     * A pubkey field controlled by the RPC (M-18): malformed Base58 is a malformed reply
+     * ([RpcException] MALFORMED), never an unchecked [IllegalArgumentException] that would escape
+     * [NetworkManager.withFallback] and defeat the secondary fallback. Mirrors the blockhash
+     * handling in [getLatestBlockhash].
+     */
+    private fun rpcPubkey(s: String): SolanaPublicKey =
+        try { SolanaPublicKey.fromBase58(s) } catch (_: IllegalArgumentException) { J.bad("pubkey") }
 
     private fun account(k: SolanaPublicKey, v: Any?): AccountData {
         val o = J.obj(v)
         val d = J.arr(o["data"]); if (d.size != 2 || d[1] != "base64") J.bad("encoding")
         val raw = try { b64.decode(J.str(d[0])) } catch (_: IllegalArgumentException) { J.bad("base64") }
-        return AccountData(k, J.long(o["lamports"]), SolanaPublicKey.fromBase58(J.str(o["owner"])), J.bool(o["executable"]), raw)
+        return AccountData(k, J.long(o["lamports"]), rpcPubkey(J.str(o["owner"])), J.bool(o["executable"]), raw)
     }
 
     /** Compact, bounded text for an RPC `err` value (shown to the user as technical detail). */

@@ -41,6 +41,16 @@ data class NetworkConfig(val cluster: Cluster, val primaryUrl: String, val secon
         fun preset(c: Cluster) = NetworkConfig(c, requireNotNull(c.defaultUrl) { "cluster has no endpoint" }, c.defaultSecondaryUrl)
         val MAINNET_DEFAULT: NetworkConfig get() = preset(Cluster.MAINNET)
     }
+
+    /**
+     * Never prints the full URL: a custom endpoint may carry an API key in the query (`?api-key=`),
+     * and the data-class `toString()` would otherwise leak it into any log line that interpolates
+     * the config (M-43). Equality, `hashCode` and `copy` are unaffected.
+     */
+    override fun toString(): String {
+        fun redacted(url: String?) = url?.substringBefore('?')?.substringBefore('#')
+        return "NetworkConfig(cluster=$cluster, primaryUrl=${redacted(primaryUrl)}, secondaryUrl=${redacted(secondaryUrl)})"
+    }
 }
 
 /** Outcome of probing a custom endpoint before it is saved. */
