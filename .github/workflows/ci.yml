@@ -25,6 +25,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Validate Gradle wrapper JAR hash (M-39)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The wrapper JAR is the root of trust of the build: it executes before any
+          # Gradle verification runs. Hash matches ADR 0013 / docs/verification-log.md.
+          echo "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+
       - name: Run Gitleaks secret scan
         shell: bash
         run: |
@@ -76,11 +84,25 @@ jobs:
         with:
           targets: aarch64-linux-android,x86_64-linux-android
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Install cargo-ndk 4.1.2 from hash-verified crates.io archive (M-40)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `cargo install` alone pins only the version, not the artifact bytes.
+          # Download the .crate, verify its SHA-256 against the crates.io sparse
+          # index checksum, then install from the extracted directory with --locked
+          # (the published .crate ships its own Cargo.lock). Keep in sync with
+          # custody/local/build.gradle.kts (buildPrivacyRingNative fallback).
+          curl -fsSL -A "LockWallet-CI/1.0" "https://crates.io/api/v1/crates/cargo-ndk/4.1.2/download" -o /tmp/cargo-ndk-4.1.2.crate
+          echo "903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6ed5a670f  /tmp/cargo-ndk-4.1.2.crate" | sha256sum -c -
+          rm -rf /tmp/cargo-ndk-4.1.2
+          mkdir -p /tmp/cargo-ndk-4.1.2
+          tar -xzf /tmp/cargo-ndk-4.1.2.crate -C /tmp/cargo-ndk-4.1.2 --strip-components=1
+          cargo install --path /tmp/cargo-ndk-4.1.2 --locked
+          cargo ndk --version
 
       - name: Install hardened XML parser for Python verification scripts
-        run: python3 -m pip install --user --break-system-packages -r tools/requirements-security.txt
+        run: python3 -m pip install --user --break-system-packages --require-hashes -r tools/requirements-security.txt
 
       - name: Run native bridge tests
         run: cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
@@ -107,8 +129,26 @@ jobs:
       - name: Generate CycloneDX SBOM for release runtime classpath and Rust crates
         shell: bash
         run: |
+          set -euo pipefail
+          # M-35: derive the release version from the single source of truth
+          # (app/build.gradle.kts) and bind the SBOM to the unsigned APK hash,
+          # so the SBOM can never again name the previous release.
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
+          test -n "$VERSION"
+          APK_SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          # L-66: attest the built .so binaries (extracted from the unsigned APK),
+          # not just the Rust source crates.
+          NATIVE_ARGS=()
+          for abi in arm64-v8a x86_64; do
+            mkdir -p "/tmp/native-libs/$abi"
+            unzip -p "$APK" "lib/$abi/liblockwallet_privacy.so" > "/tmp/native-libs/$abi/liblockwallet_privacy.so"
+            NATIVE_ARGS+=(--native-lib "/tmp/native-libs/$abi/liblockwallet_privacy.so")
+          done
           ./gradlew --no-daemon :app:dependencies --configuration releaseRuntimeClasspath -q \
-            | python3 tools/sbom.py --version 5.11.0 --cargo-lock native/privacy-ring/Cargo.lock -o app/build/outputs/apk/release/LockWallet-5.11.0.cdx.json
+            | python3 tools/sbom.py --version "$VERSION" --apk-sha256 "$APK_SHA" \
+              --cargo-lock native/privacy-ring/Cargo.lock --strict "${NATIVE_ARGS[@]}" \
+              -o "app/build/outputs/apk/release/LockWallet-$VERSION.cdx.json"
 
       - name: Upload unsigned release APK and SBOM for offline signing
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -117,5 +157,8 @@ jobs:
           name: lockwallet-unsigned-release-apk
           path: |
             app/build/outputs/apk/release/app-release-unsigned.apk
-            app/build/outputs/apk/release/LockWallet-5.11.0.cdx.json
-          retention-days: 7
+            app/build/outputs/apk/release/LockWallet-*.cdx.json
+          # L-68: 7 days expired before any external auditor could use the artifact;
+          # 90 days is the GitHub maximum. The SBOM published with the release also
+          # carries the unsigned APK SHA-256, so provenance survives artifact expiry.
+          retention-days: 90
