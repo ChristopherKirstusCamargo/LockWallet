@@ -11,3 +11,10 @@ fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:20
 fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:27
 fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:38
 fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:49
+
+# M-47 test vector (PasteAddressTest.kt): synthetic private-key string used as the
+# negative case — the "Paste" chip must REJECT a pasted private key in the address
+# field. Not a real credential: the 64-byte value is not a valid Solana keypair
+# (tail != ed25519 pubkey of the seed) and every candidate pubkey has 0 lamports
+# on mainnet (never funded). Pinned by exact fingerprint only; no rule disabled.
+app/src/test/kotlin/com/lockwallet/app/security/PasteAddressTest.kt:generic-api-key:24
