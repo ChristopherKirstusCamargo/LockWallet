@@ -11,11 +11,14 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 jni = "=0.21.1"
 ed25519-dalek = "=2.2.0"
-sha2 = "0.10"
-zeroize = "1"
-serde_json = "1"
-url = "2.5"
-bs58 = "0.5"
+# M-41: caret ranges let a lockfile regeneration silently move these. Pin the
+# exact versions already resolved in Cargo.lock; any bump is now an explicit
+# Cargo.toml change, reviewed like any other dependency change.
+sha2 = "=0.10.9"
+zeroize = "=1.9.2"
+serde_json = "=1.0.154"
+url = "=2.5.9"
+bs58 = "=0.5.1"
 # Pins match helius-labs/privacy-rings@42de575 (Cargo.lock). Newer 4.4/5.x
 # Solana crates split the graph and the pinned SDK does not compile against them.
 solana-address = { version = "=2.7.0", features = ["atomic", "borsh", "bytemuck", "copy", "decode", "wincode"] }

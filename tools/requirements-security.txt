@@ -1,3 +1,6 @@
 # Optional hardened XML parser used automatically by tools/sbom.py and tools/verification/generate_report.py
 # when installed; both scripts also reject DOCTYPE/ENTITY declarations and oversize inputs upfront on stdlib.
-defusedxml==0.7.1
+# M-40: hash-pinned (PyPI wheel SHA-256, verified 2026-12-06) and installed with
+# pip --require-hashes in CI, so a compromised PyPI index cannot swap the parser
+# that validates the SBOM itself. Re-pin the hash when bumping the version.
+defusedxml==0.7.1 --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61

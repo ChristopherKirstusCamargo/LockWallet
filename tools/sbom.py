@@ -8,6 +8,7 @@ Usage:
   tools/sbom.py deps.txt --version 5.8.0 --apk-sha256 <hex> -o dist/LockWallet-5.8.0.cdx.json
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -81,7 +82,19 @@ def hashes(meta_path: Path, repo_root: Path) -> dict:
             s = art.find("v:sha256", ns)
             if s is None or n.endswith(("-sources.jar", "-javadoc.jar")):
                 continue
-            rank = 0 if n.endswith((".jar", ".aar")) else 1 if n.endswith(".module") else 2
+            # L-65: prefer the exact release artifact ({name}-{version}.jar/.aar) over
+            # suffixed variants (e.g. kotlin-stdlib-*-all.jar, which sorts first because
+            # '-' < '.') and over metadata files, so the recorded hash is the artifact
+            # that actually lands on the release runtime classpath.
+            plain = f"{comp.get('name')}-{comp.get('version')}"
+            if n in (plain + ".jar", plain + ".aar"):
+                rank = 0
+            elif n.endswith((".jar", ".aar")):
+                rank = 1
+            elif n.endswith(".module"):
+                rank = 2
+            else:
+                rank = 3
             res.setdefault(key, []).append((rank, n, s.get("value")))
     for k in res:
         res[k] = [(n, v) for _, n, v in sorted(res[k])]
@@ -96,6 +109,12 @@ def main() -> int:
     ap.add_argument("--cargo-lock")
     ap.add_argument("--version", required=True)
     ap.add_argument("--apk-sha256")
+    ap.add_argument("--native-lib", action="append", default=[],
+                    help="Built native .so extracted from the unsigned APK; repeatable. "
+                         "The parent directory name is used as the ABI (e.g. arm64-v8a).")
+    ap.add_argument("--strict", action="store_true",
+                    help="Fail (exit 1) if any Maven component lacks a SHA-256 or if "
+                         "--apk-sha256 was not given. Used by CI; local runs stay lenient.")
     ap.add_argument("-o", "--out", required=True)
     a = ap.parse_args()
 
@@ -142,7 +161,36 @@ def main() -> int:
             csum = pkg.get("checksum")
             if isinstance(csum, str) and SHA256_RE.match(csum):
                 comp["hashes"] = [{"alg": "SHA-256", "content": csum.lower()}]
+            else:
+                # M-36: git dependencies carry no registry checksum in Cargo.lock; record
+                # the pinned git revision as VCS provenance instead of emitting the
+                # component silently without any verifiable origin.
+                src = pkg.get("source")
+                if isinstance(src, str) and src.startswith("git+"):
+                    comp["externalReferences"] = [{"type": "vcs", "url": src[len("git+"):]}]
+                    if "#" in src:
+                        rev = src.rsplit("#", 1)[1]
+                        if rev:
+                            comp["properties"] = [{"name": "lockwallet:cargo-git-rev", "value": rev}]
             comps.append(comp)
+
+    # L-66: record the SHA-256 of each built native .so (extracted from the unsigned
+    # APK) so the final binary — not just its Rust source crates — is attested.
+    for lib_path in a.native_lib:
+        raw = safe_read_bytes(Path(lib_path), MAX_INPUT_BYTES)
+        digest = hashlib.sha256(raw).hexdigest()
+        abi = Path(lib_path).parent.name
+        name = f"lockwallet-privacy-jni-{abi}"
+        purl = f"pkg:generic/{name}@{a.version}"
+        comps.append({
+            "type": "library",
+            "bom-ref": purl,
+            "name": name,
+            "version": a.version,
+            "purl": purl,
+            "hashes": [{"alg": "SHA-256", "content": digest}],
+            "properties": [{"name": "lockwallet:apk-entry", "value": f"lib/{abi}/liblockwallet_privacy.so"}],
+        })
 
     app = {
         "type": "application",
@@ -172,6 +220,18 @@ def main() -> int:
     print(f"SBOM: {len(comps)} components, {len(comps) - len(missing)} with SHA-256; without hash: {len(missing)}")
     for m in missing:
         print("  no-hash:", m)
+    # L-64: in CI the SBOM must fail loudly instead of degrading silently; the
+    # Gradle verification gate normally prevents hash-less components from reaching
+    # this point, so a failure here means the gate itself was bypassed.
+    if a.strict:
+        problems = list(missing)
+        if not a.apk_sha256:
+            problems.append("<root component: --apk-sha256 is required in --strict mode>")
+        if problems:
+            print(f"STRICT: refusing SBOM with {len(problems)} unprovenanced component(s)", file=sys.stderr)
+            for p in problems:
+                print(f"  unprovenanced: {p}", file=sys.stderr)
+            return 1
     return 0
 
 

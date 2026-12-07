@@ -59,17 +59,19 @@ def envelope(c, h=None):
 
 
 positive = []
-plan = [("LWLE2-12W-STRONG", 0, 65536, 3), ("LWLE2-24W-MIN", 1, 19456, 2), ("LWLE2-KEYPAIR-M32", 2, 32768, 4)]
-for cid, src, mem, iters in plan:
+plan = [("LWLE2-12W-STRONG", 0, 65536, 3, 1), ("LWLE2-24W-MIN", 1, 19456, 2, 1), ("LWLE2-KEYPAIR-M32", 2, 32768, 4, 1),
+        # H-02: a rotated vault writes kek_gen 0x02; the oracle must produce one such envelope (same suite, new generation).
+        ("LWLE2-12W-GEN2", 0, 65536, 3, 2)]
+for cid, src, mem, iters, gen in plan:
     s = v1["positive"][src]
     c = dict(vault_id=rb(16), material_id=rb(16), kind=int(s["kind"]), profile=int(s["profile"]), account=int(s["account"]),
              pub=bytes.fromhex(s["pub"]), pin_salt=rb(16), wrap_salt=rb(16), alias_id=rb(16), mode=int(s["auth"]),
              material=bytes.fromhex(s["material"]), dek=rb(32), seed_nonce=rb(12), dekpin_nonce=rb(12), hw_iv=rb(12), kek=rb(32),
              mem=mem, iters=iters)
     c["master"] = sodium_argon2id.kdf(32, PIN.encode("ascii"), c["pin_salt"], opslimit=iters, memlimit=mem * 1024)
-    env, wrap = envelope(c)
+    env, wrap = envelope(c, header(c, kek_gen=gen))
     assert len(env) == len(c["material"]) + 259
-    positive.append({"id": cid, "pin": PIN, "memory_kib": mem, "iterations": iters, "parallelism": 1,
+    positive.append({"id": cid, "pin": PIN, "memory_kib": mem, "iterations": iters, "parallelism": 1, "kek_gen": gen,
                      **{k: (v.hex() if isinstance(v, bytes) else v) for k, v in c.items() if k not in ("mem", "iters")},
                      "pin_wrap": wrap.hex(), "envelope_hex": env.hex()})
 
@@ -102,7 +104,7 @@ N("LWLE2-NEG-KDF-ITER-11", "BAD_KDF_PROFILE", H(iters=11))
 N("LWLE2-NEG-KDF-LANES-0", "BAD_KDF_PROFILE", H(lanes=0))
 N("LWLE2-NEG-KDF-LANES-5", "BAD_KDF_PROFILE", H(lanes=5))
 N("LWLE2-NEG-KEKGEN-0", "BAD_KEK_GENERATION", H(kek_gen=0))
-N("LWLE2-NEG-KEKGEN-2", "BAD_KEK_GENERATION", H(kek_gen=2))
+N("LWLE2-NEG-KEKGEN-3", "BAD_KEK_GENERATION", H(kek_gen=3))  # H-02: 0x02 is now a valid (rotated) generation
 N("LWLE2-NEG-AUTH-0", "BAD_AUTH_MODE", H(mode=0))
 N("LWLE2-NEG-AUTH-3", "BAD_AUTH_MODE", H(mode=3))
 N("LWLE2-NEG-FLAGS", "UNKNOWN_FLAGS", H(flags=1))
@@ -114,7 +116,7 @@ bad = bytearray(good); bad[len(good) - 66:len(good) - 64] = struct.pack(">H", 63
 out = {"meta": {"id": "LW-LWLE-V2", "purpose": "Local envelope LWLE v2 (ADR 0024): positive envelopes (a software KEK stands in for "
                 "the Android Keystore key) and structural negatives; Argon2id cost is authenticated in the header",
                 "source": "Independent Python struct + libsodium Argon2id + RFC 5869 HKDF-SHA-256 (hmac) + pycryptodome AES-GCM",
-                "generator": "tools/oracle/generate_lwle_v2.py", "generated": "2026-12-04"},
+                "generator": "tools/oracle/generate_lwle_v2.py", "generated": "2026-12-06"},
        "positive": positive, "negative": negative}
 with open(vectors / "lwle-v2.json", "w", encoding="utf-8") as f:
     json.dump(out, f, indent=2)
