@@ -12,6 +12,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 class PinAttemptLimiterTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -124,5 +126,42 @@ class PinAttemptLimiterTest {
         assertTrue(Pin.isTrivial("010203".toCharArray()))
         assertTrue(Pin.isTrivial("987654".toCharArray()))
         assertFalse(Pin.isTrivial(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray()))
+    }
+
+    @Test fun trivialPinGapsAreRejected() {
+        // M-02: these passed isTrivial before the fix.
+        assertTrue(Pin.isTrivial("123321".toCharArray())) // palindrome
+        assertTrue(Pin.isTrivial("159753".toCharArray())) // keypad diagonal (blocklist)
+        assertTrue(Pin.isTrivial("199001".toCharArray())) // YYYYMM
+        assertTrue(Pin.isTrivial("11112222".toCharArray())) // two long runs
+        assertTrue(Pin.isTrivial("01011990".toCharArray())) // DDMMYYYY
+        // Generalizations of the same rules.
+        assertTrue(Pin.isTrivial("11223344".toCharArray())) // paired run, 8 digits
+        assertTrue(Pin.isTrivial("011990".toCharArray())) // MMYYYY
+        assertTrue(Pin.isTrivial("19900101".toCharArray())) // YYYYMMDD
+        assertTrue(Pin.isTrivial("111222333".toCharArray())) // three long runs
+        assertTrue(Pin.isTrivial("122221".toCharArray())) // palindrome
+        assertTrue(Pin.isTrivial("753951".toCharArray())) // keypad diagonal, reversed
+        // Strong PINs must still be accepted.
+        assertFalse(Pin.isTrivial("839174".toCharArray()))
+        assertFalse(Pin.isTrivial("48151623".toCharArray()))
+        assertFalse(Pin.isTrivial("73918264".toCharArray()))
+    }
+
+    @Test fun concurrentGateCallsCountEveryAttempt() {
+        // L-88: two gate() calls racing on the same failure count used to persist the same increment.
+        vault = false
+        val l = limiter()
+        val pool = Executors.newFixedThreadPool(4)
+        val ready = CountDownLatch(4)
+        val go = CountDownLatch(1)
+        val futs = (1..4).map {
+            pool.submit<AttemptGate> { ready.countDown(); go.await(); l.gate() }
+        }
+        ready.await()
+        go.countDown()
+        futs.forEach { assertTrue(it.get() is AttemptGate.Allowed) }
+        pool.shutdown()
+        assertEquals(4, l.failures())
     }
 }

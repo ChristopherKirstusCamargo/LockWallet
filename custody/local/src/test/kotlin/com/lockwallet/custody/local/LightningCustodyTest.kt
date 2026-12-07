@@ -23,7 +23,8 @@ import org.junit.rules.TemporaryFolder
  * Custody-level security invariants for Envio Relâmpago (Carga Rápida):
  *  - Biometric-unlocked sessions can sign ONLY `signLightningApproved` when destination, hash, and
  *    instructions match a single SOL transfer to the exact trusted destination (never `signApproved`).
- *  - PIN-only mode enforces a hard 0.5 SOL (`500_000_000L`) ceiling inside custody.
+ *  - Biometric sessions are capped at 0.5 SOL (`500_000_000L`) per transfer inside custody, even
+ *    when the caller passes no cap (or a larger one); PIN sessions enforce a caller-supplied cap.
  *  - Any destination substitution, amount tampering, extra instruction, or token transfer is rejected.
  */
 class LightningCustodyTest {
@@ -71,13 +72,42 @@ class LightningCustodyTest {
                 listOf(
                     ComputeBudgetIx.setUnitLimit(1_500),
                     ComputeBudgetIx.setUnitPrice(100_000),
-                    SystemIx.transfer(s.info.address, trustedDest, 1_250_000_000L),
+                    SystemIx.transfer(s.info.address, trustedDest, 500_000_000L),
                 ),
             ).serialize()
             val hash = TransactionAnalyzer.analyze(msg, s.info.address).messageHash
             val sig = s.signLightningApproved(msg, hash, trustedDest, maxLamports = null)
             assertEquals(64, sig.size)
             assertTrue(Ed25519Signer.verify(s.info.address.toByteArray(), msg, sig))
+        }
+    }
+
+    @Test fun biometricSessionIsCappedAtHalfSolEvenWithNoCallerCap() {
+        val (p, id) = setupWallet()
+        bioSession(p, id).use { s ->
+            assertFalse(s.viaPin)
+            // M-14: 0.5 SOL + 1 lamport with no caller cap must be refused inside custody.
+            val overMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, 500_000_001L))).serialize()
+            val overHash = TransactionAnalyzer.analyze(overMsg, s.info.address).messageHash
+            try {
+                s.signLightningApproved(overMsg, overHash, trustedDest, maxLamports = null)
+                fail("biometric session must never sign above the 0.5 SOL cap, even with no caller cap")
+            } catch (e: CustodyException) {
+                assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
+            }
+            // A caller-supplied cap larger than 0.5 SOL must not lift the biometric cap either.
+            try {
+                s.signLightningApproved(overMsg, overHash, trustedDest, maxLamports = 1_000_000_000L)
+                fail("caller cap above 0.5 SOL must not lift the biometric cap")
+            } catch (e: CustodyException) {
+                assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
+            }
+            // Exactly 0.5 SOL with no caller cap still signs.
+            val okMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, 500_000_000L))).serialize()
+            val okHash = TransactionAnalyzer.analyze(okMsg, s.info.address).messageHash
+            val sig = s.signLightningApproved(okMsg, okHash, trustedDest, maxLamports = null)
+            assertEquals(64, sig.size)
+            assertTrue(Ed25519Signer.verify(s.info.address.toByteArray(), okMsg, sig))
         }
     }
 
@@ -136,6 +166,49 @@ class LightningCustodyTest {
             } catch (e: CustodyException) {
                 assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
             }
+        }
+    }
+
+    /**
+     * T4 (L-26): the 0.5 SOL PIN-only cap lives in the session, not in the caller's boolean —
+     * a PIN session must refuse an over-cap transfer even when the caller passes no cap at all
+     * (or a wrong, larger one). A biometric session is capped the same way (M-14): 1.25 SOL
+     * is refused, exactly 0.5 SOL still signs.
+     */
+    @Test fun pinOnlyCapIsEnforcedEvenWhenCallerPassesNoCap() {
+        val (p, id) = setupWallet()
+        pinSession(p, id).use { s ->
+            assertTrue(s.viaPin)
+            val overMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, 500_000_001L))).serialize()
+            val overHash = TransactionAnalyzer.analyze(overMsg, s.info.address).messageHash
+            for (cap in listOf<Long?>(null, 10_000_000_000L)) {
+                try {
+                    s.signLightningApproved(overMsg, overHash, trustedDest, maxLamports = cap)
+                    fail("PIN session must refuse > 0.5 SOL with cap=$cap")
+                } catch (e: CustodyException) {
+                    assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
+                }
+            }
+            // Exactly at the cap, with no caller cap, a PIN session still signs.
+            val atCapMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, 500_000_000L))).serialize()
+            val atCapHash = TransactionAnalyzer.analyze(atCapMsg, s.info.address).messageHash
+            val sig = s.signLightningApproved(atCapMsg, atCapHash, trustedDest, maxLamports = null)
+            assertTrue(Ed25519Signer.verify(s.info.address.toByteArray(), atCapMsg, sig))
+        }
+        bioSession(p, id).use { s ->
+            assertFalse(s.viaPin)
+            // M-14: a biometric session is capped at 0.5 SOL too — 1.25 SOL must be refused.
+            val bigMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, 1_250_000_000L))).serialize()
+            val bigHash = TransactionAnalyzer.analyze(bigMsg, s.info.address).messageHash
+            try {
+                s.signLightningApproved(bigMsg, bigHash, trustedDest, maxLamports = null)
+                fail("biometric session must refuse > 0.5 SOL")
+            } catch (e: CustodyException) {
+                assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
+            }
+            val bioAtCapMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, 500_000_000L))).serialize()
+            val bioAtCapHash = TransactionAnalyzer.analyze(bioAtCapMsg, s.info.address).messageHash
+            assertEquals(64, s.signLightningApproved(bioAtCapMsg, bioAtCapHash, trustedDest, maxLamports = null).size)
         }
     }
 

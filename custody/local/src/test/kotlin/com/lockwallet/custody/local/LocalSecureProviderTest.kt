@@ -1,6 +1,7 @@
 package com.lockwallet.custody.local
 
 import com.lockwallet.custody.local.api.RecoveryException
+import com.lockwallet.custody.local.envelope.EnvelopeCodec
 import com.lockwallet.custody.local.keystore.AuthMode
 import com.lockwallet.custody.local.material.AccountProfile
 import com.lockwallet.custody.local.material.PendingMaterial
@@ -14,6 +15,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 class LocalSecureProviderTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -149,7 +152,11 @@ class LocalSecureProviderTest {
         val restored = createFirst(p, AuthMode.PIN_ONLY)
         assertEquals(2, p.wallets().size)
         assertTrue(unlock(p, restored.id) is UnlockResult.Success)
-        p.removeQuarantined(w.id)
+        // M-08: removing the quarantined entry while an active wallet exists needs a live PIN
+        // session for that wallet — a bare call must refuse.
+        assertEquals(CustodyException.Reason.AUTH_REQUIRED, reason { p.removeQuarantined(null, w.id) })
+        val session = (unlock(p, restored.id) as UnlockResult.Success).session
+        session.use { p.removeQuarantined(it, w.id) }
         assertFalse(envFile.exists())
     }
 
@@ -310,5 +317,46 @@ class LocalSecureProviderTest {
                 assertEquals(CustodyException.Reason.AUTH_REQUIRED, reason { bs.words() })
             }
         }
+    }
+
+    @Test fun lostAttemptMacKeyRecoversAfterMaxLockoutInsteadOfPermanentStorageError() {
+        // L-05: the vault-scoped attempt-MAC key is deleted from the Keystore; the KEK survives.
+        // Without the fix every PIN unlock throws STORAGE forever; with it the limiter fails closed
+        // with the maximum lockout and the correct PIN recovers the vault once it expires.
+        val p = provider()
+        val w = createFirst(p, AuthMode.PIN_ONLY)
+        (unlock(p, w.id) as UnlockResult.Success).session.close()
+        val alias = EnvelopeCodec.parse(File(tmp.root, "envelopes/${w.id}.lwle").readBytes()).aliasId()
+        kek.deleteAttemptMacKey(alias)
+        val locked = unlock(p, w.id)
+        assertTrue(locked is UnlockResult.LockedOut)
+        assertEquals(24 * HOUR, (locked as UnlockResult.LockedOut).remainingMs)
+        // No free guesses were granted by the key recreation: a wrong PIN is still counted.
+        assertTrue(unlock(p, w.id) is UnlockResult.LockedOut)
+        clock.elapsed += 24 * HOUR
+        (unlock(p, w.id) as UnlockResult.Success).session.close()
+        assertEquals(0, p.attempts.failures())
+    }
+
+    @Test fun concurrentWrongPinUnlocksCountEveryAttempt() {
+        // L-15: concurrent completeUnlock calls must serialize on vaultLock; no attempt may be lost.
+        val p = provider()
+        val w = createFirst(p, AuthMode.PIN_ONLY)
+        val pool = Executors.newFixedThreadPool(4)
+        val ready = CountDownLatch(4)
+        val go = CountDownLatch(1)
+        val futs = (1..4).map {
+            pool.submit<UnlockResult> {
+                ready.countDown(); go.await()
+                p.completeUnlock(p.beginUnlock(w.id), "000001".toCharArray())
+            }
+        }
+        ready.await()
+        go.countDown()
+        val results = futs.map { it.get() }
+        pool.shutdown()
+        assertTrue(results.all { it is UnlockResult.Failed })
+        assertEquals(setOf(1, 2, 3, 4), results.map { (it as UnlockResult.Failed).failures }.toSet())
+        assertEquals(4, p.attempts.failures())
     }
 }

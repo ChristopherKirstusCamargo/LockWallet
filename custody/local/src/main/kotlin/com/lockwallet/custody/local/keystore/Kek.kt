@@ -4,7 +4,12 @@ import javax.crypto.Cipher
 
 /** How a vault KEK is gated (ADR 0002). Ids are the LWLE auth_mode byte. */
 enum class AuthMode(val id: Int) {
-    /** KEK usable while the app runs, no per-use user auth. Offline PIN guessing possible if the KEK is abused on-device. */
+    /**
+     * KEK usable while the app runs, no per-use user auth. Offline PIN guessing possible if the KEK is abused on-device.
+     * Legacy only: new vaults never use this mode, and a legacy vault can migrate to [PIN_AND_BIOMETRIC] via
+     * `LocalSecureProvider.beginKekMigration` / `completeKekMigration` (H-01, 5.13.0) — the KEK itself is
+     * never "upgraded" in place (Keystore key properties are immutable), it is replaced by a fresh key.
+     */
     PIN_ONLY(0x01),
     /** KEK requires BIOMETRIC_STRONG per use, released only through BiometricPrompt.CryptoObject. */
     PIN_AND_BIOMETRIC(0x02);
@@ -46,7 +51,15 @@ interface KekStore {
     fun securityLevel(aliasId: ByteArray): KeySecurityLevel?
     fun encryptor(aliasId: ByteArray): KekOperation
     fun decryptor(aliasId: ByteArray, iv: ByteArray): KekOperation
-    /** Non-exportable HMAC key for PIN-attempt state, created with the vault and never biometric-gated. */
+    /**
+     * Non-exportable HMAC key for PIN-attempt state, created with the vault and never biometric-gated.
+     * H-03: the key is hardware-bound where available (StrongBox, else TEE) and usable only while the
+     * device is unlocked (Android 15+ with a secure lock screen); it is deliberately NOT gated on
+     * per-use user authentication, because the attempt state must be readable before any PIN/biometric
+     * (the unlock gate itself). Residual: any code running as the app UID can still use the key while
+     * the device is unlocked — a symmetric MAC cannot authenticate state against in-process code.
+     * The same key creation also serves the app-scoped journal and Lightning-policy MACs.
+     */
     fun createAttemptMacKey(aliasId: ByteArray)
     fun attemptMac(aliasId: ByteArray, data: ByteArray): ByteArray
     fun deleteAttemptMacKey(aliasId: ByteArray)

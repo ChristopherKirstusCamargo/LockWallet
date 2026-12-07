@@ -34,6 +34,12 @@ data class DiscoveredAccount(val profile: AccountProfile, val index: Int, val ad
 enum class MaterialError {
     WORD_COUNT, UNKNOWN_WORD, CHECKSUM, NOT_CANONICAL,
     KEY_FORMAT, KEY_LENGTH, KEYPAIR_INCONSISTENT, JSON_FORMAT, TOO_LARGE,
+    /** BIP-39 passphrase restore: empty passphrase when one was declared. */
+    PASSPHRASE_REQUIRED,
+    /** BIP-39 passphrase restore: confirmation does not match the passphrase. */
+    PASSPHRASE_MISMATCH,
+    /** BIP-39 passphrase restore: not 1..256 printable ASCII chars (spaces count). */
+    PASSPHRASE_INVALID,
 }
 
 class MaterialException(val error: MaterialError, val wordPosition: Int? = null) : IllegalArgumentException("material rejected: $error")
@@ -171,6 +177,8 @@ class PendingMaterial private constructor(
     companion object {
         internal const val KIND_BIP39 = 0x01
         internal const val KIND_KEYPAIR = 0x02
+        /** BIP-39 passphrase bound (M-30): 1..256 printable ASCII chars; longer passphrases are refused, never truncated. */
+        const val MAX_PASSPHRASE_CHARS = 256
         val CREATION_WORD_COUNTS = MnemonicLength.CREATION_CHOICES.map { it.words }
         val RESTORE_WORD_COUNTS = MnemonicLength.entries.map { it.words }
 
@@ -186,6 +194,63 @@ class PendingMaterial private constructor(
          * 12/15/18/21/24 words; checksum enforced. [input] is not modified; the canonical copy is wiped.
          */
         fun fromPhrase(input: CharArray): PendingMaterial {
+            val phrase = canonicalPhrase(input)
+            try {
+                val entropy = Bip39.mnemonicToEntropy(phrase)
+                return PendingMaterial(KIND_BIP39, entropy, null)
+            } catch (e: Bip39Exception) {
+                throw mapBip39Error(e)
+            } finally {
+                phrase.wipe()
+            }
+        }
+
+        /**
+         * BIP-39 passphrase ("25th word") restore (audit M-30, 5.13.0). The passphrase changes the seed, so the
+         * same words with a different passphrase open a different wallet — the silent-wrong-wallet failure this
+         * fixes. [passphrase] and [confirm] are not modified and not owned here; the caller must wipe them.
+         * Leading/trailing spaces in [passphrase] are significant and are never trimmed.
+         *
+         * Sealed as a single-account keypair (PRIMARY/0), not as entropy: the envelope stores BIP-39 entropy
+         * only and re-derives with an empty passphrase on every unlock/sign, so persisting entropy would derive
+         * the wrong address after the first lock. The keypair path needs no format change and keeps sealing,
+         * unlock, signing and LWRP export working unchanged; the trade-off is one account only and no phrase
+         * re-display (the words alone are insufficient without the passphrase anyway). The empty-passphrase
+         * derivation is untouched: [fromPhrase] still seals entropy and derives every account.
+         */
+        fun fromPhraseWithPassphrase(input: CharArray, passphrase: CharArray, confirm: CharArray?): PendingMaterial {
+            if (passphrase.isEmpty()) throw MaterialException(MaterialError.PASSPHRASE_REQUIRED)
+            if (confirm == null || !passphrase.contentEquals(confirm)) throw MaterialException(MaterialError.PASSPHRASE_MISMATCH)
+            if (passphrase.size > MAX_PASSPHRASE_CHARS || passphrase.any { it.code !in 0x20..0x7e }) {
+                throw MaterialException(MaterialError.PASSPHRASE_INVALID)
+            }
+            val phrase = canonicalPhrase(input)
+            try {
+                Bip39.mnemonicToSeedWithPassphrase(phrase, passphrase).use { seed ->
+                    seed.withBytes { s ->
+                        Slip10Ed25519.deriveSolanaKey(s, AccountProfile.PRIMARY.core()!!, 0).use { k ->
+                            val raw = ByteArray(64)
+                            k.privateKey.withBytes { sk -> sk.copyInto(raw, 0) }
+                            k.publicKey().copyInto(raw, 32)
+                            // fromRawKey takes ownership of raw, verifies pub matches sk, and wipes it.
+                            return fromRawKey(raw)
+                        }
+                    }
+                }
+            } catch (e: Bip39Exception) {
+                throw mapBip39Error(e)
+            } catch (e: MaterialException) {
+                throw e // fromRawKey: pass through unmapped (MaterialException is an IllegalArgumentException).
+            } catch (e: IllegalArgumentException) {
+                // Bip39Exception is caught above; anything left here is the core's ASCII `require`.
+                throw MaterialException(MaterialError.PASSPHRASE_INVALID)
+            } finally {
+                phrase.wipe()
+            }
+        }
+
+        /** Tolerant parse shared by [fromPhrase] and [fromPhraseWithPassphrase]. Caller must wipe the result. */
+        private fun canonicalPhrase(input: CharArray): CharArray {
             val canon = CharArray(input.size)
             var n = 0
             var pendingSpace = false
@@ -201,22 +266,17 @@ class PendingMaterial private constructor(
             }
             val phrase = canon.copyOf(n)
             canon.wipe()
-            try {
-                val entropy = Bip39.mnemonicToEntropy(phrase)
-                return PendingMaterial(KIND_BIP39, entropy, null)
-            } catch (e: Bip39Exception) {
-                throw MaterialException(
-                    when (e.reason) {
-                        Bip39Exception.Reason.INVALID_WORD_COUNT, Bip39Exception.Reason.INVALID_ENTROPY_LENGTH -> MaterialError.WORD_COUNT
-                        Bip39Exception.Reason.UNKNOWN_WORD -> MaterialError.UNKNOWN_WORD
-                        Bip39Exception.Reason.INVALID_CHECKSUM -> MaterialError.CHECKSUM
-                        Bip39Exception.Reason.NOT_CANONICAL -> MaterialError.NOT_CANONICAL
-                    }, e.wordPosition,
-                )
-            } finally {
-                phrase.wipe()
-            }
+            return phrase
         }
+
+        private fun mapBip39Error(e: Bip39Exception): MaterialException = MaterialException(
+            when (e.reason) {
+                Bip39Exception.Reason.INVALID_WORD_COUNT, Bip39Exception.Reason.INVALID_ENTROPY_LENGTH -> MaterialError.WORD_COUNT
+                Bip39Exception.Reason.UNKNOWN_WORD -> MaterialError.UNKNOWN_WORD
+                Bip39Exception.Reason.INVALID_CHECKSUM -> MaterialError.CHECKSUM
+                Bip39Exception.Reason.NOT_CANONICAL -> MaterialError.NOT_CANONICAL
+            }, e.wordPosition,
+        )
 
         /** Base58 private key as exported by common wallets: 64 bytes (secret‖public) or a 32-byte secret. */
         fun fromBase58PrivateKey(input: CharArray): PendingMaterial {

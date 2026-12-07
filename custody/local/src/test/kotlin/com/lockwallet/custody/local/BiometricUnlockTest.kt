@@ -1,9 +1,12 @@
 package com.lockwallet.custody.local
 
+import com.lockwallet.core.crypto.SecretBytes
 import com.lockwallet.custody.local.bio.BioGate
+import com.lockwallet.custody.local.bio.BioVault
 import com.lockwallet.custody.local.keystore.AuthMode
 import com.lockwallet.custody.local.material.PendingMaterial
 import com.lockwallet.custody.local.pin.PinAttemptLimiter.Companion.HOUR
+import com.lockwallet.custody.local.storage.AtomicFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,6 +14,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.security.SecureRandom
 
 /** ADR 0021: biometric view unlock only; all signing and secret operations require the PIN. Attack-oriented. */
 class BiometricUnlockTest {
@@ -289,5 +294,29 @@ class BiometricUnlockTest {
         val p = provider(); val w = create(p); enable(p, w.id)
         clock.elapsed -= 1
         assertEquals(BioGate.PIN_AFTER_RESTART, p.biometricGate())
+    }
+
+    @Test fun removedBioRecordIsOverwrittenBeforeDelete() {
+        // L-12: remove() must zero the record before unlinking it. A hard link to the same inode
+        // survives the unlink, so it proves the overwrite happened (a plain delete() would leave the
+        // ciphertext readable through the link).
+        val dir = tmp.newFolder("bio-direct")
+        val vault = BioVault(dir, bioKeys, clock, AtomicFiles(), SecureRandom())
+        vault.enable()
+        val walletId = ByteArray(16) { it.toByte() }
+        val idHex = walletId.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        SecretBytes.copyOf(ByteArray(32) { 0x42 }).use { material ->
+            vault.write(walletId, ByteArray(32), material)
+        }
+        val record = File(dir, "$idHex.lwbio")
+        assertTrue(record.exists())
+        assertTrue(record.readBytes().any { it != 0.toByte() })
+        val link = File(tmp.root, "record-link.lwbio")
+        Files.createLink(link.toPath(), record.toPath())
+        vault.remove(idHex)
+        assertFalse(record.exists())
+        val throughLink = link.readBytes()
+        assertTrue("removed record must be zeroed, not left as ciphertext", throughLink.isNotEmpty())
+        assertTrue("removed record must be zeroed, not left as ciphertext", throughLink.all { it == 0.toByte() })
     }
 }

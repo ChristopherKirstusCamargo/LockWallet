@@ -12,6 +12,7 @@ import com.lockwallet.core.crypto.Argon2Params
  *  - a random 16-byte `wrap_salt` makes the PIN-layer key unique per envelope instance (HKDF-SHA-256 over the Argon2id
  *    master, see [EnvelopeCrypto]): every AES-256-GCM key in the file encrypts exactly one message;
  *  - `kek_gen` names the hardware-key generation, reserved so a KEK rotation never needs another format break;
+ *    generations 0x01 (first KEK) and 0x02 (first rotation, H-02) are accepted; anything else is rejected.
  *  - AAD domains carry a `-v2` label, so a v1 ciphertext can never be replayed as a v2 layer or the other way round.
  * dek_pin itself is never stored: only its Keystore wrap (see LWLE v1, correction E-23).
  */
@@ -77,7 +78,16 @@ class LocalEnvelopeV2(
         const val SUITE = 0x01
         const val SCHEMA = 0x02
         const val KDF_ARGON2ID_V13 = 0x01
+        /** Generation written for a vault's first KEK. A rotation writes the next generation (see below). */
         const val KEK_GENERATION = 0x01
+        /** Lowest KEK generation this build reads (a vault that never rotated). */
+        const val MIN_KEK_GENERATION = 0x01
+        /**
+         * Highest KEK generation this build reads. Deliberately bounded (strict-parser allowlist, like
+         * VERSION/SUITE/SCHEMA): only one rotation per vault lifetime is supported until a future format
+         * revision raises the cap. A rotation past the cap is refused, never silently accepted.
+         */
+        const val MAX_KEK_GENERATION = 0x02
         const val HEADER_LEN = 137
         const val HW_CT_LEN = 64
         val MIN_SIZE = totalSize(16)
@@ -124,7 +134,7 @@ class LocalEnvelopeV2(
                 }
                 else -> fail(EnvelopeError.BAD_MATERIAL_KIND)
             }
-            if (kekGen != KEK_GENERATION) fail(EnvelopeError.BAD_KEK_GENERATION)
+            if (kekGen !in MIN_KEK_GENERATION..MAX_KEK_GENERATION) fail(EnvelopeError.BAD_KEK_GENERATION)
             if (auth != LocalEnvelope.AUTH_PIN_ONLY && auth != LocalEnvelope.AUTH_PIN_BIOMETRIC) fail(EnvelopeError.BAD_AUTH_MODE)
             if (flags != 0) fail(EnvelopeError.UNKNOWN_FLAGS)
         }

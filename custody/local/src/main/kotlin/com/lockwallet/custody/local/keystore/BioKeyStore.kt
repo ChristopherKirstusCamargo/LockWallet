@@ -24,6 +24,12 @@ interface BioKeyStore {
     /**
      * HMAC-SHA256 with a companion Keystore key created with the pair (no user auth; non-exportable). Authenticates the
      * biometric policy state so that editing the file (e.g. to extend the 72 h window) turns the feature off.
+     * H-03: the key is hardware-bound where available (StrongBox, else TEE) and usable only while the device is
+     * unlocked (Android 15+ with a secure lock screen); it is deliberately NOT gated on per-use user authentication,
+     * because the policy state must be readable before any biometric exists to authorize the MAC (the gate itself).
+     * Residual: any code running as the app UID can still use the key while the device is unlocked — a symmetric
+     * MAC cannot authenticate state against in-process code; the bio RSA key itself (auth-per-use, invalidated on
+     * enrollment) remains the boundary that a forged state alone cannot cross.
      */
     fun mac(aliasId: ByteArray, data: ByteArray): ByteArray
     /** Only on explicit user action (turning the feature off) or after the OS invalidated the key. */

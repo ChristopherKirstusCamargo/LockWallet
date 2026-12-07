@@ -1,14 +1,15 @@
 package com.lockwallet.custody.local.keystore
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.UserNotAuthenticatedException
-import android.app.KeyguardManager
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
@@ -93,17 +94,23 @@ class AndroidKeystoreKekStore(private val context: Context) : KekStore {
     override fun createAttemptMacKey(aliasId: ByteArray) {
         val alias = KekStore.attemptMacAlias(aliasId)
         if (ks.containsAlias(alias)) throw KekException(KekException.Kind.UNAVAILABLE)
+        val strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        val unlockedDeviceRequired = context.macUnlockedDeviceRequired()
         try {
-            val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                .setKeySize(256)
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .build()
-            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER)
-                .apply { init(spec) }
-                .generateKey()
+            try {
+                generateAttemptMacKey(alias, strongBox, unlockedDeviceRequired)
+            } catch (e: StrongBoxUnavailableException) {
+                generateAttemptMacKey(alias, false, unlockedDeviceRequired)
+            }
         } catch (e: Exception) {
             throw KekException(KekException.Kind.UNAVAILABLE, e)
         }
+    }
+
+    private fun generateAttemptMacKey(alias: String, strongBox: Boolean, unlockedDeviceRequired: Boolean) {
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER)
+            .apply { init(buildMacKeySpec(alias, strongBox, unlockedDeviceRequired)) }
+            .generateKey()
     }
 
     override fun attemptMac(aliasId: ByteArray, data: ByteArray): ByteArray = try {
@@ -177,3 +184,44 @@ class AndroidKeystoreKekStore(private val context: Context) : KekStore {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }
+
+/**
+ * H-03: the exact Keystore spec of every HMAC key that authenticates app state (PIN-attempt
+ * limiter, BioVault state, transaction journal, Lightning policy). The keys are:
+ * - hardware-bound where available: StrongBox is requested when the device declares it
+ *   (StrongBox KeyMint supports HMAC-SHA256, 8-64 byte keys; a 256-bit key fits), falling
+ *   back to the TEE on [StrongBoxUnavailableException], mirroring the KEK rule;
+ * - usable only while the device is unlocked, when [unlockedDeviceRequired] is set;
+ * - deliberately NOT gated on per-use user authentication: all four states must be readable
+ *   before any PIN/biometric exists to authorize the MAC (the unlock gate itself reads the
+ *   limiter; the biometric gate reads the BioVault state), so `setUserAuthenticationRequired`
+ *   would break the legitimate unlock flow. `setInvalidatedByBiometricEnrollment` is likewise
+ *   unavailable: per the Android API reference it applies only to keys that require user
+ *   authentication.
+ * Residual (documented, not fixed by this spec): any code running as the app UID can still
+ * compute MACs with these keys while the device is unlocked — a symmetric MAC cannot
+ * authenticate state against in-process code. The durable fix is an auth-gated signature
+ * scheme for the states written under authentication (see H-03 REPORT.md).
+ */
+internal fun buildMacKeySpec(alias: String, strongBox: Boolean, unlockedDeviceRequired: Boolean): KeyGenParameterSpec {
+    val b = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+        .setKeySize(256)
+        .setDigests(KeyProperties.DIGEST_SHA256)
+    if (unlockedDeviceRequired) b.setUnlockedDeviceRequired(true)
+    if (strongBox) b.setIsStrongBoxBacked(true)
+    return b.build()
+}
+
+/**
+ * H-03: whether a no-auth HMAC key may be bound to the unlocked device. `setUnlockedDeviceRequired`
+ * has platform bugs on Android 12-14 (API 31-34) — keys cannot be generated without a secure lock
+ * screen, and removing the lock screen silently deletes them — fixed only in Android 15, so the
+ * flag is set only on API 35+ and only when the device currently has a secure lock screen
+ * (mirroring the KEK rule). All MAC uses run in the
+ * foreground while the device is unlocked (unlock gate, biometric gate, send/journal flows),
+ * so the flag cannot break a legitimate flow; keys created on API 31-34 simply keep the old
+ * behaviour, as do keys created before this change (Keystore specs are immutable).
+ */
+internal fun Context.macUnlockedDeviceRequired(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+        getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true

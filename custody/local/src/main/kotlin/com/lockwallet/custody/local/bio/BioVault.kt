@@ -96,7 +96,7 @@ class BioVault(
 
     fun disable() {
         state()?.let { keys.delete(it.aliasId) }
-        dir.listFiles()?.forEach { it.delete() }
+        dir.listFiles()?.forEach { shred(it) }
     }
 
     /** A correct PIN was just entered: restart the 72 h window for this boot. */
@@ -120,7 +120,15 @@ class BioVault(
 
     fun has(walletIdHex: String): Boolean = recordFile(walletIdHex).exists()
 
-    fun remove(walletIdHex: String) { recordFile(walletIdHex).delete() }
+    /** Overwrites with zeros, syncs and deletes (best effort; flash wear levelling can keep old blocks). */
+    private fun shred(f: File) {
+        if (!f.exists()) return
+        runCatching { java.io.RandomAccessFile(f, "rws").use { r -> r.write(ByteArray(r.length().toInt())) } }
+        f.delete()
+    }
+
+    /** L-12: a removed wallet's biometric record is ciphertext; it must not survive deletion as a plain delete() would leave it. */
+    fun remove(walletIdHex: String) { shred(recordFile(walletIdHex)) }
 
     /** Encrypts [material] for [walletId] with the public key only (no prompt). */
     fun write(walletId: ByteArray, header: ByteArray, material: SecretBytes) {
@@ -141,7 +149,7 @@ class BioVault(
         val s = state() ?: return null
         val f = recordFile(walletIdHex)
         val r = (if (f.exists()) BioRecord.parse(f.readBytes()) else null) ?: return null
-        if (hex(r.walletId) != walletIdHex || !r.aliasId.contentEquals(s.aliasId) || !r.headerHash.contentEquals(sha256(header))) { f.delete(); return null }
+        if (hex(r.walletId) != walletIdHex || !r.aliasId.contentEquals(s.aliasId) || !r.headerHash.contentEquals(sha256(header))) { shred(f); return null }
         return r
     }
 

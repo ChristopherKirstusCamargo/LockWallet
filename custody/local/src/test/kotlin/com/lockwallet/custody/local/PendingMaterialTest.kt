@@ -6,6 +6,7 @@ import com.lockwallet.custody.local.material.MaterialError
 import com.lockwallet.custody.local.material.MaterialException
 import com.lockwallet.custody.local.material.PendingMaterial
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,6 +89,51 @@ class PendingMaterialTest {
         m.close()
         assertTrue(runCatching { m.words() }.isFailure)
         assertEquals("PendingMaterial(REDACTED)", m.toString())
+    }
+
+    /**
+     * M-30: passphrase restore. Independent oracle — Trezor BIP-39 vector 0 ("abandon" x11 + "about",
+     * passphrase "TREZOR", seed c55257c3… in fixtures/vectors/bip39-trezor-vectors.json) derives
+     * PRIMARY/0 7zSmbu6gKkb6HB7UDPtHYjwCWuBHU1D4TpNZFm4sndQe; the same words with an empty passphrase
+     * derive HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk. The passphrase wallet is a single-account
+     * keypair, never entropy: sealing must not re-derive with an empty passphrase after lock.
+     */
+    @Test fun passphraseRestoreDerivesTrezorVectorAddress() {
+        val mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+        PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), "TREZOR".toCharArray(), "TREZOR".toCharArray()).use { m ->
+            assertFalse(m.isMnemonic)
+            assertEquals(1, m.discover().size)
+            assertEquals(AccountProfile.NONE, m.discover()[0].profile)
+            assertEquals(0, m.discover()[0].index)
+            assertEquals("7zSmbu6gKkb6HB7UDPtHYjwCWuBHU1D4TpNZFm4sndQe", m.discover()[0].address.toBase58())
+        }
+        PendingMaterial.fromPhrase(mnemonic.toCharArray()).use { plain ->
+            assertTrue(plain.isMnemonic)
+            assertEquals("HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk", plain.discover(1)[0].address.toBase58())
+        }
+    }
+
+    @Test fun passphraseSpacesAreSignificant() {
+        val mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+        PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), "TREZOR".toCharArray(), "TREZOR".toCharArray()).use { a ->
+            PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), " TREZOR".toCharArray(), " TREZOR".toCharArray()).use { b ->
+                assertTrue(a.discover()[0].address != b.discover()[0].address)
+            }
+        }
+    }
+
+    @Test fun passphraseRestoreErrors() {
+        val mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+        assertEquals(MaterialError.PASSPHRASE_REQUIRED, err { PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), "".toCharArray(), "".toCharArray()) })
+        assertEquals(MaterialError.PASSPHRASE_MISMATCH, err { PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), "TREZOR".toCharArray(), "trezor".toCharArray()) })
+        assertEquals(MaterialError.PASSPHRASE_MISMATCH, err { PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), "TREZOR".toCharArray(), null) })
+        assertEquals(MaterialError.PASSPHRASE_INVALID, err { PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), "pässphrase".toCharArray(), "pässphrase".toCharArray()) })
+        assertEquals(MaterialError.PASSPHRASE_INVALID, err { PendingMaterial.fromPhraseWithPassphrase(mnemonic.toCharArray(), CharArray(257) { 'a' }, CharArray(257) { 'a' }) })
+        // Phrase errors still surface as phrase errors, never as passphrase errors.
+        val words = spec["mnemonic"].asString.split(" ")
+        val swapped = listOf(words[1], words[0]) + words.drop(2)
+        assertEquals(MaterialError.CHECKSUM, err { PendingMaterial.fromPhraseWithPassphrase(swapped.joinToString(" ").toCharArray(), "TREZOR".toCharArray(), "TREZOR".toCharArray()) })
+        assertEquals(MaterialError.WORD_COUNT, err { PendingMaterial.fromPhraseWithPassphrase("abandon abandon".toCharArray(), "TREZOR".toCharArray(), "TREZOR".toCharArray()) })
     }
 }
 

@@ -94,15 +94,20 @@ object EnvelopeCrypto {
     /**
      * LWLE v2 seal (the only production write path). [master] is the Argon2id output for [params] and [pinSalt];
      * the PIN layer is keyed by HKDF over it, bound to this file's header and random wrap salt.
+     * [kekGen] is the hardware-key generation the envelope belongs to: [LocalEnvelopeV2.KEK_GENERATION] for a
+     * vault's first KEK, the next generation after a KEK rotation (H-02). Anything outside the parser's
+     * accepted range is refused here too, so a seal can never write a file this build cannot read back.
      */
     fun sealV2(
         vaultId: ByteArray, materialId: ByteArray, kind: Int, profile: Int, accountIndex: Int, expectedPubkey: ByteArray,
         params: Argon2Params, pinSalt: ByteArray, aliasId: ByteArray, authMode: Int, material: SecretBytes,
         master: SecretBytes, rnd: SealRandomnessV2, kek: KekOperation,
+        kekGen: Int = LocalEnvelopeV2.KEK_GENERATION,
     ): LocalEnvelopeV2 {
+        require(kekGen in LocalEnvelopeV2.MIN_KEK_GENERATION..LocalEnvelopeV2.MAX_KEK_GENERATION) { "unsupported KEK generation" }
         val len = material.size
         val h = LocalEnvelopeV2.headerOf(vaultId, materialId, kind, profile, accountIndex, expectedPubkey, params, pinSalt,
-            rnd.wrapSalt, aliasId, LocalEnvelopeV2.KEK_GENERATION, authMode, len)
+            rnd.wrapSalt, aliasId, kekGen, authMode, len)
         SecretBytes.copyOf(rnd.dek).use { dek ->
             wrapKeyV2(master, rnd.wrapSalt, h).use { wrap ->
                 val seedCt = material.withBytes { AesGcm.encrypt(dek, rnd.seedNonce, LocalEnvelopeV2.aad(LocalEnvelopeV2.DOMAIN_SEED, h), it) }
@@ -110,7 +115,7 @@ object EnvelopeCrypto {
                 try {
                     val blob = kek.finish(LocalEnvelopeV2.aad(LocalEnvelopeV2.DOMAIN_HW, h), dekPin)
                     val env = LocalEnvelopeV2(vaultId, materialId, kind, profile, accountIndex, expectedPubkey, params, pinSalt,
-                        rnd.wrapSalt, aliasId, LocalEnvelopeV2.KEK_GENERATION, authMode, len, rnd.seedNonce, seedCt,
+                        rnd.wrapSalt, aliasId, kekGen, authMode, len, rnd.seedNonce, seedCt,
                         rnd.dekPinNonce, kek.iv(), blob)
                     verifyEnvelope(env, dek, material, master, dekPin)
                     return env
@@ -151,6 +156,38 @@ object EnvelopeCrypto {
         try {
             return sealV2(old.vaultId(), old.materialId(), old.materialKind, old.derivationProfile, old.accountIndex,
                 old.expectedPubkey(), params, old.pinSalt(), old.aliasId(), old.authMode, material, master, rnd, kek)
+        } finally {
+            rnd.wipe()
+        }
+    }
+
+    /**
+     * Re-seals a verified LWLE v2 envelope under a *different* KEK (H-01: legacy `PIN_ONLY` vaults migrate to
+     * per-use `PIN_AND_BIOMETRIC`). Same vault, material, PIN salt and PIN master; fresh DEK, nonces and wrap
+     * salt. The header changes (new `aliasId`, new `authMode`), so every layer is re-encrypted — the header
+     * is the AAD of all three layers and the HKDF context of the PIN layer, so a bare re-wrap of `dek_pin`
+     * would not be enough. `kekGen` is passed through from the caller (integration of H-01/H-02): the
+     * migration preserves the vault's current generation instead of resetting it to `0x01`, so a gen-2
+     * vault does not lose its one-rotation cap; the parser accepts `0x01..0x02`.
+     * The caller must have opened [old] with [master] first (proving the PIN for this envelope) and supplies
+     * one authorised encryptor for the new KEK; [sealV2] software-verifies the whole new envelope.
+     * [master] must be the Argon2id output at the STRONG cost (the unlock session master), never the
+     * envelope's own cost when that differs.
+     */
+    fun migrateKek(
+        old: LocalEnvelopeV2, material: SecretBytes, master: SecretBytes, kek: KekOperation,
+        newAliasId: ByteArray, random: java.security.SecureRandom, kekGen: Int = LocalEnvelopeV2.KEK_GENERATION,
+    ): LocalEnvelopeV2 {
+        require(newAliasId.size == 16) { "alias id" }
+        require(!newAliasId.contentEquals(old.aliasId())) { "new KEK alias must differ" }
+        val rnd = SealRandomnessV2(
+            ByteArray(32).also(random::nextBytes), ByteArray(12).also(random::nextBytes),
+            ByteArray(12).also(random::nextBytes), ByteArray(16).also(random::nextBytes),
+        )
+        try {
+            return sealV2(old.vaultId(), old.materialId(), old.materialKind, old.derivationProfile, old.accountIndex,
+                old.expectedPubkey(), Argon2Params.STRONG, old.pinSalt(), newAliasId,
+                LocalEnvelope.AUTH_PIN_BIOMETRIC, material, master, rnd, kek, kekGen = kekGen)
         } finally {
             rnd.wipe()
         }

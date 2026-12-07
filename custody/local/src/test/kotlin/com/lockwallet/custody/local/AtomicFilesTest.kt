@@ -34,4 +34,21 @@ class AtomicFilesTest {
         assertTrue(runCatching { AtomicFiles().write(f, byteArrayOf(2)) { error("bad") } }.isFailure)
         assertArrayEquals(byteArrayOf(1), f.readBytes())
     }
+
+    @Test fun validationFailureDoesNotAbandonTheTempFile() {
+        // M-10: a failed validation used to leave the temp file (a full copy of the target) on disk.
+        val f = File(tmp.root, "z")
+        f.writeBytes(byteArrayOf(1))
+        assertTrue(runCatching { AtomicFiles().write(f, byteArrayOf(2, 2)) { error("bad") } }.isFailure)
+        assertArrayEquals(byteArrayOf(1), f.readBytes())
+        assertFalse(File(tmp.root, f.name + AtomicFiles.TMP_SUFFIX).exists())
+    }
+
+    @Test fun shredOverwritesVerifiesAndDeletes() {
+        val f = File(tmp.root, "s")
+        f.writeBytes(ByteArray(100) { 7 })
+        assertTrue(AtomicFiles().shred(f))
+        assertFalse(f.exists())
+        assertTrue(AtomicFiles().shred(File(tmp.root, "missing")))
+    }
 }

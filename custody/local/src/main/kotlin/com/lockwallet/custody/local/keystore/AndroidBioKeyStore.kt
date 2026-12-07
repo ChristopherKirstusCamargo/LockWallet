@@ -54,8 +54,21 @@ class AndroidBioKeyStore(private val context: Context) : BioKeyStore {
 
     private fun generateMac(alias: String) {
         if (ks.containsAlias(alias)) ks.deleteEntry(alias)
-        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN).setDigests(KeyProperties.DIGEST_SHA256).build()
-        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER).apply { init(spec) }.generateKey()
+        val strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        val unlockedDeviceRequired = context.macUnlockedDeviceRequired()
+        // Only StrongBoxUnavailableException is retried (without StrongBox); any other failure
+        // propagates raw so create()'s cleanup (delete both entries) runs exactly as before.
+        try {
+            generateMacKey(alias, strongBox, unlockedDeviceRequired)
+        } catch (e: StrongBoxUnavailableException) {
+            generateMacKey(alias, false, unlockedDeviceRequired)
+        }
+    }
+
+    private fun generateMacKey(alias: String, strongBox: Boolean, unlockedDeviceRequired: Boolean) {
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER)
+            .apply { init(buildMacKeySpec(alias, strongBox, unlockedDeviceRequired)) }
+            .generateKey()
     }
 
     override fun mac(aliasId: ByteArray, data: ByteArray): ByteArray = try {

@@ -37,23 +37,74 @@ class PinAttemptLimiter(
 ) {
     data class State(val failures: Int, val lockStartElapsed: Long, val lockDurationMs: Long, val boot: Int)
 
-    fun gate(): AttemptGate {
+    /** Serializes all read-modify-persist cycles: without it two concurrent gate() calls read the same
+     *  failure count and persist the same increment, silently losing a PIN attempt (L-88). */
+    private val lock = Any()
+
+    fun gate(): AttemptGate = synchronized(lock) {
         val s = current()
         val remaining = remaining(s)
-        if (remaining > 0) return AttemptGate.LockedOut(remaining)
+        if (remaining > 0) return@synchronized AttemptGate.LockedOut(remaining)
         val failures = (s.failures + 1).coerceAtMost(MAX_FAILURES)
         val dur = lockoutFor(failures)
         val now = clock.elapsedRealtimeMs()
         persist(State(failures, if (dur > 0) now else 0, dur, clock.bootCount()))
-        return AttemptGate.Allowed(failures, dur)
+        AttemptGate.Allowed(failures, dur)
     }
 
     /** Remaining lockout right now (0 if none), without consuming an attempt. */
-    fun lockoutRemainingMs(): Long = remaining(current())
+    fun lockoutRemainingMs(): Long = synchronized(lock) { remaining(current()) }
 
-    fun failures(): Int = current().failures
+    fun failures(): Int = synchronized(lock) { current().failures }
 
-    fun recordSuccess() = persist(State(0, 0, 0, clock.bootCount()))
+    fun recordSuccess() = synchronized(lock) { persist(State(0, 0, 0, clock.bootCount())) }
+
+    /**
+     * Reads the currently valid attempt state without side effects (no lockout is persisted when the
+     * stored state is unreadable), so a KEK migration/rotation can carry the counter across the
+     * alias change: export under the old HMAC key, then [importState] under the new one. Returns
+     * null when no valid copy exists; the caller then imports a fresh state instead of
+     * resurrecting a tampered counter.
+     */
+    internal fun exportState(): State? {
+        val a = read(primary)
+        val b = read(mirror)
+        return when {
+            a != null && b != null -> currentValid(a, b)
+            a != null -> a
+            b != null -> b
+            else -> null
+        }
+    }
+
+    /** Persists [s] exactly as exported (MACed with the HMAC key in force at the time of the call). */
+    internal fun importState(s: State) = persist(s)
+
+    /** Alias used by the KEK-rotation path (H-02) for the same export as [exportState]. */
+    fun readableState(): State? = exportState()
+
+    /** Alias used by the KEK-rotation path (H-02) for the same import as [importState]. */
+    fun persistState(state: State) = persist(state)
+
+    /** Most restrictive of two valid states, mirroring [current] without writing anything. */
+    private fun currentValid(a: State, b: State): State {
+        if (a.failures != b.failures) return if (a.failures > b.failures) a else b
+        val now = clock.elapsedRealtimeMs()
+        val boot = clock.bootCount()
+        fun remainingWithoutWrite(s: State): Long = when {
+            s.lockDurationMs <= 0 -> 0
+            s.boot != boot || now < s.lockStartElapsed -> s.lockDurationMs
+            else -> (s.lockStartElapsed + s.lockDurationMs - now).coerceAtLeast(0)
+        }
+        val ar = remainingWithoutWrite(a)
+        val br = remainingWithoutWrite(b)
+        if (ar != br) return if (ar > br) a else b
+        if (a.lockDurationMs != b.lockDurationMs) return if (a.lockDurationMs > b.lockDurationMs) a else b
+        if (a.boot == b.boot && a.lockStartElapsed != b.lockStartElapsed) {
+            return if (a.lockStartElapsed > b.lockStartElapsed) a else b
+        }
+        return a
+    }
 
     private fun remaining(s: State): Long {
         if (s.lockDurationMs <= 0) return 0
@@ -86,22 +137,7 @@ class PinAttemptLimiter(
             persist(locked)
             return locked
         }
-        if (a.failures != b.failures) return if (a.failures > b.failures) a else b
-        val now = clock.elapsedRealtimeMs()
-        val boot = clock.bootCount()
-        fun remainingWithoutWrite(s: State): Long = when {
-            s.lockDurationMs <= 0 -> 0
-            s.boot != boot || now < s.lockStartElapsed -> s.lockDurationMs
-            else -> (s.lockStartElapsed + s.lockDurationMs - now).coerceAtLeast(0)
-        }
-        val ar = remainingWithoutWrite(a)
-        val br = remainingWithoutWrite(b)
-        if (ar != br) return if (ar > br) a else b
-        if (a.lockDurationMs != b.lockDurationMs) return if (a.lockDurationMs > b.lockDurationMs) a else b
-        if (a.boot == b.boot && a.lockStartElapsed != b.lockStartElapsed) {
-            return if (a.lockStartElapsed > b.lockStartElapsed) a else b
-        }
-        return a
+        return mostRestrictive(a, b)
     }
 
     private fun persist(s: State) {

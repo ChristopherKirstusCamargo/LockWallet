@@ -44,11 +44,12 @@ class LocalEnvelopeV2Test {
     }
 
     @Test fun oracleEnvelopesParseReencodeDeriveAndOpen() {
-        assertEquals(3, pos.size)
+        assertEquals(4, pos.size)
         for (o in pos) {
             val bytes = o["envelope_hex"].asString.hex()
             val env = EnvelopeCodec.parse(bytes)
             assertEquals(2, env.version); assertTrue(env.isCurrent)
+            assertEquals(o["kek_gen"].asInt, (env as LocalEnvelopeV2).kekGeneration)
             assertEquals(o["memory_kib"].asInt, env.kdfParams.memoryKiB)
             assertEquals(o["iterations"].asInt, env.kdfParams.iterations)
             assertEquals(o["parallelism"].asInt, env.kdfParams.parallelism)
@@ -78,6 +79,7 @@ class LocalEnvelopeV2Test {
                     val env = EnvelopeCrypto.sealV2(
                         src.vaultId(), src.materialId(), src.materialKind, src.derivationProfile, src.accountIndex, src.expectedPubkey(),
                         src.kdfParams, src.pinSalt(), src.aliasId(), src.authMode, material, master, rnd, kek.encryptor(src.aliasId()),
+                        kekGen = (src as LocalEnvelopeV2).kekGeneration,
                     )
                     assertEquals(o["id"].asString, o["envelope_hex"].asString, env.encode().hex())
                 }
