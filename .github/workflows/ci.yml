@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # agent-tokyo-lockwallet-5.13.0-extrema: security-hardening branch for
+    # v5.13.0 (extrema team). Pushes here must run the same CI as main so
+    # the team's patches are verified before the I20 integration.
+    branches: [main, agent-tokyo-lockwallet-5.13.0-extrema]
   pull_request:
   workflow_dispatch:
 
