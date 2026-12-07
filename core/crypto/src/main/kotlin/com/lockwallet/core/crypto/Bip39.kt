@@ -125,10 +125,13 @@ object Bip39 {
     fun mnemonicToSeed(mnemonic: CharArray): SecretBytes = seed(mnemonic, CharArray(0))
 
     /**
-     * Passphrase variant. NOT part of the MVP product surface (spec §9.1, v2.1 §8): kept `internal` so only
-     * official test vectors (which use passphrase "TREZOR") can exercise it. ASCII passphrases only.
+     * Passphrase variant (BIP-39 "25th word"). Public since 5.13.0 (audit M-30): used by the passphrase
+     * restore flow, which seals the derived PRIMARY/0 keypair — the envelope stores entropy only and
+     * cannot re-derive a passphrase seed after lock, so the passphrase itself is never persisted.
+     * ASCII passphrases only (printable 0x20..0x7e); leading/trailing spaces are significant and must
+     * never be trimmed by callers. The caller owns [passphrase] and must wipe it after use.
      */
-    internal fun mnemonicToSeedWithPassphrase(mnemonic: CharArray, passphrase: CharArray): SecretBytes =
+    fun mnemonicToSeedWithPassphrase(mnemonic: CharArray, passphrase: CharArray): SecretBytes =
         seed(mnemonic, passphrase)
 
     private fun seed(mnemonic: CharArray, passphrase: CharArray): SecretBytes {

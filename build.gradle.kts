@@ -50,8 +50,15 @@ val everywhere = listOf(
     Rule("LOG", Regex("""\bandroid\.util\.Log\b|\bLog\.[vdiwe]\(|\bTimber\b"""), "no logging (spec §2.3)"),
     Rule("PRINT", Regex("""\bprintln\(|\bprint\(|System\.(out|err)\b|printStackTrace\("""), "no stdout/stack traces"),
     Rule("PROVIDER", Regex("""Security\.(addProvider|insertProviderAt)"""), "no global JCA provider registration (spec §6.4)"),
-    // 2.0.0 (ADR 0020): Mainnet only. Test clusters, faucets and airdrops must never come back into the app.
-    Rule("TEST_CLUSTER", Regex("""(?i)api\.(devnet|testnet)\.solana\.com|requestAirdrop|faucet\.solana"""), "Mainnet-only app: no test-cluster endpoint/faucet (ADR 0020)"),
+    // Mainnet-only (ADR 0020, confirmado pelo ADR 0026). Histórico (achado H-10): o portão
+    // original (ADR 0005 / scope-debate) bloqueava endpoints Mainnet até auditoria externa; o
+    // ADR 0020 inverteu a guarda para impor Mainnet-only sem registrar a reabertura formal do
+    // portão. O ADR 0026 (2026-12-06) registra formalmente a decisão do proprietário de operar
+    // em Mainnet com base na auditoria interna agressiva da v5.12.0 (159 achados, 0 críticos)
+    // — sem auditoria externa independente. Esta regra impõe a decisão vigente (Mainnet-only);
+    // ela NÃO é o portão original. Para reinstaurar o portão, inverter esta regra e superseder
+    // o ADR 0026 com ADR explícito.
+    Rule("TEST_CLUSTER", Regex("""(?i)api\.(devnet|testnet)\.solana\.com|requestAirdrop|faucet\.solana"""), "Mainnet-only app: no test-cluster endpoint/faucet (ADR 0020, ADR 0026)"),
 )
 val pureCore = listOf(
     Rule("ANDROID", Regex("""^\s*import\s+android(x)?\."""), "core modules are pure JVM (spec §5)"),

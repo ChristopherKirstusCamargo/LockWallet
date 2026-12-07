@@ -111,4 +111,18 @@ class BalanceHeroLayoutTest(private val widthDp: Int, private val fontScale: Flo
         }
         assertTrue(problems.distinct().joinToString("\n"), problems.isEmpty())
     }
+
+    /** T7 / M-44: the accessible description must never reveal more than the visible display —
+     *  the exact balance is only shown on long-press, never in semantics (API < 34 has no
+     *  setAccessibilityDataSensitive). The "regular" state displays a compact value while its
+     *  exact value ("R$ 1.234,50") exists only in [HeroValue.Shown.exact]. */
+    @Test fun exactBalanceNeverReachesAccessibility() {
+        val state = heroStates().first { it.first == "regular" }.second
+        show(widthDp, fontScale, lang) { BalanceHero(state, onToggleUnit = {}, onToggleHidden = {}) }
+        val desc = rule.onNodeWithTag("price").fetchSemanticsNode().config
+            .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)
+        org.junit.Assert.assertNotNull("price node must expose a content description", desc)
+        val text = desc!!.joinToString(" ")
+        org.junit.Assert.assertFalse("semantics must not expose the exact balance ($text)", text.contains("1.234,50"))
+    }
 }

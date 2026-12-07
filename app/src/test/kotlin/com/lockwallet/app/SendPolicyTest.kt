@@ -58,6 +58,52 @@ class SendPolicyTest {
         p.settle(t0 + 2 * day); assertTrue(p.allowlistOnly)
     }
 
+    @Test fun secondLooseningOfAnotherKindIsRefusedInsteadOfSilentlyDiscardingTheFirst() {
+        // L-24: one pending slot. A limit raise dropped without a word when allowlist-off is requested next
+        // (or vice-versa) is refused; the user cancels the pending change first ("Cancelar alteração agendada").
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        p.enableAllowlist()
+        assertEquals(t0 + day, p.requestLimit(9_000_000_000L, t0))
+        val refused = runCatching { p.requestAllowlistOff(t0) }
+        assertTrue(refused.isFailure)
+        assertTrue(refused.exceptionOrNull() is IllegalStateException)
+        assertEquals(SendPolicy.Kind.LIMIT_CHANGE, p.pending()?.kind) // the first request survives intact
+        assertEquals(9_000_000_000L, p.pending()?.value)
+        assertEquals(t0 + day, p.pending()?.effectiveAtMs)
+
+        val q = SendPolicy(Mem())
+        q.requestLimit(5_000_000_000L, t0)
+        q.enableAllowlist()
+        assertEquals(t0 + day, q.requestAllowlistOff(t0))
+        assertTrue(runCatching { q.requestLimit(9_000_000_000L, t0) }.isFailure)
+        assertEquals(SendPolicy.Kind.ALLOWLIST_OFF, q.pending()?.kind)
+    }
+
+    @Test fun reSavingTheCurrentLimitCancelsAPendingRaise() {
+        // L-24: re-affirming the current limit annuls a pending raise instead of letting it apply 24 h later
+        // after the user judged it cancelled.
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        assertEquals(t0 + day, p.requestLimit(9_000_000_000L, t0))
+        assertEquals(t0, p.requestLimit(5_000_000_000L, t0))
+        assertNull(p.pending())
+        assertEquals(5_000_000_000L, p.dailyLimitLamports)
+        p.settle(t0 + 2 * day)
+        assertEquals(5_000_000_000L, p.dailyLimitLamports)
+    }
+
+    @Test fun sameKindReRequestStillReplacesThePendingChange() {
+        // Preserved specified behaviour (SendCooldownBypassTest "raise-twice"/"re-request"): the newest request
+        // of the same kind counts and restarts the clock. Only a *different* kind is refused (test above).
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        assertEquals(t0 + day, p.requestLimit(9_000_000_000L, t0))
+        assertEquals(t0 + day / 2 + day, p.requestLimit(10_000_000_000L, t0 + day / 2))
+        assertEquals(10_000_000_000L, p.pending()?.value)
+        assertEquals(t0 + day / 2 + day, p.pending()?.effectiveAtMs)
+    }
+
     @Test fun limitLowersNowRaisesLaterAndCountsARollingWindow() {
         val p = SendPolicy(Mem())
         assertEquals(t0, p.requestLimit(5_000_000_000L, t0))               // enabling: immediate
@@ -80,12 +126,109 @@ class SendPolicyTest {
         assertEquals(0L, p.dailyLimitLamports)
     }
 
-    @Test fun tokensAreNotCountedButStillFollowTheAllowlist() {
+    // M-15: token sends have their own per-mint daily cap in native units; the SOL limit never covered them.
+    private val usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    private val usdt = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+
+    @Test fun tokensAreBlockedWithoutAPerMintCapWhileTheSolLimitIsOn() {
         val p = SendPolicy(Mem())
+        // No SOL limit: the token cap is inactive; token sends follow the allowlist only, as before.
+        assertEquals(Verdict.Allowed, p.checkToken(a, usdc, 1_000_000L, t0, emptySet()))
+        assertNull(p.tokenRemaining(usdc, t0))
+        // With a SOL daily limit on, a mint with no cap set has no allowance: blocked, nothing spent.
         p.requestLimit(1L, t0)
-        assertEquals(Verdict.Allowed, p.check(a, 0L, t0, emptySet()))
+        val v = p.checkToken(a, usdc, 1L, t0, emptySet())
+        assertTrue(v is Verdict.Blocked && v.reason.startsWith(SendPolicy.TOKEN_LIMIT_PREFIX))
+        assertEquals(0L, p.tokenSpentInWindow(usdc, t0))
+        // The allowlist still applies to tokens.
         p.enableAllowlist()
-        assertTrue(p.check(a, 0L, t0, emptySet()) is Verdict.Blocked)
+        assertTrue(p.checkToken(a, usdc, 0L, t0, emptySet()) is Verdict.Blocked)
+        assertEquals(Verdict.Allowed, p.checkToken(a, usdc, 0L, t0, setOf(a)))
+    }
+
+    @Test fun tokenCapCountsARollingWindowPerMint() {
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        // Setting the first cap for a mint is a loosening: PIN + 24 h cooldown.
+        assertTrue(p.tokenLimitChangeLoosens(usdc, 1_000_000L))
+        assertEquals(t0 + day, p.requestTokenLimit(usdc, 1_000_000L, t0))
+        assertEquals(0L, p.dailyTokenLimitUnits(usdc)) // not yet effective
+        assertTrue(p.checkToken(a, usdc, 1L, t0, emptySet()) is Verdict.Blocked)
+        p.settle(t0 + day)
+        assertEquals(1_000_000L, p.dailyTokenLimitUnits(usdc))
+        assertEquals(Verdict.Allowed, p.checkToken(a, usdc, 600_000L, t0 + day, emptySet()))
+        p.recordTokenSpend(usdc, 600_000L, t0 + day)
+        assertEquals(400_000L, p.tokenRemaining(usdc, t0 + day))
+        assertEquals(
+            Verdict.Blocked(SendPolicy.TOKEN_LIMIT_PREFIX + usdc + "|400000"),
+            p.checkToken(a, usdc, 400_001L, t0 + day, emptySet()),
+        )
+        assertEquals(Verdict.Allowed, p.checkToken(a, usdc, 400_000L, t0 + day, emptySet()))
+        // Another mint is unaffected: still no cap, still blocked.
+        assertTrue(p.checkToken(a, usdt, 1L, t0 + day, emptySet()) is Verdict.Blocked)
+        // 24 h after the spend the window reopens.
+        assertEquals(Verdict.Allowed, p.checkToken(a, usdc, 1_000_000L, t0 + 2 * day, emptySet()))
+    }
+
+    @Test fun tokenCapLoweringAppliesNowAndRaisingWaits() {
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        p.requestTokenLimit(usdc, 1_000_000L, t0); p.settle(t0 + day)
+        assertEquals(1_000_000L, p.dailyTokenLimitUnits(usdc))
+        // Lowering is immediate.
+        assertEquals(t0 + day, p.requestTokenLimit(usdc, 100_000L, t0 + day))
+        assertEquals(100_000L, p.dailyTokenLimitUnits(usdc))
+        assertFalse(p.tokenLimitChangeLoosens(usdc, 50_000L))
+        // Raising waits a full day.
+        assertTrue(p.tokenLimitChangeLoosens(usdc, 500_000L))
+        assertEquals(t0 + 2 * day, p.requestTokenLimit(usdc, 500_000L, t0 + day))
+        assertEquals(100_000L, p.dailyTokenLimitUnits(usdc))
+        p.settle(t0 + 2 * day)
+        assertEquals(500_000L, p.dailyTokenLimitUnits(usdc))
+        // Removing the cap (0) tightens immediately: the token is blocked again.
+        assertEquals(t0 + 2 * day, p.requestTokenLimit(usdc, 0L, t0 + 2 * day))
+        assertEquals(0L, p.dailyTokenLimitUnits(usdc))
+        assertTrue(p.checkToken(a, usdc, 1L, t0 + 2 * day, emptySet()) is Verdict.Blocked)
+    }
+
+    @Test fun unanchoredTokenSpendIsCountedAndAnchored() {
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        p.requestTokenLimit(usdc, 1_000_000L, t0); p.settle(t0 + day)
+        p.recordUnanchoredTokenSpend(usdc, 700_000L)
+        assertEquals(300_000L, p.tokenRemaining(usdc, t0 + day))
+        assertTrue(p.needsTokenSettle())
+        // Anchoring to the first verified network timestamp keeps the spend in the window from then on.
+        p.settle(t0 + day + 5_000L)
+        assertFalse(p.needsTokenSettle())
+        assertEquals(300_000L, p.tokenRemaining(usdc, t0 + day + 5_000L))
+        assertEquals(1_000_000L, p.tokenRemaining(usdc, t0 + 2 * day + 5_000L))
+    }
+
+    @Test fun corruptedTokenLogFailsClosedFor24h() {
+        val store = Mem()
+        val p = SendPolicy(store)
+        p.requestLimit(5_000_000_000L, t0)
+        p.requestTokenLimit(usdc, 1_000_000L, t0); p.settle(t0 + day)
+        p.recordTokenSpend(usdc, 100_000L, t0 + day)
+        store.m["sp.tspent"] = "{not json"
+        assertEquals(SendPolicy.CORRUPT_SPEND, p.tokenSpentInWindow(usdc, t0 + day))
+        assertEquals(0L, p.tokenRemaining(usdc, t0 + day))
+        assertTrue(p.checkToken(a, usdc, 1L, t0 + day, emptySet()) is Verdict.Blocked)
+        // The damage expires one window after it was recorded, like the SOL ledger.
+        assertEquals(1_000_000L, p.tokenRemaining(usdc, t0 + 2 * day + 1))
+        assertEquals(Verdict.Allowed, p.checkToken(a, usdc, 1_000_000L, t0 + 2 * day + 1, emptySet()))
+    }
+
+    @Test fun tokenSpendsDoNotConsumeTheSolLimitAndViceVersa() {
+        val p = SendPolicy(Mem())
+        p.requestLimit(5_000_000_000L, t0)
+        p.requestTokenLimit(usdc, 1_000_000L, t0); p.settle(t0 + day)
+        p.recordTokenSpend(usdc, 400_000L, t0 + day)
+        assertEquals(5_000_000_000L, p.remaining(t0 + day)) // SOL allowance untouched by token sends
+        p.recordSpend(5_000_000_000L, t0 + day)
+        assertEquals(0L, p.remaining(t0 + day))
+        assertEquals(600_000L, p.tokenRemaining(usdc, t0 + day)) // token allowance untouched by SOL sends
     }
 
     @Test fun futureRecordsCannotPinTheWindowShut() {
@@ -117,6 +260,60 @@ class SendPolicyTest {
         assertEquals(Verdict.Allowed, p.check(a, 1, t0 + SendPolicy.WINDOW_MS + 1, emptySet()))
     }
 
+    @Test fun damagedBookKeepsReadableEntriesAndRefusesMutations() {
+        val m = Mem()
+        m.m["sp.book"] = """[{"a":"$a","n":"Corretora","t":$t0,"k":"P"},{"n":"SemEndereco","t":$t0},"nao-e-objeto"]"""
+        val p = SendPolicy(m)
+        // One bad entry no longer discards the whole book: the readable contact survives.
+        assertEquals(listOf("Corretora"), p.contacts().map { it.name })
+        assertTrue(p.contactsDamaged)
+        val rawBefore = m.m["sp.book"]
+        // Any mutation that would rewrite the book is refused instead of silently deleting the
+        // unreadable entries (the old behaviour: the next add saved only the new contact).
+        assertTrue(runCatching { p.addContact(b, "Outro", t0) }.isFailure)
+        assertTrue(runCatching { p.renameContact(a, "Cofre") }.isFailure)
+        assertTrue(runCatching { p.removeContact(a) }.isFailure)
+        assertEquals("nothing was overwritten", rawBefore, m.m["sp.book"])
+        assertEquals("Corretora", p.contact(a)?.name)
+        // The surviving contact is still usable (and still gated by its 24 h window).
+        p.enableAllowlist()
+        assertTrue(p.check(a, 1, t0 + day - 1, emptySet()) is Verdict.Blocked)
+        assertEquals(Verdict.Allowed, p.check(a, 1, t0 + day, emptySet()))
+    }
+
+    @Test fun fullyCorruptBookReadsEmptyAndRefusesAdd() {
+        val m = Mem(); m.m["sp.book"] = "{not json"
+        val p = SendPolicy(m)
+        assertTrue(p.contacts().isEmpty())
+        assertTrue(p.contactsDamaged)
+        assertTrue(runCatching { p.addContact(a, "Corretora", t0) }.isFailure)
+        assertEquals("{not json", m.m["sp.book"])
+    }
+
+    @Test fun discardDamagedEntriesKeepsGoodContactsAndUnblocksAdds() {
+        val m = Mem()
+        m.m["sp.book"] = """[{"a":"$a","n":"Corretora","t":$t0,"k":"P"},{"n":"SemEndereco","t":$t0}]"""
+        val p = SendPolicy(m)
+        assertTrue(p.contactsDamaged)
+        p.discardDamagedEntries()
+        assertFalse(p.contactsDamaged)
+        assertEquals(listOf("Corretora"), p.contacts().map { it.name })
+        p.addContact(b, "Outro", t0)
+        assertEquals(listOf("Corretora", "Outro"), p.contacts().map { it.name }.sorted())
+        // Repair is a no-op on an intact book.
+        p.discardDamagedEntries()
+        assertEquals(2, p.contacts().size)
+    }
+
+    @Test fun settleNeverOverwritesDamagedBook() {
+        val m = Mem()
+        m.m["sp.book"] = """[{"a":"$a","n":"Offline","t":${SendPolicy.UNANCHORED_CONTACT_TIME},"k":"P"},{"n":"SemEndereco","t":$t0}]"""
+        val p = SendPolicy(m)
+        p.settle(t0)
+        assertTrue("damaged book is still flagged", p.contactsDamaged)
+        assertEquals("readable entry kept, still unanchored (fail closed)", SendPolicy.UNANCHORED_CONTACT_TIME, p.contact(a)?.addedAtMs)
+    }
+
     @Test fun r5UnanchoredConfirmedSpendPersistsWithoutDeviceClockAndReconcilesOnNetworkTime() {
         val store = Mem()
         val p1 = SendPolicy(store)
@@ -139,6 +336,33 @@ class SendPolicyTest {
         assertEquals(Verdict.Allowed, p2.check(b, 1_500_000_000L, t0 + 5_000L, emptySet()))
         // Window reopens 24h after the anchored network timestamp.
         assertEquals(Verdict.Allowed, p2.check(b, 5_000_000_000L, t0 + 5_000L + SendPolicy.WINDOW_MS + 1L, emptySet()))
+    }
+
+    @Test fun m16RecordedSpendSignaturesAreIdempotentAndBounded() {
+        val p = SendPolicy(Mem())
+        val sig = "5KtV1GkZxX9QwErTyUiOpAsDfGhJkLzXcVbNm1234567890abcdefghij"
+        assertFalse(p.isSpendRecorded(sig))
+        p.markSpendRecorded(sig)
+        assertTrue(p.isSpendRecorded(sig))
+        assertEquals(setOf(sig), p.recordedSpendSignatures())
+        p.markSpendRecorded(sig) // same signed bytes retried: still one entry, never a double debit
+        assertEquals(1, p.recordedSpendSignatures().size)
+        // Bounded to the most recent entries; the newest signature is always kept.
+        repeat(SendPolicy.MAX_RECORDED_SPENDS + 10) { p.markSpendRecorded("sig$it") }
+        val kept = p.recordedSpendSignatures()
+        assertEquals(SendPolicy.MAX_RECORDED_SPENDS, kept.size)
+        assertTrue(kept.contains("sig${SendPolicy.MAX_RECORDED_SPENDS + 9}"))
+        assertFalse(kept.contains(sig)) // oldest fell out; recomposition may over-count it once (fails closed)
+    }
+
+    @Test fun m16DamagedRecordedSetFailsClosedAndHealsOnNextMark() {
+        val m = Mem(); m.m["sp.recorded"] = "{not json"
+        val p = SendPolicy(m)
+        assertTrue(p.recordedSpendSignatures().isEmpty())
+        assertFalse(p.isSpendRecorded("abc"))
+        p.markSpendRecorded("abc")
+        assertTrue(p.isSpendRecorded("abc"))
+        assertEquals(setOf("abc"), p.recordedSpendSignatures())
     }
 
     @Test fun r5OfflineContactSentinelNeverBypassesAllowlistCooldownRegardlessOfDeviceClock() {

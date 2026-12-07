@@ -14,7 +14,7 @@ import java.security.SecureRandom
 import java.text.Normalizer
 
 /** Why a password was refused before any KDF (shown to the user; never reveals file content). */
-enum class LwrpPasswordError { TOO_SHORT, TOO_LONG, INVALID_UNICODE }
+enum class LwrpPasswordError { TOO_SHORT, TOO_LONG, INVALID_UNICODE, WEAK_PASSWORD }
 
 class LwrpPasswordException(val error: LwrpPasswordError) : IllegalArgumentException("password rejected: $error")
 
@@ -82,6 +82,61 @@ object LwrpCipher {
         }
     }
 
+    /**
+     * M-32: is a user-chosen export password too weak to protect a backup file? The generated password
+     * (8 random words, 88 bits) is always strong; this gate only applies to the "own password" path, and
+     * only at export time ([seal]) — never at restore ([open]), so backups sealed earlier with a weak
+     * password stay restorable. A password is weak when it is:
+     *  - shorter than [MIN_EXPORT_PASSWORD_BYTES] (defence in depth; [encodePassword] enforces it too);
+     *  - built from fewer than 4 distinct characters, or a repetition of a short pattern (period ≤ 8,
+     *    e.g. "aaaaaaaaaaaaaaaaaaaa", "passwordpasswordpassword");
+     *  - a well-known password (small built-in list, compared case-insensitively, exact match);
+     *  - a monotonic run of 8+ characters (keyboard/alphabet walks, e.g. "abcdefghijklmnopqrst");
+     *  - a single character class shorter than 24 characters (e.g. 20 lowercase letters with no digits
+     *    or symbols — a random 24+ character single-class password is accepted).
+     * This is a floor against the obviously guessable, not an entropy proof: a 20-character password of
+     * random lowercase letters passes the length/class rule only at 24+ characters, and dictionary words
+     * the list does not know are a documented residual. [password] is never copied to a String.
+     */
+    fun isWeakExportPassword(password: CharArray): Boolean {
+        if (password.size < MIN_EXPORT_PASSWORD_BYTES) return true
+        if (password.toSet().size < 4) return true
+        for (period in 1..8) {
+            if (password.size % period == 0 && (period until password.size).all { password[it] == password[it % period] }) return true
+        }
+        val lower = CharArray(password.size) { password[it].lowercaseChar() }
+        try {
+            if (COMMON_PASSWORDS.any { c -> c.length == lower.size && c.indices.all { lower[it] == c[it] } }) return true
+        } finally {
+            lower.fill('\u0000')
+        }
+        for (i in 0 until password.size - 7) {
+            var ascending = true
+            var descending = true
+            for (j in 0 until 7) {
+                if (password[i + j + 1] - password[i + j] != 1) ascending = false
+                if (password[i + j] - password[i + j + 1] != 1) descending = false
+            }
+            if (ascending || descending) return true
+        }
+        var classes = 0
+        if (password.any { it in 'a'..'z' }) classes++
+        if (password.any { it in 'A'..'Z' }) classes++
+        if (password.any { it in '0'..'9' }) classes++
+        if (password.any { it !in 'a'..'z' && it !in 'A'..'Z' && it !in '0'..'9' }) classes++
+        if (classes < 2 && password.size < 24) return true
+        return false
+    }
+
+    /** Small list of the most common passwords (lowercase ASCII, exact match after lower-casing). */
+    private val COMMON_PASSWORDS = listOf(
+        "password", "password1", "password123", "password1234567890", "123456", "12345678",
+        "123456789", "1234567890", "12345678901234567890", "qwerty", "qwerty123", "qwertyuiop",
+        "letmein", "admin", "welcome", "monkey", "dragon", "master", "sunshine", "princess",
+        "football", "iloveyou", "senha", "senha123", "solana", "bitcoin", "ethereum", "crypto",
+        "wallet", "lockwallet", "metamask", "phantom", "123456789012345678901234567890",
+    )
+
     /** Suggested password: 8 random BIP-39 English words separated by single spaces (88 bits). */
     fun generatePassword(random: SecureRandom = SecureRandom()): CharArray {
         val words = (0 until GENERATED_WORDS).map { Bip39Wordlist.words[random.nextInt(2048)] }
@@ -97,6 +152,9 @@ object LwrpCipher {
     /** Encrypts new backups as LWRP v2 with the current high-cost Argon2id profile. */
     fun seal(payload: LwrpPayload, password: CharArray, random: SecureRandom = SecureRandom()): ByteArray {
         payload.verifyPublicKey()
+        // M-32: a user-chosen export password must clear the strength floor (the generated password
+        // always does). Restore ([open]) deliberately has no such gate: old backups stay restorable.
+        if (isWeakExportPassword(password)) throw LwrpPasswordException(LwrpPasswordError.WEAK_PASSWORD)
         val salt = ByteArray(LwrpHeader.SALT_LEN).also(random::nextBytes)
         val nonce = ByteArray(LwrpHeader.NONCE_LEN).also(random::nextBytes)
         val header = LwrpHeader(salt, LwrpKdfProfile.STRONG_V2, nonce, LwrpHeader.VERSION_STRONG).encode()

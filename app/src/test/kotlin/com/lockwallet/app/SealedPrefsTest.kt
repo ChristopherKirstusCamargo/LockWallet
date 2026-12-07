@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.lockwallet.custody.local.keystore.AppDataException
 import com.lockwallet.custody.local.keystore.AppDataKeys
 import com.lockwallet.custody.local.keystore.SealedRecords
+import com.lockwallet.data.rpc.Cluster
+import com.lockwallet.data.rpc.NetworkConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -152,5 +154,130 @@ class SealedPrefsTest {
         assertEquals(setOf("DestA", "DestB"), p.recipients)
         assertEquals("5000000000", raw.getString("sp.limit", null))
         assertNull(raw.getString("recipients.s", null))
+    }
+
+    // ======================================================================= M-43: RPC endpoints with an API key
+
+    // Deliberately fake keys: these strings must never appear in the preference file in plaintext.
+    private val heliusPrimary = "https://mainnet.helius-rpc.com/?api-key=FAKEKEY-PRIMARY-0001"
+    private val heliusSpr = "https://mainnet.helius-rpc.com/?api-key=FAKEKEY-SPR-0002"
+
+    @Test fun legacyPlaintextRpcEndpointsWithApiKeyAreSealedOnFirstStartAndStillWork() {
+        raw.edit().putString("rpc.primary", heliusPrimary).putString("rpc.spr", heliusSpr).commit()
+        val p = Prefs(ctx, records)
+        assertTrue(keys.marker)
+        assertTrue(raw.getString("rpc.primary", null)!!.startsWith("lwkv2:"))
+        assertTrue(raw.getString("rpc.spr", null)!!.startsWith("lwkv2:"))
+        assertFalse("no api key left in the file", raw.all.values.any { it is String && (it.contains("FAKEKEY-PRIMARY-0001") || it.contains("FAKEKEY-SPR-0002")) })
+        assertEquals(heliusPrimary, p.network.primaryUrl)
+        assertTrue(p.customRpc)
+        assertEquals(heliusSpr, p.sprEndpoint)
+        assertTrue(p.customSpr)
+    }
+
+    @Test fun newRpcEndpointsAreWrittenSealedAndSurviveRestart() {
+        val p = Prefs(ctx, records)
+        p.network = NetworkConfig(Cluster.MAINNET, heliusPrimary, NetworkConfig.MAINNET_DEFAULT.secondaryUrl)
+        p.sprEndpoint = heliusSpr
+        assertTrue(raw.getString("rpc.primary", null)!!.startsWith("lwkv2:"))
+        assertTrue(raw.getString("rpc.spr", null)!!.startsWith("lwkv2:"))
+        val again = Prefs(ctx, records)
+        assertEquals(heliusPrimary, again.network.primaryUrl)
+        assertEquals(heliusSpr, again.sprEndpoint)
+        assertTrue(again.customRpc)
+        assertTrue(again.customSpr)
+    }
+
+    @Test fun plaintextRpcEndpointAppearingAfterMigrationIsIgnored() {
+        Prefs(ctx, records)                 // first start: nothing to migrate, marker created
+        raw.edit().putString("rpc.primary", heliusPrimary).putString("rpc.spr", heliusSpr).commit()
+        val p = Prefs(ctx, records)
+        // Forged plaintext fails closed: the default endpoint is used and no SPR endpoint is configured.
+        assertEquals(NetworkConfig.MAINNET_DEFAULT.primaryUrl, p.network.primaryUrl)
+        assertFalse(p.customRpc)
+        assertNull(p.sprEndpoint)
+        assertFalse(p.customSpr)
+    }
+
+    @Test fun flippedByteInSealedRpcPrimaryFallsBackToDefault() {
+        raw.edit().putString("rpc.primary", heliusPrimary).commit()
+        Prefs(ctx, records)
+        val v = raw.getString("rpc.primary", null)!!
+        val i = v.length - 3
+        raw.edit().putString("rpc.primary", v.substring(0, i) + (if (v[i] == 'A') 'B' else 'A') + v.substring(i + 1)).commit()
+        val p = Prefs(ctx, records)
+        assertEquals(NetworkConfig.MAINNET_DEFAULT.primaryUrl, p.network.primaryUrl)
+        assertFalse(p.customRpc)
+    }
+
+    @Test fun resettingToDefaultRemovesTheSealedRpcPrimary() {
+        val p = Prefs(ctx, records)
+        p.network = NetworkConfig(Cluster.MAINNET, heliusPrimary, NetworkConfig.MAINNET_DEFAULT.secondaryUrl)
+        assertTrue(p.customRpc)
+        p.network = NetworkConfig.MAINNET_DEFAULT
+        assertFalse(raw.contains("rpc.primary"))
+        assertFalse(p.customRpc)
+        assertEquals(NetworkConfig.MAINNET_DEFAULT.primaryUrl, p.network.primaryUrl)
+    }
+
+    @Test fun legacyHeliusPrimaryStillMigratesToSprWhenSealed() {
+        raw.edit().putString("rpc.primary", heliusPrimary).commit()
+        val p = Prefs(ctx, records)
+        assertEquals(heliusPrimary, p.sprEndpoint)
+        assertTrue(raw.getString("rpc.spr", null)!!.startsWith("lwkv2:"))
+        // The 5.0.7 one-shot migration never moves the common primary: it stays untouched.
+        assertEquals(heliusPrimary, p.network.primaryUrl)
+    }
+
+    @Test fun withoutRecordsRpcEndpointBehaviourIsUnchanged() {
+        raw.edit().putString("rpc.primary", heliusPrimary).putString("rpc.spr", heliusSpr).commit()
+        val p = Prefs(ctx)
+        assertEquals(heliusPrimary, p.network.primaryUrl)
+        assertEquals(heliusSpr, p.sprEndpoint)
+        assertEquals(heliusPrimary, raw.getString("rpc.primary", null))
+    }
+
+    // ---------------------------------------------------------- T7: M-49 (sealed backedUp)
+
+    @Test fun backedUpMigratesToSealedRecordAndStillReads() {
+        raw.edit().putStringSet("backedUp", setOf("wallet-1", "wallet-2")).commit()
+        val p = Prefs(ctx, records)
+        assertEquals(setOf("wallet-1", "wallet-2"), p.backedUp)
+        assertFalse("legacy plaintext removed", raw.contains("backedUp"))
+        assertTrue(raw.getString("backedUp.s", null)!!.startsWith("lwkv2:"))
+        assertEquals(setOf("wallet-1", "wallet-2"), Prefs(ctx, records).backedUp)
+    }
+
+    @Test fun forgedBackedUpFailsClosedSoBackupWarningStays() {
+        raw.edit().putStringSet("backedUp", setOf("wallet-1")).commit()
+        Prefs(ctx, records)
+        raw.edit().putString("backedUp.s", "forged-plaintext").commit()
+        assertTrue("forged backup flag must read as empty", Prefs(ctx, records).backedUp.isEmpty())
+    }
+
+    @Test fun backedUpWithoutRecordsStaysPlaintext() {
+        raw.edit().putStringSet("backedUp", setOf("w1")).commit()
+        assertEquals(setOf("w1"), Prefs(ctx).backedUp)
+        assertNull(raw.getString("backedUp.s", null))
+    }
+
+    // ---------------------------------------------------------- T7: M-50 (tampered types)
+
+    @Test fun tamperedPrefTypesDegradeToDefaultsInsteadOfCrashing() {
+        raw.edit()
+            .putString("dark", "yes")
+            .putString("idleLock", "ten")
+            .putString("hideBalance", "x")
+            .putString("backedUp", "not-a-set")
+            .putString("hidden", "not-a-set")
+            .putString("fiat", "XXX")
+            .commit()
+        val p = Prefs(ctx) // no sealed records: plaintext path, still must not throw
+        assertEquals(true, p.dark)
+        assertEquals(5, p.idleLockMinutes)
+        assertEquals(false, p.hideBalance)
+        assertTrue(p.backedUp.isEmpty())
+        assertTrue(p.hiddenTokens.isEmpty())
+        assertEquals(com.lockwallet.data.price.Fiat.entries.first(), p.fiat)
     }
 }
