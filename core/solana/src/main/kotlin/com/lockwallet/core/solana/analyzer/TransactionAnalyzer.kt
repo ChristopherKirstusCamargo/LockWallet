@@ -48,6 +48,10 @@ enum class Finding(val blocking: Boolean) {
     CLOSE_TO_THIRD_PARTY(blocking = true),
     SELF_TRANSFER(blocking = true),
     ZERO_AMOUNT(blocking = true),
+    // M-23: no app flow ever withdraws stake to another address (the only withdraw builder uses
+    // the wallet itself as destination), so a StakeWithdraw with dest != payer contradicts the app
+    // invariant exactly like CLOSE_TO_THIRD_PARTY and must block, not warn.
+    WITHDRAW_TO_OTHER(blocking = true),
     TOKEN_UNVERIFIED_CONTEXT(blocking = true),
     TOKEN_POLICY_BLOCKED(blocking = true),
     TOKEN_DECIMALS_MISMATCH(blocking = true),
@@ -57,7 +61,6 @@ enum class Finding(val blocking: Boolean) {
 
     // warnings (do not block)
     PRIORITY_FEE(blocking = false),
-    WITHDRAW_TO_OTHER(blocking = false),
     DELINQUENT_VALIDATOR(blocking = false),
     TOKEN_DELEGATE_SET(blocking = false),
     MINT_FREEZE_AUTHORITY(blocking = false),
@@ -72,6 +75,12 @@ data class AnalysisContext(
     val mints: Map<SolanaPublicKey, MintFacts> = emptyMap(),
     /** Vote accounts listed by getVoteAccounts → delinquent flag. */
     val validators: Map<SolanaPublicKey, Boolean>? = null,
+    /**
+     * Expected owner of the [Op.TokenTransfer] destination account (the recipient the user typed),
+     * when the builder knows it. Lets the analyzer reject a transfer to a same-mint ATA owned by
+     * someone else (L-34). Null = unknown: only the on-chain facts are checked, as before.
+     */
+    val expectedTokenDestOwner: SolanaPublicKey? = null,
 )
 
 class Analysis internal constructor(
@@ -104,14 +113,43 @@ class Analysis internal constructor(
 /**
  * Transaction Security Analyzer (ADR 0006/0018): closed allowlist over the exact message bytes.
  * Anything not modelled blocks. With [AnalysisContext] it also cross-checks chain facts (token mint,
- * decimals, policy, validators); custody re-runs it statically before signing (no context needed there,
- * the approval hash binds the bytes the user saw).
+ * decimals, policy, validators). Custody re-runs it before signing with the fresh context the app
+ * layer re-read immediately before signing (M-20): without a context the context-dependent
+ * checks below silently never run, so a context-dependent operation with no context is refused
+ * in custody at sign time.
  */
 object TransactionAnalyzer {
     /** Highest priority fee (lamports) any transaction may carry: 0.005 SOL. Ours stay far below (≤ 0.001 SOL). */
     const val MAX_PRIORITY_LAMPORTS = 5_000_000L
 
-    fun analyze(messageBytes: ByteArray, expectedFeePayer: SolanaPublicKey, context: AnalysisContext? = null): Analysis {
+    /**
+     * Findings that only exist because [AnalysisContext] was supplied. A fresh re-analysis at sign
+     * time must not gain any of these relative to the prepare-time analysis: a new blocker refuses
+     * the signature outright, and a new warning (delegate set, freeze authority added, validator
+     * turned delinquent) means the on-chain state the user reviewed has changed — the user must
+     * re-prepare instead of signing.
+     */
+    val CONTEXT_DEPENDENT_FINDINGS: Set<Finding> = setOf(
+        Finding.TOKEN_UNVERIFIED_CONTEXT,
+        Finding.TOKEN_DECIMALS_MISMATCH,
+        Finding.TOKEN_POLICY_BLOCKED,
+        Finding.UNKNOWN_VALIDATOR,
+        Finding.TOKEN_DELEGATE_SET,
+        Finding.MINT_FREEZE_AUTHORITY,
+        Finding.DELINQUENT_VALIDATOR,
+    )
+
+    fun analyze(
+        messageBytes: ByteArray,
+        expectedFeePayer: SolanaPublicKey,
+        context: AnalysisContext? = null,
+        /**
+         * Highest priority fee (lamports) this message may carry. Defaults to the Lightning ceiling
+         * (0.005 SOL) so custody's context-free re-run still accepts Lightning messages; the
+         * coordinator passes the 0.001 SOL traditional ceiling for every other flow (L-35).
+         */
+        maxPriorityLamports: Long = MAX_PRIORITY_LAMPORTS,
+    ): Analysis {
         val msg = try { LegacyMessage.parse(messageBytes) } catch (_: UnsupportedFormatException) {
             return Analysis(null, messageBytes, emptyList(), listOf(Finding.UNSUPPORTED_FORMAT))
         } catch (_: MalformedException) {
@@ -165,7 +203,10 @@ object TransactionAnalyzer {
                             val seed = String(seedBytes, Charsets.US_ASCII)
                             val ok = if (a.size == 3) a[2] == a[0] && layout(3, setOf(0, 1), setOf(0, 2), allowDup = true) && a[0] != a[1]
                                 else layout(2, setOf(0, 1), setOf(0))
-                            if (!ok) continue
+                            // L-37: the 3-account short-circuit above can fail before layout() records
+                            // anything, so a malformed instruction was silently skipped and the message
+                            // could stay signable with an unmodelled instruction. Record it explicitly.
+                            if (!ok) { f += Finding.BAD_ACCOUNTS; continue }
                             if (base != payer || key(0) != payer) f += Finding.AUTHORITY_NOT_WALLET
                             if (owner != ProgramIds.STAKE || space != StakeIx.STAKE_ACCOUNT_SIZE) f += Finding.UNKNOWN_INSTRUCTION
                             if (Pda.createWithSeed(base, seed, owner) != key(1)) f += Finding.BAD_DERIVED_ADDRESS
@@ -178,7 +219,9 @@ object TransactionAnalyzer {
                         if (a.isNotEmpty()) { f += Finding.BAD_ACCOUNTS; continue }
                         when (r.u8()) {
                             2 -> { val u = r.u32(); r.expectEnd(); if (limitSeen) f += Finding.DUPLICATE_COMPUTE_BUDGET; limitSeen = true
-                                if (u > ComputeBudgetIx.MAX_UNITS) f += Finding.COMPUTE_LIMIT_TOO_HIGH; ops += Op.ComputeUnitLimit(u) }
+                                // L-38: a zero limit is not a valid budget (builders never emit it);
+                                // reject it instead of silently accepting an unpriced message.
+                                if (u == 0L || u > ComputeBudgetIx.MAX_UNITS) f += Finding.COMPUTE_LIMIT_TOO_HIGH; ops += Op.ComputeUnitLimit(u) }
                             3 -> { val p = r.u64(); r.expectEnd(); if (priceSeen) f += Finding.DUPLICATE_COMPUTE_BUDGET; priceSeen = true
                                 if (p > 0) f += Finding.PRIORITY_FEE; ops += Op.ComputeUnitPrice(p) }
                             else -> f += Finding.UNKNOWN_INSTRUCTION
@@ -277,7 +320,7 @@ object TransactionAnalyzer {
         context?.let { checkContext(ops, payer, it, f) }
         // Fee-drain guard: the priority fee is bounded from the bytes; above the cap nothing is signed.
         val budget = com.lockwallet.core.solana.tx.FeeMath.budget(msg)
-        if (budget != null && budget.priorityLamports > MAX_PRIORITY_LAMPORTS) f += Finding.FEE_TOO_HIGH
+        if (budget != null && budget.priorityLamports > maxPriorityLamports) f += Finding.FEE_TOO_HIGH
         return Analysis(msg, messageBytes, ops, f.toList())
     }
 
@@ -288,11 +331,26 @@ object TransactionAnalyzer {
                 if (src == null || mint == null || src.mint != op.mint || src.owner != payer || src.program != op.program || mint.program != op.program || src.frozen) {
                     f += Finding.TOKEN_UNVERIFIED_CONTEXT; continue
                 }
+                // L-33: the source balance is already in the context — never sign a transfer for
+                // more tokens than the source account holds. (SOL has no balance in the context;
+                // the builders and the mandatory simulation still cover it there.)
+                if (op.amount > src.amount) { f += Finding.TOKEN_UNVERIFIED_CONTEXT; continue }
                 if (mint.decimals != op.decimals) f += Finding.TOKEN_DECIMALS_MISMATCH
                 if (!mint.policy.allowed) f += Finding.TOKEN_POLICY_BLOCKED
                 if (mint.hasFreezeAuthority) f += Finding.MINT_FREEZE_AUTHORITY
                 if (src.hasDelegate) f += Finding.TOKEN_DELEGATE_SET
-                c.tokenAccounts[op.dest]?.let { d -> if (d.mint != op.mint || d.program != op.program || d.frozen) f += Finding.TOKEN_UNVERIFIED_CONTEXT }
+                // L-34: when the destination is already on chain, its owner must be the recipient
+                // the user typed — a same-mint ATA owned by someone else is not the destination.
+                // When it is not on chain yet, it is only acceptable if this same message creates
+                // it (derivation already checked under CreateAta above).
+                val d = c.tokenAccounts[op.dest]
+                if (d != null) {
+                    if (d.mint != op.mint || d.program != op.program || d.frozen) f += Finding.TOKEN_UNVERIFIED_CONTEXT
+                    val expected = c.expectedTokenDestOwner
+                    if (expected != null && d.owner != expected) f += Finding.TOKEN_UNVERIFIED_CONTEXT
+                } else if (ops.none { it is Op.CreateAta && it.ata == op.dest }) {
+                    f += Finding.TOKEN_UNVERIFIED_CONTEXT
+                }
             }
             is Op.TokenClose -> {
                 val acc = c.tokenAccounts[op.account]

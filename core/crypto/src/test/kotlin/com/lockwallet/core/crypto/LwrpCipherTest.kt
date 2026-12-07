@@ -12,6 +12,7 @@ import com.lockwallet.core.crypto.lwrp.LwrpPayload
 import com.lockwallet.core.crypto.lwrp.MaterialKind
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.SecureRandom
@@ -104,6 +105,26 @@ class LwrpCipherTest {
             val f = LwrpCipher.seal(p, pw)
             assertEquals(174, f.size)
             LwrpCipher.open(f, pw).use { assertArrayEquals(cases[2]["pubkey_hex"].asString.hex(), it.expectedPubkey()) }
+        }
+    }
+
+    @Test fun exportPasswordStrengthFloor() {
+        // M-32: the audit's example and its neighbours are refused…
+        assertTrue(LwrpCipher.isWeakExportPassword("aaaaaaaaaaaaaaaaaaaa".toCharArray()))
+        assertTrue(LwrpCipher.isWeakExportPassword("passwordpasswordpassword".toCharArray()))
+        assertTrue(LwrpCipher.isWeakExportPassword("abcdefghijklmnopqrst".toCharArray()))
+        assertTrue(LwrpCipher.isWeakExportPassword("Password1234567890!".toCharArray())) // sequential digit run
+        assertTrue(LwrpCipher.isWeakExportPassword("xkqzwpmvjfhtbdnrlsac".toCharArray())) // 20 random lowercase: single class under 24
+        assertTrue(LwrpCipher.isWeakExportPassword("short".toCharArray()))
+        // …while genuinely strong passwords pass, including the generated one and multi-word passphrases.
+        assertFalse(LwrpCipher.isWeakExportPassword("correct horse battery staple".toCharArray()))
+        assertFalse(LwrpCipher.isWeakExportPassword("Tr0ub4dor&3xampl3!Pass".toCharArray()))
+        assertFalse(LwrpCipher.isWeakExportPassword("xkqzwpmvjfhtbdnrlsacqz".toCharArray())) // 24 random lowercase chars
+        assertFalse(LwrpCipher.isWeakExportPassword(LwrpCipher.generatePassword(SecureRandom())))
+        // seal() enforces the floor; open() deliberately does not (old weak-password backups stay restorable).
+        payloadOf(cases[2]).use { p ->
+            val err = runCatching { LwrpCipher.seal(p, "aaaaaaaaaaaaaaaaaaaa".toCharArray()) }.exceptionOrNull() as LwrpPasswordException
+            assertEquals(LwrpPasswordError.WEAK_PASSWORD, err.error)
         }
     }
 

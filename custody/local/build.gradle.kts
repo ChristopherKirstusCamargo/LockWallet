@@ -42,12 +42,27 @@ val buildPrivacyRingNative by tasks.registering(Exec::class) {
     inputs.file(rootProject.file("native/privacy-ring/Cargo.lock"))
     inputs.dir(sourceDir)
     inputs.file(rootProject.file("rust-toolchain.toml"))
+    // L-66: the NDK version is part of the native toolchain that produces the .so;
+    // track it as an input so a toolchain change invalidates the task instead of
+    // silently reusing a stale binary. (The .so hash itself is attested in the SBOM.)
+    inputs.property("ndkVersion", providers.environmentVariable("ANDROID_NDK_HOME").orElse("not-set"))
     outputs.dir(privacyJniLibs)
     workingDir = rootProject.file("native/privacy-ring")
     doFirst { privacyJniLibs.get().asFile.mkdirs() }
     commandLine(
         "bash", "-lc",
-        "if ! cargo ndk --version >/dev/null 2>&1; then cargo install cargo-ndk --version 4.1.2 --locked; fi && " +
+        // M-40: never install the toolchain from an unverified registry download.
+        // Same hash-verified procedure as .github/workflows/ci.yml (keep in sync):
+        // download the .crate, verify its SHA-256, install from the extracted
+        // directory with --locked (the published .crate ships its own Cargo.lock).
+        // A cargo-ndk of any other version is (re)installed as the pinned 4.1.2.
+        "if ! cargo ndk --version 2>/dev/null | grep -q '4.1.2'; then " +
+            "curl -fsSL -A 'LockWallet/1.0' 'https://crates.io/api/v1/crates/cargo-ndk/4.1.2/download' -o /tmp/cargo-ndk-4.1.2.crate && " +
+            "echo '903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6ed5a670f  /tmp/cargo-ndk-4.1.2.crate' | sha256sum -c - && " +
+            "rm -rf /tmp/cargo-ndk-4.1.2 && mkdir -p /tmp/cargo-ndk-4.1.2 && " +
+            "tar -xzf /tmp/cargo-ndk-4.1.2.crate -C /tmp/cargo-ndk-4.1.2 --strip-components=1 && " +
+            "cargo install --path /tmp/cargo-ndk-4.1.2 --locked; " +
+            "fi && " +
             "cargo ndk -t arm64-v8a -t x86_64 -o '${privacyJniLibs.get().asFile.absolutePath}' " +
             "build --release --locked --manifest-path '${manifest.absolutePath}'"
     )
