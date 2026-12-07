@@ -292,6 +292,53 @@ class AppFlowTest {
         c.submitRestore(RestoreKind.PHRASE, "abandon abandon".toCharArray()); c.await()
         assertEquals("A frase deve ter 12, 15, 18, 21 ou 24 palavras.", c.error)
     }
+
+    /**
+     * M-30: restore with a BIP-39 passphrase derives the passphrase wallet (independent oracle:
+     * Trezor vector 0 + "TREZOR" -> PRIMARY/0 7zSmbu6gKkb6HB7UDPtHYjwCWuBHU1D4TpNZFm4sndQe),
+     * seals it as a single-account keypair, and the address survives lock + PIN unlock — sealing must
+     * never silently fall back to the empty-passphrase derivation.
+     */
+    @Test fun restoreWithPassphraseDerivesPassphraseAddressAndSurvivesLockUnlock() {
+        val c = controller()
+        c.startFlow(FlowMode.RESTORE)
+        c.submitRestore(
+            RestoreKind.PHRASE,
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".toCharArray(),
+            "TREZOR".toCharArray(), "TREZOR".toCharArray(),
+        ); c.await()
+        assertNull(c.error)
+        assertEquals(Screen.Name, c.screen)
+        val restored = c.draft!!.account!!
+        assertEquals(AccountProfile.NONE, restored.profile)
+        assertEquals(0, restored.index)
+        assertEquals("7zSmbu6gKkb6HB7UDPtHYjwCWuBHU1D4TpNZFm4sndQe", restored.address.toBase58())
+        assertFalse(c.draft!!.material!!.isMnemonic)
+        c.submitName("Com passphrase")
+        c.setNewPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")))
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        assertNull(c.error)
+        val id = (c.screen as Screen.Detail).walletId
+        assertEquals("7zSmbu6gKkb6HB7UDPtHYjwCWuBHU1D4TpNZFm4sndQe", c.wallets.single().address.toBase58())
+        assertFalse(c.wallets.single().isMnemonic)
+        c.onStop()
+        assertEquals(Screen.Lock, c.screen)
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
+        assertEquals(Screen.Home, c.screen)
+        assertEquals(id, c.wallets.single().id)
+        assertEquals("7zSmbu6gKkb6HB7UDPtHYjwCWuBHU1D4TpNZFm4sndQe", c.wallets.single().address.toBase58())
+    }
+
+    @Test fun restoreWithPassphraseMismatchShowsPtBrError() {
+        val c = controller()
+        c.startFlow(FlowMode.RESTORE)
+        c.submitRestore(
+            RestoreKind.PHRASE,
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".toCharArray(),
+            "TREZOR".toCharArray(), "trezor".toCharArray(),
+        ); c.await()
+        assertEquals("As passphrases não conferem. Digite a mesma passphrase duas vezes.", c.error)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

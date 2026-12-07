@@ -169,6 +169,7 @@ class PolicyVerificationCampaignTest {
                     val v = AppUpdater.verifyDownloadedApk(
                         apk, sha, "com.lockwallet.app", 24L, certA,
                         AppUpdater.ArchiveInspector { AppUpdater.ApkArchiveInfo("com.lockwallet.app", 24L + (i % 2), if (i % 3 == 0) certB else certA) },
+                        certA,
                     )
                     if (i % 2 == 0 || i % 3 == 0) assertTrue(v is AppUpdater.VerifyResult.Rejected)
                     else assertTrue(v is AppUpdater.VerifyResult.Verified)

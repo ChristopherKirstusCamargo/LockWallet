@@ -254,7 +254,13 @@ class AuditAndI18nRegressionTest {
 
         // LW-RT-01: Biometric prompt receives explicit SOL amount, trusted label, and full grouped 44-char address.
         // Production builds: sub = "<amount> SOL → <label>", desc = "<grouped address>\nTaxa: <fee> SOL".
-        c.chain.sendLightningSol(trusted1, "0,25", LightningMultiplier.X3)
+        // H-08: first send to this trusted address is a new destination — the typed tail is required.
+        // M-24: preparing stops at the Lightning Review screen; the prompt only appears after confirming it.
+        c.chain.sendLightningSol(trusted1, "0,25", LightningMultiplier.X3, typedTail = "DBBv")
+        await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        assertNull(c.lastLightningPromptContext)
+        c.chain.authorizeLightning()
         await(c)
         val ctxPair = c.lastLightningPromptContext
         assertNotNull(ctxPair)
@@ -370,5 +376,48 @@ class AuditAndI18nRegressionTest {
         assertTrue(UserAmount.ambiguous("1,000"))
         assertFalse(UserAmount.ambiguous("1.125"))
         assertEquals(1_125_000_000L, UserAmount.sol("1.125"))
+    }
+
+    /** L-07: BioKeyStore whose create() always fails — seal() must not silently pretend biometrics are on. */
+    private class FailingBioKeyStore : BioKeyStore {
+        override fun create(aliasId: ByteArray): KeySecurityLevel = throw KekException(KekException.Kind.UNAVAILABLE)
+        override fun exists(aliasId: ByteArray): Boolean = false
+        override fun publicKey(aliasId: ByteArray): ByteArray = throw KekException(KekException.Kind.NOT_FOUND)
+        override fun mac(aliasId: ByteArray, data: ByteArray): ByteArray = throw KekException(KekException.Kind.NOT_FOUND)
+        override fun delete(aliasId: ByteArray) {}
+        override fun decryptor(aliasId: ByteArray): BioOperation = throw KekException(KekException.Kind.NOT_FOUND)
+    }
+
+    private fun sealNewVaultViaRestore(c: AppController) {
+        c.startFlow(FlowMode.RESTORE)
+        c.submitRestore(
+            RestoreKind.PHRASE,
+            "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray(),
+        )
+        await(c)
+        c.chooseAccount(c.draft!!.material!!.discover(1).first())
+        c.submitName("Principal")
+        c.setNewPin(pin.toCharArray())
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
+        await(c)
+    }
+
+    @Test fun failedBiometricEnrolmentAtVaultCreationIsSurfacedNotSilent() {
+        val c = newController(bioKeys = FailingBioKeyStore())
+        sealNewVaultViaRestore(c)
+        // The wallet is sealed and usable by PIN; the user must be told biometrics are off.
+        assertTrue(c.vaultPresent)
+        assertTrue(c.screen is Screen.Detail)
+        assertFalse(c.provider.biometricEnabled())
+        assertEquals(S.BIO_ENABLE_FAILED, c.error)
+    }
+
+    @Test fun successfulBiometricEnrolmentAtVaultCreationShowsNoWarning() {
+        val c = newController(bioKeys = RegressionBioKeyStore())
+        sealNewVaultViaRestore(c)
+        assertTrue(c.vaultPresent)
+        assertTrue(c.screen is Screen.Detail)
+        assertTrue(c.provider.biometricEnabled())
+        assertNull(c.error)
     }
 }

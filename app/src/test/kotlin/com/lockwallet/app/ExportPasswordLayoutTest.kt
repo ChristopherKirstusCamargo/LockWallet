@@ -15,7 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.lockwallet.app.ui.WordGrid
+import com.lockwallet.app.ui.foundation.PhraseGrid
 import com.lockwallet.app.ui.secretWords
 import com.lockwallet.custody.local.api.RecoveryPasswords
 import org.junit.Assert.assertArrayEquals
@@ -75,7 +75,7 @@ class ExportPasswordLayoutTest {
         rule.runOnUiThread { rule.activity.setContent {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) { WordGrid(words, tag = "export-password") }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) { PhraseGrid(words, tag = "export-password") }
             }
         } }
         rule.waitForIdle()

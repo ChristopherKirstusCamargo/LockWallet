@@ -121,4 +121,66 @@ class RedTeam590AppRegressionTest {
             AppController.authPromptMaxMs = AppController.AUTH_PROMPT_MAX_MS
         }
     }
+
+    private fun onboardingController(): AppController {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        val custodyDir = tmp.newFolder("custody-onboarding")
+        val dataDir = tmp.newFolder("data-onboarding")
+        val p = LocalSecureProvider(custodyDir, SoftKek(), Clock())
+        return AppController(
+            p,
+            DeviceSecurityCapabilityManager(ctx, p),
+            CoroutineScope(Dispatchers.Default),
+            Prefs(ctx),
+            PriceService(emptyList(), { 0L }),
+            { _, _ -> true },
+            transport = AppFakeRpc(),
+            dataDir = dataDir,
+        ).also { it.start() }
+    }
+
+    private fun awaitIdle(c: AppController) {
+        val end = System.currentTimeMillis() + 20_000
+        Thread.sleep(30)
+        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
+        assertFalse("busy timed out", c.busy)
+    }
+
+    @Test fun firstOnboardingPhraseScreenIdleLocksWithoutVault() {
+        // M-13: the idle loop must also run during the first onboarding (no vault yet): a phrase left
+        // on screen in the foreground must lock (discard the draft) after the 10-minute ceiling.
+        val c = onboardingController()
+        c.onResume()
+        c.startFlow(FlowMode.CREATE)
+        c.generatePhrase()
+        awaitIdle(c)
+        assertEquals(Screen.ShowPhrase, c.screen)
+        assertFalse(c.vaultPresent)
+        val base = android.os.SystemClock.elapsedRealtime()
+        c.checkIdle(base + AppController.PHRASE_MAX_IDLE_MS - 60_000L)
+        assertEquals("under the ceiling the draft must survive", Screen.ShowPhrase, c.screen)
+        assertTrue(c.draft != null)
+        c.checkIdle(base + AppController.PHRASE_MAX_IDLE_MS + 2_000L)
+        assertEquals("phrase screen must idle-lock during first onboarding", Screen.Home, c.screen)
+        assertEquals(null, c.draft)
+    }
+
+    @Test fun phraseCeilingDoesNotRestartAcrossShowPhraseQuizNavigation() {
+        // L-48: the 10-minute ceiling runs per phrase-display session, not per visit: going
+        // ShowPhrase -> Quiz -> ShowPhrase must not restart it.
+        val c = onboardingController()
+        c.onResume()
+        c.startFlow(FlowMode.CREATE)
+        c.generatePhrase()
+        awaitIdle(c)
+        assertEquals(Screen.ShowPhrase, c.screen)
+        val base = android.os.SystemClock.elapsedRealtime()
+        c.checkIdle(base + 9 * 60_000L)
+        assertEquals(Screen.ShowPhrase, c.screen)
+        c.go(Screen.Quiz)
+        c.go(Screen.ShowPhrase)
+        c.checkIdle(base + AppController.PHRASE_MAX_IDLE_MS + 2_000L)
+        assertEquals("ceiling must run from the first phrase entry, not the last navigation", Screen.Home, c.screen)
+        assertEquals(null, c.draft)
+    }
 }

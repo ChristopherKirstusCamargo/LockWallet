@@ -81,6 +81,28 @@ class CuratedStakeFlowTest {
         c.chain.cancelReview()
     }
 
+    /**
+     * T4 (M-51): a validator advertising commission=0 but commissionBps=10000 takes 100% of the
+     * rewards — the advanced path must show and warn on the EFFECTIVE commission, as the curated
+     * path already does, instead of the bare percent field.
+     */
+    @Test fun advancedPickShowsEffectiveCommissionNotBarePercent() {
+        val c = controller(); restore(c)
+        rpc.handlers["getMinimumBalanceForRentExemption"] = { b -> if (b.contains("[200")) "2282880" else "890880" }
+        val vote = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+        rpc.handlers["getVoteAccounts"] = {
+            """{"current":[{"votePubkey":"$vote","nodePubkey":"GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv","commission":0,"activatedStake":1000000000000000,"lastVote":1,"epochVoteAccount":true,"epochCredits":[],"rootSlot":0,"inflationRewardsCommissionBps":10000}],"delinquent":[]}"""
+        }
+        c.chain.reviewStakeCreate("1,5", vote); c.await()
+        assertEquals(c.error, Screen.Review, c.screen)
+        val r = c.chain.review!!
+        val validatorLine = r.lines.single { it.first == "Validador" }.second
+        assertTrue(validatorLine, validatorLine.contains("100%"))
+        assertTrue(!validatorLine.contains("0%"))
+        assertTrue(r.warnings.contains(com.lockwallet.app.ui.S.highCommission(100)))
+        c.chain.cancelReview()
+    }
+
     /** Chain data is re-read at review time: a curated validator that went down or raised commission is refused. */
     @Test fun curatedValidatorThatTurnedBadIsRefusedAtReview() {
         val c = controller(); restore(c)

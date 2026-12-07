@@ -259,8 +259,11 @@ class LayoutSimulationTest {
         onUi { C.dark = false }; settle(10)
         shot("27-lightning-send-filled-light")
         onUi { C.dark = true }; settle(6)
-        // Full lightning transfer → transaction status screen.
-        onUi { c.chain.sendLightningSol(trusted1, "0.25", LightningMultiplier.X3) }; await(c); settle()
+        // Full lightning transfer: M-24 review screen first, then authorize → transaction status screen.
+        // H-08: first send to this trusted address is a new destination — the typed tail is required.
+        onUi { c.chain.sendLightningSol(trusted1, "0.25", LightningMultiplier.X3, typedTail = "DBBv") }; await(c); settle()
+        shot("27c-lightning-review")
+        onUi { c.chain.authorizeLightning() }; await(c); settle()
         shot("28-tx-status")
 
         // ---------- Phase 6: settings sections ----------

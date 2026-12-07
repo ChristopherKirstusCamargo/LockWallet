@@ -83,9 +83,12 @@ class R4SecuritySweepTest {
         assertNotNull(c.error)
         assertEquals(0, rpc.sent.size)
 
-        // After 24 h on the network clock the contact is usable, and the transfer goes through the PIN screen.
+        // After 24 h on the network clock the contact is usable, and the transfer goes through the
+        // Lightning Review screen and then the PIN screen. M-24: nothing is sent before the review.
         rpc.blockTimeSec += 24 * 3600 + 5
         c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        c.chain.authorizeLightning(); await(c)
         assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
         c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
         assertEquals(1, rpc.sent.distinct().size)
@@ -94,8 +97,11 @@ class R4SecuritySweepTest {
     @Test fun lightningRechecksContactsOnlyModeRightBeforeSigning() {
         val rpc = AppFakeRpc()
         val c = newController(rpc)
-        // Prepared while no protection is on…
-        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        // Prepared while no protection is on — the review is confirmed first…
+        // H-08: first send to this trusted address is a new destination — the typed tail is required.
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        c.chain.authorizeLightning(); await(c)
         assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
         // …then contacts-only mode is switched on before the PIN is entered: the signature must be refused.
         c.chain.policy.enableAllowlist()
@@ -107,7 +113,15 @@ class R4SecuritySweepTest {
     @Test fun lightningStillWorksWithNoProtectionsOn() {
         val rpc = AppFakeRpc()
         val c = newController(rpc)
-        c.chain.sendLightningSol(trusted1, "0,2", LightningMultiplier.X2); await(c)
+        // H-08: first send to this trusted address is a new destination — the typed tail is required.
+        c.chain.sendLightningSol(trusted1, "0,2", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+        // T7 / L-43: the PIN screen shows only the intent summary before signing, so the
+        val summary = c.chain.lightningPrepared!!.intent.summary
+        assertTrue("PIN summary must disambiguate the label with the address ($summary)",
+            summary.contains("Pessoal (GcXb…GDBBv)"))
+        assertEquals(Screen.LightningReview, c.screen)
+        c.chain.authorizeLightning(); await(c)
+        assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
         c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
         assertEquals(1, rpc.sent.distinct().size)
     }

@@ -67,4 +67,28 @@ class MnemonicRestoreUiTest {
         // The selected exact candidate must disappear from the suggestion list after completion.
         assertEquals(0, rule.onAllNodesWithTag("mnemonic-suggestion-flavor").fetchSemanticsNodes().size)
     }
+
+    @Test fun restorePhraseFieldOffersAnExplicitRevealToggle() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val provider = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
+        val c = AppController(
+            provider,
+            DeviceSecurityCapabilityManager(ctx, provider),
+            CoroutineScope(Dispatchers.Default),
+            Prefs(ctx),
+            PriceService(emptyList(), { 0L }),
+            { _, _ -> true },
+            transport = null,
+            dataDir = tmp.newFolder(),
+        ).also { it.start(); it.startFlow(FlowMode.RESTORE) }
+
+        rule.runOnUiThread { rule.activity.setContent { App(c, Platform({}, {}, {})) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("r-phrase").performClick()
+        rule.onNodeWithTag("phrase-input").assertIsDisplayed()
+        // M-29: the phrase field is masked by default; revealing it is an explicit tap on the toggle.
+        rule.onNodeWithTag("phrase-visibility").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("phrase-visibility").assertIsDisplayed()
+    }
 }

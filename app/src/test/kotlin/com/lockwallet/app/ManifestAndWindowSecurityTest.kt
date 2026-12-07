@@ -82,4 +82,14 @@ class ManifestAndWindowSecurityTest {
             }
         }
     }
+
+    @Test fun phraseScreensAreSensitiveToPartiallyObscuredTouches() {
+        // L-22: ShowPhrase, Quiz and RestoreInput reveal the recovery phrase, exactly like Reveal/Export.
+        assertTrue(sensitiveScreen(Screen.ShowPhrase))
+        assertTrue(sensitiveScreen(Screen.Quiz))
+        assertTrue(sensitiveScreen(Screen.RestoreInput(RestoreKind.PHRASE)))
+        assertTrue(sensitiveScreen(Screen.Reveal("wallet")))
+        assertTrue(sensitiveScreen(Screen.Export("wallet")))
+        assertFalse(sensitiveScreen(Screen.Home))
+    }
 }

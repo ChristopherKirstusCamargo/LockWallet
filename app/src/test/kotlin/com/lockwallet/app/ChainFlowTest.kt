@@ -9,9 +9,12 @@ import com.lockwallet.core.solana.tx.WireTransaction
 import com.lockwallet.custody.local.DeviceSecurityCapabilityManager
 import com.lockwallet.custody.local.LocalSecureProvider
 import com.lockwallet.custody.local.keystore.AuthMode
+import com.lockwallet.app.policy.SendPolicy
 import com.lockwallet.data.rpc.Cluster
 import com.lockwallet.data.rpc.RpcException
 import com.lockwallet.data.rpc.RpcTransport
+import com.lockwallet.data.rpc.TxKind
+import com.lockwallet.data.rpc.TxRecord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -137,9 +140,82 @@ class ChainFlowTest {
         c.chain.reviewSol(to, "0,1", max = false); c.await()
         assertEquals(null, c.chain.review!!.ackText)
         assertEquals(null, c.chain.review!!.confirmSuffix)
-        // The send was counted in the rolling window at network time.
-        assertEquals(500_000_000L, c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000))
+        // The send was counted in the rolling window at network time, fee included (L-23):
+        // 500.000.000 lamports + 5.075 shown fee (5.000 base + 75 priority at the fake's 50.000 micro-lamports).
+        assertEquals(500_005_075L, c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000))
         c.chain.cancelReview()
+    }
+
+    @Test fun m16SpendIsRecordedBeforeBroadcast() {
+        val c = controller(); restore(c)
+        runBlocking { c.chain.refreshHome() }
+        // Capture the daily-limit ledger at the exact moment the signed bytes hit the (fake)
+        // network: with the pre-broadcast recording the debit is already there; with the old
+        // post-broadcast order it would still be zero here.
+        var spentAtBroadcast = -1L
+        val origSend = rpc.handlers["sendTransaction"]!!
+        rpc.handlers["sendTransaction"] = { body ->
+            spentAtBroadcast = c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000)
+            origSend(body)
+        }
+        c.chain.reviewSol(dest, "0,5", false); c.await()
+        c.chain.authorize(); c.await()
+        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        assertTrue(c.screen is Screen.TxStatus)
+        assertEquals(500_000_000L, spentAtBroadcast)
+        assertEquals(1, rpc.sent.distinct().size)
+        // Reconciliation afterwards must not count the same debit a second time.
+        runBlocking { c.chain.reconcileTick() }
+        assertEquals(500_000_000L, c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000))
+    }
+
+    @Test fun m16JournalRecompositionRecoversDebitLostByPreFixBuild() {
+        val c = controller(); restore(c)
+        runBlocking { c.chain.refreshHome() }
+        // Align the fake network clock with the wall clock: journal records are stamped with the
+        // device clock, and recomposition only counts records inside the 24 h window.
+        rpc.blockTimeSec = System.currentTimeMillis() / 1000
+        c.chain.reviewSol(dest, "0,5", false); c.await()
+        val p = c.chain.prepared!!
+        assertTrue(p.signable)
+        // Simulate the 5.12.0 failure: the signed bytes were journaled and broadcast, but the app
+        // died before the post-broadcast recordPolicySpend ran. Going through the coordinator
+        // directly records no debit at all — exactly the lost-debit state the old build left behind.
+        val rec = c.chain.coordinator.submit(p, ByteArray(64))
+        assertEquals(1, rpc.sent.distinct().size)
+        assertEquals(0L, c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000))
+        // The next reconcile tick recomposes the debit from the journal — and never counts it twice.
+        runBlocking { c.chain.reconcileTick() }
+        assertEquals(500_000_000L, c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000))
+        runBlocking { c.chain.reconcileTick() }
+        assertEquals(500_000_000L, c.chain.policy.spentInWindow(rpc.blockTimeSec * 1000))
+        assertEquals(TransactionState.FINALIZED, c.chain.record(rec.signature)!!.state)
+    }
+
+    @Test fun m16SpendRecompositionCandidatesFilter() {
+        val now = 1_800_000_000_000L
+        fun rec(sig: String, kind: TxKind, state: TransactionState, amount: Long?, created: Long, verified: Boolean = false) =
+            TxRecord(sig, Cluster.MAINNET, "wallet", kind, "summary", null, amount, 9, null, null, 250L, 5000L,
+                state, created, created, 0L, 0, null, verified)
+        val recent = now - 3_600_000L
+        val old = now - SendPolicy.WINDOW_MS - 1L
+        val records = listOf(
+            rec("s1", TxKind.SEND_SOL, TransactionState.FINALIZED, 100L, recent),       // landed, lost debit
+            rec("s2", TxKind.SEND_SOL, TransactionState.UNKNOWN, 200L, recent),         // may have landed
+            rec("s3", TxKind.SEND_SOL, TransactionState.SIGNED, 300L, recent),          // signed, broadcast unknown
+            rec("s4", TxKind.SEND_SOL, TransactionState.EXPIRED, 400L, recent),         // provably never landed
+            rec("s5", TxKind.SEND_SOL, TransactionState.FAILED, 500L, recent, true),    // provably failed
+            rec("s6", TxKind.SEND_SOL, TransactionState.FAILED, 600L, recent, false),   // failed, unconfirmed
+            rec("s7", TxKind.SEND_SOL, TransactionState.FINALIZED, 700L, old),          // outside the window
+            rec("s8", TxKind.SEND_SOL, TransactionState.FINALIZED, 800L, recent),       // already recorded
+            rec("s9", TxKind.SEND_TOKEN, TransactionState.FINALIZED, 900L, recent),     // token units, not lamports
+            rec("s10", TxKind.PRIVACY_RING, TransactionState.FINALIZED, 1000L, recent), // privacy: kind alone excludes
+            rec("s11", TxKind.SEND_SOL, TransactionState.FINALIZED, null, recent),      // no amount
+            rec("s12", TxKind.SEND_SOL, TransactionState.FINALIZED, 0L, recent),        // zero amount
+            rec("s13", TxKind.SEND_SOL, TransactionState.CANCELLED, 1300L, recent),     // never signed
+        )
+        val got = ChainModel.spendRecompositionCandidates(records, setOf("s8"), now).map { it.signature }
+        assertEquals(listOf("s1", "s2", "s3", "s6"), got)
     }
 
     private val pinText = listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")
@@ -200,6 +276,26 @@ class ChainFlowTest {
         rpc.blockTimeSec += 24 * 3600
         runBlocking { c.chain.settlePolicy() }
         assertEquals(10_000_000_000L, c.chain.policy.dailyLimitLamports)
+    }
+
+    @Test fun dailyLimitCountsNetworkFee() {
+        // L-23: the daily limit promises a ceiling on SOL leaving the wallet, so the network fee counts too.
+        val c = controller(); restore(c)
+        c.chain.requestDailyLimit("0,5"); c.await()
+        assertEquals(500_000_000L, c.chain.policy.dailyLimitLamports)
+        // 0,5 SOL at exactly the limit is refused: the 5.075-lamport fee would take the outflow over it.
+        c.chain.reviewSol(dest, "0,5", false); c.await()
+        assertTrue(c.error!!.startsWith("Acima do limite diário"))
+        assertEquals(0, rpc.sent.size)
+        // 0,49999 SOL + 5.075 fee = 499.995.075, inside the limit: review, sign, and the window keeps the fee.
+        c.chain.reviewSol(dest, "0,49999", false); c.await()
+        assertEquals(c.error, Screen.Review, c.screen)
+        c.chain.authorize(); c.await()
+        assertTrue(c.screen is Screen.Authorize)
+        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        assertTrue(c.screen is Screen.TxStatus)
+        assertEquals(1, rpc.sent.size)
+        assertEquals(4_925L, c.chain.policy.remaining(rpc.blockTimeSec * 1000))
     }
 
     @Test fun policyFailsClosedWithoutNetworkTime() {
@@ -309,6 +405,65 @@ class ChainFlowTest {
         assertEquals(0, rpc.sent.size)
     }
 
+    private fun tokenSetup(c: AppController): com.lockwallet.core.solana.SolanaPublicKey {
+        val me = c.chain.wallet()!!.address
+        val P = com.lockwallet.core.solana.ProgramIds
+        val Pda = com.lockwallet.core.solana.Pda
+        rpc.accounts[mintA.toBase58()] = Triple(P.SPL_TOKEN_LEGACY.toBase58(), 1_461_600, TokenImages.mint(6))
+        val myAta = Pda.associatedTokenAddress(me, mintA, P.SPL_TOKEN_LEGACY)
+        rpc.accounts[myAta.toBase58()] = Triple(P.SPL_TOKEN_LEGACY.toBase58(), 2_039_280, TokenImages.account(mintA.toByteArray(), me.toByteArray(), 5_000_000))
+        return myAta
+    }
+
+    private fun authorizeAndSign(c: AppController) {
+        c.chain.authorize(); c.await()
+        assertTrue(c.screen is Screen.Authorize)
+        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+    }
+
+    /**
+     * M-20 happy path: with the on-chain state unchanged, the fresh-context revalidation right
+     * before signing passes and the token send lands exactly as reviewed.
+     */
+    @Test fun tokenSignPassesWhenContextUnchanged() {
+        val c = controller(); restore(c)
+        val myAta = tokenSetup(c)
+        val bob = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
+        c.chain.reviewToken(myAta.toBase58(), bob, "1"); c.await()
+        assertEquals(c.error, Screen.Review, c.screen)
+        assertTrue(c.chain.prepared!!.signable)
+        authorizeAndSign(c)
+        assertTrue(c.screen is Screen.TxStatus)
+        assertEquals(1, rpc.sent.distinct().size)
+    }
+
+    /**
+     * M-20 exploit scenario: the source token account is frozen after prepare (Review open) and
+     * before the PIN signature. The sign-time re-read must refuse: nothing is signed or sent, the
+     * user is back on Review with the state-changed notice, and re-preparing shows the refusal.
+     */
+    @Test fun tokenSignRefusedWhenSourceAccountFrozenAfterPrepare() {
+        val c = controller(); restore(c)
+        val me = c.chain.wallet()!!.address
+        val P = com.lockwallet.core.solana.ProgramIds
+        val myAta = tokenSetup(c)
+        val bob = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
+        c.chain.reviewToken(myAta.toBase58(), bob, "1"); c.await()
+        assertEquals(c.error, Screen.Review, c.screen)
+        assertTrue(c.chain.prepared!!.signable)
+        // Freeze authority freezes the source account while the Review is open.
+        rpc.accounts[myAta.toBase58()] = Triple(P.SPL_TOKEN_LEGACY.toBase58(), 2_039_280,
+            TokenImages.account(mintA.toByteArray(), me.toByteArray(), 5_000_000).also { it[108] = 2 })
+        authorizeAndSign(c)
+        assertEquals(0, rpc.sent.size)
+        assertEquals(Screen.Review, c.screen)
+        assertEquals(com.lockwallet.app.ui.S.CONTEXT_CHANGED, c.chain.notice)
+        // Re-preparing now refuses at prepare time too: the frozen account is visible everywhere.
+        c.error = null
+        c.chain.reviewToken(myAta.toBase58(), bob, "1"); c.await()
+        assertTrue(c.error!!.contains(com.lockwallet.app.ui.S.TOKEN_FROZEN) || c.chain.prepared?.signable == false)
+    }
+
     private fun stakeImage(me: ByteArray, voter: ByteArray?, stake: Long, act: Long, deact: Long): ByteArray {
         fun le(v: Long, n: Int) = ByteArray(n) { ((v ushr (8 * it)) and 0xff).toByte() }
         var b = le(if (voter == null) 1 else 2, 4) + le(2_282_880, 8) + me + me + le(0, 8) + le(0, 8) + ByteArray(32)
@@ -358,6 +513,91 @@ class ChainFlowTest {
         c.chain.reviewMerge(s1, s2); c.await(); assertEquals(listOf("StakeMerge"), ops()); c.chain.cancelReview()
         c.chain.reviewMerge(s0, s1); c.await(); assertEquals(com.lockwallet.app.ui.S.MERGE_INCOMPATIBLE, c.error)
         assertEquals("same bytes to every endpoint", 1, rpc.sent.distinct().size)
+    }
+
+    // ------------------------------------------------------------------ T4 (remediação 5.13.0)
+
+    /** L-19: ir para a Home descarta a transação preparada — nenhum slot sobrevive à troca de tela. */
+    @Test fun goingHomeDiscardsPreparedTransaction() {
+        val c = controller(); restore(c)
+        c.chain.reviewSol(dest, "0,5", false); c.await()
+        assertEquals(Screen.Review, c.screen)
+        assertNotNull(c.chain.prepared)
+        c.home()
+        assertNull(c.chain.prepared)
+        assertNull(c.chain.review)
+        assertEquals(Screen.Home, c.screen)
+    }
+
+    /** L-20: cancelar durante o prepare (RPC lento) não ressuscita a Review quando o RPC retorna. */
+    @Test fun cancelDuringPrepareDoesNotResurrectReview() {
+        val c = controller(); restore(c)
+        rpc.handlers["getLatestBlockhash"] = {
+            Thread.sleep(2000)
+            """{"context":{"slot":1},"value":{"blockhash":"4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY","lastValidBlockHeight":250}}"""
+        }
+        c.chain.reviewSol(dest, "0,5", false)
+        Thread.sleep(500)
+        c.chain.cancelReview()
+        c.await()
+        assertEquals(Screen.Home, c.screen)
+        assertNull(c.chain.prepared)
+        assertNull(c.chain.review)
+        assertEquals(0, rpc.sent.size)
+    }
+
+    /** L-21: travar durante a assinatura (RPC lento no stillValid) aborta antes de assinar. */
+    @Test fun lockDuringSigningAbortsBeforeSignature() {
+        val c = controller(); restore(c)
+        c.chain.reviewSol(dest, "0,5", false); c.await()
+        assertEquals(Screen.Review, c.screen)
+        c.chain.authorize(); c.await()
+        assertTrue(c.screen is Screen.Authorize)
+        // Conta as chamadas para travar exatamente dentro da janela do stillValid, não antes.
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val sleeping = java.util.concurrent.atomic.AtomicBoolean(true)
+        rpc.handlers["getBlockHeight"] = { calls.incrementAndGet(); if (sleeping.get()) Thread.sleep(3000); "100" }
+        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose)
+        val end = System.currentTimeMillis() + 15_000
+        while (calls.get() == 0 && System.currentTimeMillis() < end) Thread.sleep(10)
+        assertTrue("stillValid was never reached", calls.get() > 0)
+        c.lockNow()
+        sleeping.set(false)
+        c.await()
+        assertEquals(0, rpc.sent.size)
+        assertTrue(c.screen is Screen.Lock)
+    }
+
+    /** L-81: a Review de criação de stake mostra o "Saldo depois" simulado (com a taxa final), não o pré-budget. */
+    @Test fun stakeCreateReviewShowsSimulatedBalanceAfter() {
+        val c = controller(); restore(c)
+        val vote = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+        rpc.handlers["getMinimumBalanceForRentExemption"] = { b -> if (b.contains("[200")) "2282880" else "890880" }
+        rpc.handlers["simulateTransaction"] = { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":495000000,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}""" }
+        c.chain.reviewStakeCreate("1,5", vote); c.await()
+        assertEquals(c.error, Screen.Review, c.screen)
+        val line = c.chain.review!!.lines.single { it.first == "Saldo depois" }.second
+        // 495.000.000 é o saldo simulado; o valor pré-budget (496.712.120) provaria a regressão.
+        assertEquals("${com.lockwallet.app.ui.Fmt.solGrouped(495_000_000L)} SOL", line)
+        c.chain.cancelReview()
+    }
+
+    /** L-82: envio de token recusa deixar o saldo SOL em poeira abaixo do mínimo de rent, contando a priority fee do auto-budget. */
+    @Test fun tokenSendRefusesRentExemptDustRemainder() {
+        val c = controller(); restore(c)
+        val me = c.chain.wallet()!!.address
+        val P = com.lockwallet.core.solana.ProgramIds
+        val Pda = com.lockwallet.core.solana.Pda
+        rpc.accounts[mintA.toBase58()] = Triple(P.SPL_TOKEN_LEGACY.toBase58(), 1_461_600, TokenImages.mint(6))
+        val myAta = Pda.associatedTokenAddress(me, mintA, P.SPL_TOKEN_LEGACY)
+        rpc.accounts[myAta.toBase58()] = Triple(P.SPL_TOKEN_LEGACY.toBase58(), 2_039_280, TokenImages.account(mintA.toByteArray(), me.toByteArray(), 5_000_000))
+        runBlocking { c.chain.refreshTokens() }
+        // Saldo = taxa (5.000) + teto de prioridade (1.000.000) + rent da ATA (890.880) + 500 de poeira:
+        // a checagem antiga (só taxa pré-budget) deixava passar; a nova barra.
+        rpc.handlers["getBalance"] = { """{"context":{"slot":1},"value":1896380}""" }
+        c.chain.reviewToken(myAta.toBase58(), dest, "1,5"); c.await()
+        assertTrue(c.error!!.contains("abaixo do mínimo"))
+        assertEquals(0, rpc.sent.size)
     }
 }
 

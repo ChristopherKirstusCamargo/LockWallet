@@ -21,6 +21,7 @@ import com.lockwallet.data.price.Fiat
 import com.lockwallet.data.price.PriceService
 import com.lockwallet.data.rpc.LightningMultiplier
 import com.lockwallet.data.rpc.RpcException
+import com.lockwallet.data.rpc.RpcTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -39,6 +40,8 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -109,6 +112,7 @@ class LightningPolicyAndFlowTest {
         custodyDir: File = tmp.newFolder("custody-data"),
         clock: Clock = Clock(),
         rpc: AppFakeRpc = AppFakeRpc(),
+        transport: RpcTransport? = null,
         bioAllowed: () -> Boolean = { true },
         bioPrompts: MutableList<String> = mutableListOf(),
         bioKeys: BioKeyStore? = TestBioKeyStore(),
@@ -125,7 +129,7 @@ class LightningPolicyAndFlowTest {
                 bioPrompts += title
                 bioAllowed()
             },
-            transport = rpc,
+            transport = transport ?: rpc,
             dataDir = dataDir,
         )
         c.start()
@@ -208,6 +212,29 @@ class LightningPolicyAndFlowTest {
         assertTrue(reloaded.trustedAddresses().isEmpty())
     }
 
+    @Test fun clearWipesPolicyAndTempFile() {
+        // M-09: clearing the policy (last wallet deleted) removes the file and any stale temp.
+        val file = tmp.newFile("lp-clear.json").also { it.delete() }
+        val pol = LightningPolicy(file, null)
+        pol.addTrustedAddress(trusted1, "Carteira pessoal", 1_800_000_000_000L, 5, 100_000L)
+        assertEquals(1, pol.trustedAddresses().size)
+        File(file.parentFile, file.name + ".tmp").writeBytes(byteArrayOf(1, 2, 3))
+        pol.clear()
+        assertFalse(file.exists())
+        assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+        assertEquals(emptyList<com.lockwallet.app.policy.LightningPolicy.TrustedAddress>(), LightningPolicy(file, null).trustedAddresses())
+    }
+
+    @Test fun staleTempFileIsDroppedByTheNextSave() {
+        // M-10: a temp file left by an interrupted save is dropped by the next save, not kept.
+        val file = tmp.newFile("lp-tmp.json").also { it.delete() }
+        val pol = LightningPolicy(file, null)
+        File(file.parentFile, file.name + ".tmp").writeBytes(byteArrayOf(9, 9, 9))
+        pol.setMultiplier(com.lockwallet.data.rpc.LightningMultiplier.X3)
+        assertFalse(File(file.parentFile, file.name + ".tmp").exists())
+        assertEquals(com.lockwallet.data.rpc.LightningMultiplier.X3, pol.multiplier())
+    }
+
     @Test fun settingsAndAddressRegistrationRequirePinAndBiometric() {
         setDeviceBiometrics(true)
         var bioOk = false
@@ -271,23 +298,37 @@ class LightningPolicyAndFlowTest {
         assertTrue(c.lightningBiometricReady)
 
         // Attempt send with cancelled biometric -> must NOT send!
+        // M-24: preparing lands on the Lightning Review screen first; no biometric prompt yet.
         bioOk = false
         prompts.clear()
-        c.chain.sendLightningSol(trusted1, "0,75", LightningMultiplier.X3); await(c)
+        // M-14 (merge): 0,5 SOL, not 0,75 — the biometric cap rejects 0,75 before any RPC.
+        // H-08: first send to this trusted address is a new destination — the typed tail is required.
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X3, typedTail = "DBBv"); await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        assertNotNull(c.chain.lightningPrepared)
+        assertNotNull(c.chain.lightningReview)
+        assertTrue(prompts.isEmpty())
+        assertEquals(0, rpc.sent.size)
+        c.chain.authorizeLightning(); await(c)
         assertTrue(prompts.isNotEmpty())
         assertEquals(0, rpc.sent.size)
         assertEquals(S.BIO_CANCELLED, c.error)
 
         // Confirm with biometric -> signs and broadcasts without requiring PIN screen!
         bioOk = true
-        c.chain.sendLightningSol(trusted1, "0,75", LightningMultiplier.X3); await(c)
+        // M-14 (merge): 0,5 SOL, not 0,75 — the biometric cap rejects 0,75 before any RPC.
+        // H-08: the typed tail is still required (new destination, first confirmed send).
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X3, typedTail = "DBBv"); await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        assertEquals(0, rpc.sent.size)
+        c.chain.authorizeLightning(); await(c)
         assertEquals(1, rpc.sent.distinct().size)
         assertTrue(c.screen is Screen.TxStatus)
         val msgBytes = WireTransaction.split(Base64.getDecoder().decode(rpc.sent.first())).second
         val analysis = TransactionAnalyzer.analyze(msgBytes, me)
         val transfer = analysis.ops.filterIsInstance<Op.SolTransfer>().single()
         assertEquals(trusted1, transfer.to.toBase58())
-        assertEquals(750_000_000L, transfer.lamports)
+        assertEquals(500_000_000L, transfer.lamports)
         assertEquals(150_000L, analysis.ops.filterIsInstance<Op.ComputeUnitPrice>().single().microLamports)
     }
 
@@ -306,8 +347,16 @@ class LightningPolicyAndFlowTest {
         assertEquals(0, rpc.sent.size)
         assertNull(c.chain.lightningPrepared)
 
-        // At 0.5 SOL, prepares and requires PIN screen (AuthPurpose.LightningSign).
-        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X2); await(c)
+        // At 0.5 SOL, prepares and shows the Lightning Review screen; confirming it
+        // requires the PIN screen (AuthPurpose.LightningSign). M-24: nothing is sent
+        // before the review is confirmed.
+        // H-08: first send to this trusted address is a new destination — the typed tail is required.
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        assertNotNull(c.chain.lightningPrepared)
+        assertNotNull(c.chain.lightningReview)
+        assertEquals(0, rpc.sent.size)
+        c.chain.authorizeLightning(); await(c)
         assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
         assertEquals(0, rpc.sent.size)
 
@@ -315,6 +364,87 @@ class LightningPolicyAndFlowTest {
         c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
         assertEquals(1, rpc.sent.distinct().size)
         assertTrue(c.screen is Screen.TxStatus)
+    }
+
+    @Test fun biometricSendAboveHalfSolIsRejectedBeforeBiometricPrompt() {
+        setDeviceBiometrics(true)
+        var bioOk = true
+        val prompts = mutableListOf<String>()
+        val (c, rpc, _) = newController(bioAllowed = { bioOk }, bioPrompts = prompts)
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        assertTrue(c.lightningBiometricReady)
+
+        // M-14: above 0.5 SOL must be blocked in biometric mode too — before any prompt.
+        c.chain.sendLightningSol(trusted1, "0,51", LightningMultiplier.X2); await(c)
+        assertNotNull(c.error)
+        assertTrue(prompts.isEmpty())
+        assertEquals(0, rpc.sent.size)
+        assertNull(c.chain.lightningPrepared)
+
+        // Exactly 0.5 SOL still prepares and signs via biometrics, without a PIN screen.
+        // M-24 (merge): preparing stops at the Lightning Review screen; the biometric
+        // prompt only appears after confirming it. H-08: typed tail required (new destination).
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+        assertEquals(Screen.LightningReview, c.screen)
+        c.chain.authorizeLightning(); await(c)
+        assertEquals(1, rpc.sent.distinct().size)
+        assertTrue(c.screen is Screen.TxStatus)
+    }
+
+    @Test fun lightningCapConstantMatchesCustodyBiometricCap() {
+        // M-14: the app-level cap and the custody-level biometric cap must not drift apart.
+        assertEquals(
+            com.lockwallet.custody.local.UnlockedWallet.BIOMETRIC_LIGHTNING_MAX_LAMPORTS,
+            LightningPolicy.MAX_LAMPORTS_PER_TRANSFER,
+        )
+    }
+
+    @Test fun lightningReviewShowsDecodedOpsSimulationAndBindingHashBeforeAnyAuthorization() {
+        setDeviceBiometrics(true)
+        val (c, rpc, _) = newController()
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+
+        // H-08 (merge): first send to this trusted address is a new destination —
+        // without the typed tail the send pauses and never reaches the Review screen.
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+
+        // M-24: preparing stops at the Review screen — nothing is authorized or sent yet.
+        assertEquals(Screen.LightningReview, c.screen)
+        assertEquals(0, rpc.sent.size)
+        val prep = c.chain.lightningPrepared
+        assertNotNull(prep)
+        val info = c.chain.lightningReview
+        assertNotNull(info)
+        assertEquals("Envio Relâmpago", info!!.title)
+        assertEquals(trusted1, prep!!.intent.counterparty)
+        assertEquals(500_000_000L, prep.intent.amountUnits)
+
+        // The review shows the same evidence as the traditional Review: decoded ops,
+        // a successful simulation, the exact fee and the binding hash.
+        val transfers = prep.analysis.ops.filterIsInstance<Op.SolTransfer>()
+        assertEquals(1, transfers.size)
+        assertEquals(trusted1, transfers.single().to.toBase58())
+        assertEquals(500_000_000L, transfers.single().lamports)
+        assertEquals(100_000L, prep.analysis.ops.filterIsInstance<Op.ComputeUnitPrice>().single().microLamports)
+        assertNotNull(prep.simulation)
+        assertNull(prep.simulation!!.err)
+        assertTrue(prep.feeLamports!! > 0L)
+        assertEquals(32, prep.messageHash.size)
+        assertTrue(prep.messageHash.any { it != 0.toByte() })
+        val lines = info.lines.toMap()
+        assertTrue(lines["Valor"]!!.contains("SOL"))
+        assertTrue(lines["Identificação"] == "Pessoal")
+        assertTrue(lines.containsKey("Saldo depois"))
+
+        // Cancelling the review discards the prepared transfer; it can never be signed afterwards.
+        c.chain.cancelLightningReview()
+        assertNull(c.chain.lightningPrepared)
+        assertNull(c.chain.lightningReview)
+        assertEquals(Screen.Home, c.screen)
+        assertEquals(0, rpc.sent.size)
+
     }
 
     @Test fun untrustedAddressIsRejectedInLightningFlow() {
@@ -369,5 +499,180 @@ class LightningPolicyAndFlowTest {
         c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X4); await(c)
         assertNotNull(c.error)
         assertEquals(0, rpc.sent.size)
+    }
+
+    /**
+     * H-03 (residual, expected to pass until the auth-gated signature scheme lands): code
+     * running as the app UID can call the Keystore MAC key without authentication, so it can
+     * write a `lightning-policy.json` that was never admin-approved (no PIN+biometria, no
+     * 1 h cooldown) and the policy loads it as genuine. The MAC function below stands in for
+     * the Keystore key as UID code sees it. The shipped H-03 hardening (hardware-bound key,
+     * usable only while the device is unlocked on Android 15+) narrows when the key can be
+     * used, but cannot stop this while the state is authenticated by a symmetric MAC.
+     */
+    @Test fun forgedPolicyWithKeystoreMacIsAccepted_residualH03() {
+        val file = tmp.newFile("lp-forge.json").also { it.delete() }
+        val key = ByteArray(32) { (it + 3).toByte() }
+        val mac: (ByteArray) -> ByteArray = { d ->
+            Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(d)
+        }
+        // Attacker address + cooldown anchor forged into the past: never registered by the user.
+        val net0 = 1_800_000_000_000L
+        val payload = """{"multiplier":"X2","addresses":[{"a":"$trusted1","l":"Atacante","t":$net0}],""" +
+            """"anchor":{"net":$net0,"boot":5,"el":100000}}"""
+            .toByteArray(Charsets.UTF_8)
+        file.writeBytes("LWLP1\n".toByteArray(Charsets.UTF_8) + payload + mac(payload))
+        val pol = LightningPolicy(file, mac)
+        assertFalse("forged policy must not read as tampered", pol.isTampered())
+        assertEquals(listOf(trusted1), pol.trustedAddresses().map { it.address })
+        assertEquals("forged cooldown anchor must read as elapsed",
+            0L, pol.remainingCooldownMs(net0 + 2 * 3_600_000L, 5, 100_000L + 2 * 3_600_000L))
+    }
+    // H-07: dual-RPC verification in Envio Relâmpago.
+    @Test fun lightningSendBlockedWhenDestinationCannotBeCrossChecked() {
+        setDeviceBiometrics(true)
+        val inner = AppFakeRpc()
+        val secondary = SecondaryDownRpc(inner)
+        val (c, rpc, _) = newController(rpc = inner, transport = secondary)
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
+
+        // Secondary drops mid-session: balance AND destination fall back to a single RPC. The
+        // DEST_EXECUTABLE gate cannot be trusted on one source, so the send must be refused before
+        // any prepare — and nothing may be signed or broadcast.
+        secondary.down = true
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        assertEquals(S.LIGHTNING_DEST_UNVERIFIED, c.error)
+        assertEquals(0, rpc.sent.size)
+        assertNull(c.chain.lightningPrepared)
+        assertNull(c.chain.lightningVerifiedWarning)
+    }
+
+    @Test fun lightningSendWarnsButProceedsWithCustomPrimary() {
+        setDeviceBiometrics(true)
+        var bioOk = true
+        val (c, rpc, _) = newController(bioAllowed = { bioOk })
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+
+        // Custom primary: both RPCs still answer and cross-check, but the user is warned exactly
+        // like the traditional send — and the warning must be inside the biometric prompt,
+        // in addition to the Lightning Review (M-24).
+        c.chain.saveEndpoints("https://rpc.example.com"); await(c)
+        assertNull(c.error)
+        // H-08 (merge): typed tail required (new destination); M-24: the prompt only
+        // appears after confirming the Review.
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+        val warning = c.chain.lightningVerifiedWarning
+        assertNotNull("single-source warning must be set with a custom primary", warning)
+        c.chain.authorizeLightning(); await(c)
+        assertTrue(c.lastLightningPromptContext?.second?.contains(warning!!) == true)
+        assertEquals(1, rpc.sent.distinct().size)
+        assertTrue(c.screen is Screen.TxStatus)
+    }
+
+    @Test fun lightningSendCrossCheckedHasNoWarning() {
+        setDeviceBiometrics(true)
+        var bioOk = true
+        val (c, rpc, _) = newController(bioAllowed = { bioOk })
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        // H-08 (merge): typed tail required (new destination); M-24: the send only
+        // completes after confirming the Review.
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2, typedTail = "DBBv"); await(c)
+        assertNull(c.chain.lightningVerifiedWarning)
+        c.chain.authorizeLightning(); await(c)
+        assertEquals(1, rpc.sent.distinct().size)
+        assertTrue(c.screen is Screen.TxStatus)
+    }
+    /**
+     * M-12: if the vault locks while the Lightning prepare is suspended on a slow RPC
+     * (onStop -> lockNow), the resumed coroutine must NOT create a new lightningPrepared
+     * nor fire the biometric prompt over the lock screen. Nothing is signed or sent.
+     */
+    @Test fun lightningSendAbortsWhenVaultLocksDuringPrepare() {
+        setDeviceBiometrics(true)
+        val prompts = mutableListOf<String>()
+        val (c, rpc, _) = newController(bioPrompts = prompts)
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        assertTrue(c.lightningBiometricReady)
+
+        // Stall prepare inside getLatestBlockhash so the test can lock the vault mid-flight.
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        rpc.handlers["getLatestBlockhash"] = {
+            entered.countDown()
+            release.await(15, TimeUnit.SECONDS)
+            """{"context":{"slot":1},"value":{"blockhash":"4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY","lastValidBlockHeight":250}}"""
+        }
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X3)
+        assertTrue("prepare never reached the RPC", entered.await(10, TimeUnit.SECONDS))
+
+        // App goes to background mid-prepare: the vault must lock.
+        c.onStop()
+        assertTrue(c.locked)
+        assertTrue(c.screen is Screen.Lock)
+
+        release.countDown()
+        await(c)
+
+        // The biometric prompt must never have fired over the lock screen, and nothing
+        // was prepared, signed or sent.
+        assertTrue("biometric prompt fired after lock: $prompts", prompts.isEmpty())
+        assertEquals(0, rpc.sent.size)
+        assertNull(c.chain.lightningPrepared)
+        assertNull(c.chain.lightningSelectedDest)
+        assertNull(c.chain.lightningEstimatedBudget)
+        assertTrue(c.locked)
+        assertEquals("Sessão encerrada por segurança. Confirme de novo.", c.error)
+    }
+
+    /**
+     * M-12, first suspension window: a lock during the balance/budget reads (before prepare
+     * even starts) must abort the send the same way — no prepared state, no prompt, no send.
+     */
+    @Test fun lightningSendAbortsWhenVaultLocksDuringBalanceFetch() {
+        setDeviceBiometrics(true)
+        val prompts = mutableListOf<String>()
+        val (c, rpc, _) = newController(bioPrompts = prompts)
+        onboard(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        assertTrue(c.lightningBiometricReady)
+
+        // Stall the first net {} block inside getRecentPrioritizationFees (lightningBudgetFor).
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        rpc.handlers["getRecentPrioritizationFees"] = {
+            entered.countDown()
+            release.await(15, TimeUnit.SECONDS)
+            """[{"slot":1,"prioritizationFee":0},{"slot":2,"prioritizationFee":50000}]"""
+        }
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X3)
+        assertTrue("budget fetch never reached the RPC", entered.await(10, TimeUnit.SECONDS))
+
+        c.onStop()
+        assertTrue(c.locked)
+
+        release.countDown()
+        await(c)
+
+        assertTrue("biometric prompt fired after lock: $prompts", prompts.isEmpty())
+        assertEquals(0, rpc.sent.size)
+        assertNull(c.chain.lightningPrepared)
+        assertNull(c.chain.lightningSelectedDest)
+        assertNull(c.chain.lightningEstimatedBudget)
+        assertTrue(c.locked)
+        assertEquals("Sessão encerrada por segurança. Confirme de novo.", c.error)
+    }
+}
+
+/** H-07 test double: delegates to [AppFakeRpc] but can drop the secondary endpoint (publicnode) on demand. */
+private class SecondaryDownRpc(private val inner: AppFakeRpc) : RpcTransport {
+    @Volatile var down = false
+    override fun post(url: String, body: String, maxBytes: Int): String {
+        if (down && url.contains("publicnode")) throw RpcException(RpcException.Kind.TRANSPORT, "secondary down")
+        return inner.post(url, body, maxBytes)
     }
 }

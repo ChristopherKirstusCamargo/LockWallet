@@ -122,6 +122,28 @@ class ContactSwapRegressionTest {
         assertNull("removed after the PIN", c.chain.policy.contact(dest))
     }
 
+    /** M-26 (partial): removing a contact also drops it from the recipient history, so the next send
+     *  to that address demands the typed tail again instead of trusting it forever. */
+    @Test fun removingAContactRestoresTheTypedTailConfirmation() {
+        val c = controller(); restore(c)
+        c.chain.requestAddContact(dest, "Corretora"); c.await()
+        c.submitPin(pin.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        // Age the contact past 24 h and mark the address as a known recipient (as a past send would).
+        rpc.blockTimeSec += 24 * 3600 + 60
+        c.prefs.recipients = setOf(dest)
+        c.chain.reviewSol(dest, "0,1", false); c.await()
+        assertEquals("aged contact + known recipient: no tail", null, c.chain.review!!.confirmSuffix)
+        c.chain.cancelReview()
+        // Remove the contact: the recipient history must go with it.
+        c.chain.requestRemoveContact(dest); c.await()
+        c.submitPin(pin.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        assertNull("contact removed", c.chain.policy.contact(dest))
+        assertFalse("recipient history dropped with the contact", dest in c.prefs.recipients)
+        c.chain.reviewSol(dest, "0,1", false); c.await()
+        assertEquals("removed contact: the typed tail is back", dest.takeLast(4), c.chain.review!!.confirmSuffix)
+        c.chain.cancelReview()
+    }
+
     // ------------------------------------------------------------------ V-02 CTSW: fresh contact ≠ known
 
     /** The core scenario: a just-created contact still demands the typed tail on the first send. */
