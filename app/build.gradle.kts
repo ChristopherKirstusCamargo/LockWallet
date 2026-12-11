@@ -29,8 +29,8 @@ android {
         }
         minSdk = 31
         targetSdk = 36
-        versionCode = 33
-        versionName = "5.12.0"
+        versionCode = 34
+        versionName = "5.XIII"
     }
 
     // Release signing is opt-in: pass -Plockwallet.signingProps=/path/outside/repo/signing.properties.

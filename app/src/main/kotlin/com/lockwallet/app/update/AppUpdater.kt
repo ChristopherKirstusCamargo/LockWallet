@@ -471,14 +471,15 @@ object AppUpdater {
     }
 
     /**
-     * Compares a release tag ("v5.10.0", "5.9.1") with the installed versionName numerically.
+     * Compares a release tag ("v5.10.0", "5.9.1", "v5.XIII") with the installed versionName numerically.
+     * Components after the first may be canonical Roman numerals (I..MMMCMXCIX): "5.XIII" equals 5.13.
      * true = newer, false = same or older, null = not a plain dotted version (let the verified install decide).
      */
     fun isNewerTag(tag: String, installedVersionName: String): Boolean? {
         fun parse(v: String): List<Int>? {
             val t = v.trim().removePrefix("v").removePrefix("V")
-            if (t.isEmpty() || t.length > 32 || !Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(t)) return null
-            return t.split('.').map { it.toIntOrNull() ?: return null }
+            if (t.isEmpty() || t.length > 32 || !Regex("^[0-9]+(\\.([0-9]+|[IVXLCDM]+)){0,3}$").matches(t)) return null
+            return t.split('.').mapIndexed { i, p -> (p.toIntOrNull() ?: (if (i > 0) romanToInt(p) else null)) ?: return null }
         }
         val a = parse(tag) ?: return null
         val b = parse(installedVersionName) ?: return null
@@ -487,6 +488,29 @@ object AppUpdater {
             if (x != y) return x > y
         }
         return false
+    }
+
+    /** Canonical Roman numeral (I..MMMCMXCIX) to its value; null for anything non-canonical ("IIII", "VX"). */
+    fun romanToInt(r: String): Int? {
+        if (r.isEmpty() || r.length > 15) return null
+        val v = mapOf('I' to 1, 'V' to 5, 'X' to 10, 'L' to 50, 'C' to 100, 'D' to 500, 'M' to 1000)
+        var total = 0
+        for (i in r.indices) {
+            val cur = v[r[i]] ?: return null
+            val next = if (i + 1 < r.length) v[r[i + 1]] ?: return null else 0
+            total += if (cur < next) -cur else cur
+        }
+        return total.takeIf { it in 1..3999 && intToRoman(it) == r }
+    }
+
+    fun intToRoman(n: Int): String {
+        require(n in 1..3999)
+        val vals = intArrayOf(1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1)
+        val syms = arrayOf("M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I")
+        var x = n
+        val sb = StringBuilder()
+        for (i in vals.indices) while (x >= vals[i]) { sb.append(syms[i]); x -= vals[i] }
+        return sb.toString()
     }
 
     /** Validates that [rawUrl] is HTTPS, has no userinfo/fragment, and points strictly to a pinned GitHub host. */

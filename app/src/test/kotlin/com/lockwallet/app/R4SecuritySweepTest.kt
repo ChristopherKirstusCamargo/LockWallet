@@ -125,5 +125,17 @@ class R4SecuritySweepTest {
         assertEquals(null, u.isNewerTag("lock-wallet", "5.9.0"))
         assertEquals(null, u.isNewerTag("v5.9.0-rc1", "5.9.0"))
         assertEquals(null, u.isNewerTag("v99999999999.0", "5.9.0"))
+        // 5.XIII: Roman minor component, canonical only.
+        assertEquals(true, u.isNewerTag("v5.XIII", "5.12.0"))
+        assertEquals(false, u.isNewerTag("v5.XIII", "5.XIII"))
+        assertEquals(false, u.isNewerTag("v5.13.0", "5.XIII"))
+        assertEquals(true, u.isNewerTag("v5.XIV", "5.XIII"))
+        assertEquals(true, u.isNewerTag("v6.0.0", "5.XIII"))
+        assertEquals(false, u.isNewerTag("v5.12.0", "5.XIII"))
+        assertEquals(null, u.isNewerTag("v5.XIIII", "5.XIII"))
+        assertEquals(null, u.isNewerTag("vXIII.0", "5.XIII"))
+        assertEquals(null, u.isNewerTag("v5.xiii", "5.XIII"))
+        assertEquals(13, u.romanToInt("XIII")); assertEquals(null, u.romanToInt("IIX")); assertEquals("XIII", u.intToRoman(13))
+        for (n in 1..3999) assertEquals(n, u.romanToInt(u.intToRoman(n)))
     }
 }
