@@ -45,6 +45,11 @@ class TxIntent(
      */
     val autoBudget: Boolean = false,
     val budget: ComputeBudget? = null,
+    /**
+     * Hard ceiling on the network fee (base + priority, in lamports) the user accepted for this transaction.
+     * Enforced from the message bytes in [TxCoordinator.prepare]; never from an RPC answer.
+     */
+    val feeCapLamports: Long? = null,
 )
 
 /** Priority multipliers exclusively for Envio Relâmpago (never used by Traditional Send). */
@@ -67,7 +72,7 @@ data class ComputeBudget(val unitLimit: Long, val microLamportsPerUnit: Long) {
     )
 }
 
-enum class PrepBlocker { BUSY, TOO_LARGE, ANALYZER, FEE_UNAVAILABLE, SIMULATION_FAILED, SIMULATION_UNAVAILABLE }
+enum class PrepBlocker { BUSY, TOO_LARGE, ANALYZER, FEE_UNAVAILABLE, SIMULATION_FAILED, SIMULATION_UNAVAILABLE, FEE_OVER_CAP }
 
 /**
  * Prepared Default Ring V1 transaction. Kept separate from PreparedTx so the
@@ -145,18 +150,27 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
      * Price per compute unit for a transaction writing [writable]: 75th percentile of recent non-zero per-slot
      * minimums, at least [PRICE_FLOOR], at most [PRICE_CAP]. Never fails (fallback = floor): fee data is advisory.
      */
-    fun priorityPrice(writable: List<SolanaPublicKey>): Long {
-        val fees = try { net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) } } catch (_: RpcException) { emptyList() }
-        val nz = fees.filter { it > 0 }.sorted()
-        val p75 = if (nz.isEmpty()) 0L else nz[minOf(nz.size * 3 / 4, nz.size - 1)]
-        return p75.coerceIn(PRICE_FLOOR, PRICE_CAP)
+    fun priorityPrice(writable: List<SolanaPublicKey>): Long = FeePolicy.unitPrice(FeeTier.FAST, recentFees(writable))
+
+    /** Fee choice applied to traditional transactions (Send, tokens, stake). Never used by Envio Relâmpago. */
+    @Volatile var feePreference: FeePreference = FeePreference.DEFAULT
+
+    private fun recentFees(writable: List<SolanaPublicKey>): List<Long> =
+        try { net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) } } catch (_: RpcException) { emptyList() }
+
+    /**
+     * Budget with [unitLimit] for [pref]: the tier's unit price, clamped so the total fee never exceeds the user's
+     * ceiling nor [MAX_OWN_PRIORITY]. [FeeTier.MINIMUM] pays the protocol base fee only.
+     */
+    fun budgetFor(unitLimit: Long, writable: List<SolanaPublicKey>, pref: FeePreference = feePreference): ComputeBudget {
+        val fees = if (pref.tier == FeeTier.MINIMUM) emptyList() else recentFees(writable)
+        return FeePolicy.budget(unitLimit, fees, pref)
     }
 
-    /** Budget with [unitLimit] and the current price, clamped so the priority fee never exceeds [MAX_OWN_PRIORITY]. */
-    fun budgetFor(unitLimit: Long, writable: List<SolanaPublicKey>): ComputeBudget {
-        val price = priorityPrice(writable)
-        val maxPrice = MAX_OWN_PRIORITY * 1_000_000 / unitLimit
-        return ComputeBudget(unitLimit, minOf(price, maxPrice))
+    /** Budgets for every tier from one fee snapshot, so the selector shows consistent numbers. */
+    fun budgetsForAll(unitLimit: Long, writable: List<SolanaPublicKey>, maxTotalLamports: Long? = feePreference.maxTotalLamports): Map<FeeTier, ComputeBudget> {
+        val fees = recentFees(writable)
+        return FeeTier.entries.associateWith { FeePolicy.budget(unitLimit, fees, FeePreference(it, maxTotalLamports)) }
     }
 
     /**
@@ -217,8 +231,11 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         const val MAX_LIGHTNING_PRIORITY = 5_000_000L
         /** Limit used when the probe simulation does not report consumed units. */
         const val DEFAULT_UNITS = 200_000L
-        /** Fixed limit for a plain SOL transfer (system transfer + 2 compute-budget instructions ≈ 450 CU). */
-        const val SOL_TRANSFER_UNITS = 1_500L
+        /**
+         * Fixed limit for a plain SOL transfer. Measured on Mainnet: system transfer 150 CU + SetComputeUnitLimit
+         * 150 CU + SetComputeUnitPrice 150 CU = 450 CU; 150 CU of headroom.
+         */
+        const val SOL_TRANSFER_UNITS = 600L
         /** Maximum plausible getLatestBlockhash validity window in blocks (E-57 / V-06 LVBI, red team 5.6.0).
          *  Real Mainnet windows are ~150 blocks; anything this far beyond the current height is a hostile or
          *  defective answer and is clamped for storage — relay then follows the blockhash itself. */
@@ -254,8 +271,7 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
             val m = LegacyMessage.compile(intent.wallet, bh, probe)
             net.withFallback { it.simulate(WireTransaction.unsigned(m), listOf(intent.wallet)) }.unitsConsumed
         } catch (_: RpcException) { null } catch (_: IllegalArgumentException) { null }
-        val limit = ((units ?: DEFAULT_UNITS) * 6 / 5 + 1_000).coerceIn(1_000, com.lockwallet.core.solana.tx.FeeMath.MAX_UNITS)
-        return budgetFor(limit, writable)
+        return budgetFor(FeePolicy.tightLimit(units), writable, intent.feeCapLamports?.let { feePreference.copy(maxTotalLamports = minOf(it, feePreference.maxTotalLamports ?: it)) } ?: feePreference)
     }
 
     fun prepare(intent: TxIntent): PreparedTx {
@@ -276,6 +292,11 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         if (pendingFor(intent.wallet) != null) blockers += PrepBlocker.BUSY
         if (msg.size + 1 + 64 > LegacyMessage.MAX_TX_SIZE) blockers += PrepBlocker.TOO_LARGE
         if (!analysis.signable) blockers += PrepBlocker.ANALYZER
+        // The user's fee ceiling is checked against the bound computed from the exact bytes to be signed, so no RPC
+        // answer (prioritization quotes, getFeeForMessage) can push the real cost past what was accepted.
+        val cap = intent.feeCapLamports
+        val boundFee = analysis.maxFeeLamports
+        if (cap != null && (boundFee == null || boundFee > cap)) blockers += PrepBlocker.FEE_OVER_CAP
         if (blockers.isNotEmpty()) return PreparedTx(intent, cluster, analysis, null, null, lvbh, blockers, TransactionStateMachine.transition(st, CANCELLED))
         val fee = shownFee(analysis.maxFeeLamports, try { net.withFallback { it.getFeeForMessage(msg) } } catch (_: RpcException) { null })
         if (fee == null) blockers += PrepBlocker.FEE_UNAVAILABLE
@@ -581,4 +602,8 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
 
 /** Same intent with the Mainnet compute budget attached (fixed [budget], or measured when null). */
 fun TxIntent.withAutoBudget(budget: ComputeBudget? = this.budget) =
-    TxIntent(kind, wallet, summary, counterparty, amountUnits, decimals, mint, instructions, context, autoBudget = true, budget = budget)
+    TxIntent(kind, wallet, summary, counterparty, amountUnits, decimals, mint, instructions, context, autoBudget = true, budget = budget, feeCapLamports = feeCapLamports)
+
+/** Same intent with a user fee ceiling (null keeps it uncapped). */
+fun TxIntent.withCap(cap: Long?) =
+    TxIntent(kind, wallet, summary, counterparty, amountUnits, decimals, mint, instructions, context, autoBudget, budget, feeCapLamports = cap)

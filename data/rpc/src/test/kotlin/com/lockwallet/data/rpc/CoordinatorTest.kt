@@ -110,8 +110,8 @@ class CoordinatorTest {
         val p = co.prepare(TxIntent(TxKind.SEND_SOL, payer, "x", bob.toBase58(), 1000, 9, null, listOf(SystemIx.transfer(payer, bob, 1000)), autoBudget = true))
         assertTrue(p.blockers.toString(), p.signable)
         val b = com.lockwallet.core.solana.tx.FeeMath.budget(p.analysis.message!!)!!
-        assertEquals(150L * 6 / 5 + 1_000, b.unitLimit)       // probe reported 150 CU
-        assertEquals(90_000L, b.microLamportsPerUnit)          // p75 of non-zero
+        assertEquals(TxCoordinator.SOL_TRANSFER_UNITS, b.unitLimit) // probe reported 150 CU: 150 + 15 + 300, floored at 600
+        assertEquals(80_000L, b.microLamportsPerUnit)          // Standard tier: median of non-zero
         assertEquals(2, f.count("simulateTransaction"))        // probe + final, both before any signature
         // Fee market empty/unavailable: floor price; absurd market: capped.
         f.on(FakeRpc.A, "getRecentPrioritizationFees") { "[]" }

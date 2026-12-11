@@ -43,10 +43,10 @@ class LightningFeeIsolationTest {
     }
 
     @Test fun multipliers2xTo5xScalePriorityPriceWithoutAlteringBaseFeeOrTraditionalBudget() {
-        val units = TxCoordinator.SOL_TRANSFER_UNITS // 1,500 CU
+        val units = TxCoordinator.SOL_TRANSFER_UNITS // 600 CU
         val traditionalBefore = co.budgetFor(units, listOf(payer, dest))
-        // Non-zero sorted fees = [100k, 200k, 300k, 400k]; idx = min(4*3/4, 3) = 3 -> 400,000 micro-lamports/CU.
-        assertEquals(400_000L, traditionalBefore.microLamportsPerUnit)
+        // Default tier Standard = median of non-zero fees [100k, 200k, 300k, 400k] -> idx 2 -> 300,000 micro-lamports/CU.
+        assertEquals(300_000L, traditionalBefore.microLamportsPerUnit)
         assertEquals(FeeMath.LAMPORTS_PER_SIGNATURE + traditionalBefore.priorityLamports, traditionalBefore.totalFeeLamports)
 
         val l2 = co.lightningBudgetFor(units, listOf(payer, dest), LightningMultiplier.X2)
@@ -82,7 +82,7 @@ class LightningFeeIsolationTest {
 
         val tradPrice = tradTx.analysis.ops.filterIsInstance<Op.ComputeUnitPrice>().single().microLamports
         val lightPrice = lightTx.analysis.ops.filterIsInstance<Op.ComputeUnitPrice>().single().microLamports
-        assertEquals(400_000L, tradPrice)
+        assertEquals(300_000L, tradPrice) // Standard tier (median)
         assertEquals(2_000_000L, lightPrice)
         assertTrue(tradTx.signable && lightTx.signable)
     }
