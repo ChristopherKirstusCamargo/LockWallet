@@ -119,13 +119,13 @@ The signing certificate SHA-256 must be exactly:
 1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a
 ```
 
-The app pins the same value. Latest signed release **LockWallet 5.XIV** (`v5.XIV`, `versionCode` 35), APK SHA-256:
+The app pins the same value. Latest signed release **LockWallet 5.XV** (`v5.XV`, `versionCode` 36), APK SHA-256:
 
 ```text
-e32e007dc6752e6f0bcd6ef036e66df7fa556358f15895ff52c4028da5ef5ae5
+40d4cef578eae5f9be5ac4b0060119aebf99a342f28ec56a7e14a65760abe45d
 ```
 
-**LockWallet 5.XV** (`versionCode` 36) is on `main`; its signed APK and SHA-256 will be published with the `v5.XV` release once it is built with the offline release key. Until then, no 5.XV hash is published here.
+The previous signed release, **LockWallet 5.XIV** (`v5.XIV`, `versionCode` 35), has APK SHA-256 `e32e007dc6752e6f0bcd6ef036e66df7fa556358f15895ff52c4028da5ef5ae5`.
 
 The signing key is kept offline and is never part of the repository, CI or GitHub secrets. To compare a signed APK with the unsigned artifact produced by public CI, follow section 3 of [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 

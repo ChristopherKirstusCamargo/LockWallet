@@ -4,7 +4,7 @@ Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no forma
 
 ## [5.XV] — 2026-12-11 — recuperação segura em nuvem, design e animações (versionCode 36)
 
-> Nome da versão: **LockWallet 5.XV** (`versionName` `5.XV`; XV = 15). Por várias versões a Lock Wallet anunciou com orgulho "zero backup em nuvem". Continua valendo para quem quiser: sem conectar um provedor, nada sai do aparelho. A novidade é que, para quem preferir não depender só de uma folha de papel, agora existe uma cópia cifrada opcional. Não houve auditoria externa; a revisão adversarial foi interna. O APK assinado da 5.XV será publicado depois do build com a chave de release offline.
+> Nome da versão: **LockWallet 5.XV** (`versionName` `5.XV`; XV = 15). Por várias versões a Lock Wallet anunciou com orgulho "zero backup em nuvem". Continua valendo para quem quiser: sem conectar um provedor, nada sai do aparelho. A novidade é que, para quem preferir não depender só de uma folha de papel, agora existe uma cópia cifrada opcional. Não houve auditoria externa; a revisão adversarial foi interna. O APK assinado foi construído com a chave de release offline e publicado na release `v5.XV`; SHA-256 do `LockWallet.apk`: `40d4cef578eae5f9be5ac4b0060119aebf99a342f28ec56a7e14a65760abe45d`; SHA-256 do certificado de assinatura: `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a`.
 
 ### Backup criptografado em nuvem (opcional, desligado por padrão)
 - **Novo módulo `:data:backup`** (JVM puro, sem dependências externas): transporte isolado com `HttpURLConnection`, só HTTPS, allowlist de hosts, sem redirecionamentos automáticos, corpos limitados, limite de 174 B por pacote, retry com backoff e limitador local de taxa, e erros que nunca ecoam o corpo do servidor ou o token.
@@ -27,7 +27,7 @@ Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no forma
 - ADR 0026, modelo de ameaças (T-96 a T-105), `SECURITY.md`, READMEs e guia de configuração gratuita do OAuth.
 
 ### Pendente
-- Login nativo do Google Drive, registro dos IDs de cliente do OneDrive e do GitHub, testes ponta a ponta em aparelho físico contra os provedores reais e o APK assinado da 5.XV.
+- Login nativo do Google Drive, registro dos IDs de cliente do OneDrive e do GitHub, testes ponta a ponta em aparelho físico contra os provedores reais.
 
 ## [5.XIV] — 2026-12-11 — endurecimento de segurança (versionCode 35)
 
