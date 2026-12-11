@@ -412,7 +412,7 @@ object AppUpdater {
                     try {
                         fetchLatestRelease()
                     } catch (e: Exception) {
-                        phase = Phase.Failed(e.message ?: "Falha ao consultar Release oficial.")
+                        phase = Phase.Failed(e.message ?: com.lockwallet.app.ui.UP.QUERY_FAILED)
                         return@launch
                     }
                 }
@@ -539,11 +539,11 @@ object AppUpdater {
     fun parseReleaseJson(jsonText: String): ReleaseInfo {
         val root = JSONObject(jsonText)
         val tag = root.optString("tag_name").trim()
-        require(tag.isNotEmpty()) { "Release sem tag válida." }
+        require(tag.isNotEmpty()) { com.lockwallet.app.ui.UP.NO_TAG }
         // LW2-06: a tag outside the canonical version format is never offered as an update.
-        require(tag.startsWith("v") && isNewerTag(tag, tag.removePrefix("v")) == false) { "Release sem tag válida." }
+        require(tag.startsWith("v") && isNewerTag(tag, tag.removePrefix("v")) == false) { com.lockwallet.app.ui.UP.NO_TAG }
         val assets = root.optJSONArray("assets")
-            ?: throw IllegalArgumentException("Release sem artefatos.")
+            ?: throw IllegalArgumentException(com.lockwallet.app.ui.UP.NO_ASSETS)
         var apkUrl: String? = null
         var shaUrl: String? = null
         for (i in 0 until assets.length()) {
@@ -551,13 +551,13 @@ object AppUpdater {
             val name = a.optString("name")
             val url = a.optString("browser_download_url")
             // LW2-06: a duplicated official asset name is ambiguous; refuse the release instead of "last one wins".
-            if (name == APK_ASSET_NAME) { require(apkUrl == null) { "Release com APK duplicado." }; apkUrl = url }
-            if (name == SHA256_ASSET_NAME) { require(shaUrl == null) { "Release com .sha256 duplicado." }; shaUrl = url }
+            if (name == APK_ASSET_NAME) { require(apkUrl == null) { com.lockwallet.app.ui.UP.DUP_APK }; apkUrl = url }
+            if (name == SHA256_ASSET_NAME) { require(shaUrl == null) { com.lockwallet.app.ui.UP.DUP_SHA }; shaUrl = url }
         }
         val validApk = apkUrl?.takeIf { validateUpdateUrl(it) != null && isOfficialAssetUrl(it, tag, APK_ASSET_NAME) }
-            ?: throw IllegalArgumentException("APK oficial ausente ou com URL inválida na Release.")
+            ?: throw IllegalArgumentException(com.lockwallet.app.ui.UP.APK_MISSING)
         val validSha = shaUrl?.takeIf { validateUpdateUrl(it) != null && isOfficialAssetUrl(it, tag, SHA256_ASSET_NAME) }
-            ?: throw IllegalArgumentException("Arquivo .sha256 oficial ausente ou com URL inválida na Release.")
+            ?: throw IllegalArgumentException(com.lockwallet.app.ui.UP.SHA_MISSING)
         val body = root.optString("body", "").take(1000)
         return ReleaseInfo(tag, validApk, validSha, null, body)
     }
@@ -605,37 +605,37 @@ object AppUpdater {
         pinnedOfficialCertSha256Hex: String? = null,
     ): VerifyResult {
         if (!apkFile.isFile || apkFile.length() <= 0L || apkFile.length() > MAX_APK_BYTES) {
-            return VerifyResult.Rejected("Arquivo APK inválido ou fora do limite de tamanho.")
+            return VerifyResult.Rejected(com.lockwallet.app.ui.UP.BAD_APK_FILE)
         }
         val expectedDigest = hexToBytes(expectedSha256Hex)
-            ?: return VerifyResult.Rejected("Digest SHA-256 esperado inválido.")
+            ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.BAD_DIGEST)
         val installedCertBytes = hexToBytes(installedCertSha256Hex)
-            ?: return VerifyResult.Rejected("Certificado instalado indisponível para verificação.")
+            ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.NO_INSTALLED_CERT)
         val officialCertBytes = pinnedOfficialCertSha256Hex?.let { hex ->
-            hexToBytes(hex) ?: return VerifyResult.Rejected("Certificado oficial fixado inválido.")
+            hexToBytes(hex) ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.BAD_PINNED_CERT)
         }
 
         val actualDigest = sha256File(apkFile)
         if (!MessageDigest.isEqual(actualDigest, expectedDigest)) {
-            return VerifyResult.Rejected("SHA-256 do APK baixado não confere com a publicação oficial.")
+            return VerifyResult.Rejected(com.lockwallet.app.ui.UP.SHA_MISMATCH)
         }
 
         val info = inspector.inspect(apkFile)
-            ?: return VerifyResult.Rejected("Não foi possível inspecionar o certificado e o manifesto do APK.")
+            ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.CANT_INSPECT)
         if (info.packageName != installedPackageName) {
             return VerifyResult.Rejected("Identificador de pacote divergente (${info.packageName}).")
         }
         if (info.longVersionCode <= installedVersionCode) {
-            return VerifyResult.Rejected("A versão publicada (${info.longVersionCode}) não é mais nova que a instalada ($installedVersionCode).")
+            return VerifyResult.Rejected(com.lockwallet.app.ui.UP.notNewer(info.longVersionCode, installedVersionCode.toLong()))
         }
         val archiveCertBytes = hexToBytes(info.signingCertSha256Hex)
-            ?: return VerifyResult.Rejected("Certificado do APK baixado inválido.")
+            ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.BAD_APK_CERT)
         if (!MessageDigest.isEqual(archiveCertBytes, installedCertBytes)) {
-            return VerifyResult.Rejected("Assinatura digital divergente! O certificado do APK não corresponde à chave desta instalação.")
+            return VerifyResult.Rejected(com.lockwallet.app.ui.UP.SIG_MISMATCH)
         }
         // UPD-SIG: pin against compile-time official certificate so TOFU sideloading cannot poison future updates.
         if (officialCertBytes != null && !MessageDigest.isEqual(archiveCertBytes, officialCertBytes)) {
-            return VerifyResult.Rejected("Certificado do APK não corresponde à chave oficial compilada no Lock Wallet.")
+            return VerifyResult.Rejected(com.lockwallet.app.ui.UP.NOT_OFFICIAL_KEY)
         }
         return VerifyResult.Verified(bytesToHex(actualDigest), info)
     }
@@ -674,7 +674,7 @@ object AppUpdater {
         val info = parseReleaseJson(json)
         val shaText = downloadText(info.sha256Url, MAX_SHA_BYTES, accept = "application/octet-stream")
         val digest = parseSha256File(shaText)
-            ?: throw IOException("Formato inválido em ${SHA256_ASSET_NAME}.")
+            ?: throw IOException(com.lockwallet.app.ui.UP.badFormat(SHA256_ASSET_NAME))
         return info.copy(expectedSha256Hex = digest)
     }
 
@@ -692,11 +692,11 @@ object AppUpdater {
         val appCtx = context.applicationContext ?: context
         latestInstallStatus = null
         val installed = installedArchiveInfo(appCtx)
-            ?: return VerifyResult.Rejected("Não foi possível ler o certificado da instalação atual.")
+            ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.CANT_READ_CERT)
         val expectedSha = release.expectedSha256Hex
             ?: return VerifyResult.Rejected("SHA-256 esperado ausente.")
         val expectedDigest = hexToBytes(expectedSha)
-            ?: return VerifyResult.Rejected("Digest SHA-256 esperado inválido.")
+            ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.BAD_DIGEST)
         val tmpDir = File(appCtx.cacheDir, "updates").apply {
             mkdirs()
             listFiles()?.forEach { stale -> runCatching { stale.delete() } }
@@ -764,7 +764,7 @@ object AppUpdater {
                             if (n < 0) break
                             written += n
                             if (written > expectedLength) {
-                                throw IOException("Tamanho do APK alterado durante a gravação da sessão.")
+                                throw IOException(com.lockwallet.app.ui.UP.SIZE_CHANGED)
                             }
                             md.update(buf, 0, n)
                             out.write(buf, 0, n)
@@ -773,7 +773,7 @@ object AppUpdater {
                     }
                 }
                 if (written != expectedLength || !MessageDigest.isEqual(md.digest(), expectedDigest)) {
-                    throw IOException("Integridade SHA-256 falhou ao gravar a sessão de instalação.")
+                    throw IOException(com.lockwallet.app.ui.UP.INTEGRITY_FAILED)
                 }
                 pruneExpiredSessions()
                 activeSessions[sessionId] = ActiveSession(
@@ -805,7 +805,7 @@ object AppUpdater {
         var currentUrl = rawUrl
         repeat(MAX_REDIRECTS + 1) {
             val uri = validateUpdateUrl(currentUrl)
-                ?: throw IOException("Host ou esquema não autorizado para atualização.")
+                ?: throw IOException(com.lockwallet.app.ui.UP.HOST_DENIED)
             val conn = (URL(uri.toASCIIString()).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -818,16 +818,16 @@ object AppUpdater {
             if (code in 300..399) {
                 val loc = conn.getHeaderField("Location")
                 conn.disconnect()
-                if (loc.isNullOrBlank()) throw IOException("Redirecionamento inválido.")
+                if (loc.isNullOrBlank()) throw IOException(com.lockwallet.app.ui.UP.BAD_REDIRECT)
                 currentUrl = uri.resolve(loc).toASCIIString()
             } else if (code in 200..299) {
                 return conn
             } else {
                 conn.disconnect()
-                throw IOException("Falha HTTP $code ao consultar atualização.")
+                throw IOException(com.lockwallet.app.ui.UP.httpFail(code))
             }
         }
-        throw IOException("Excesso de redirecionamentos.")
+        throw IOException(com.lockwallet.app.ui.UP.TOO_MANY_REDIRECTS)
     }
 
     private fun downloadText(rawUrl: String, maxBytes: Int, accept: String): String {
@@ -839,7 +839,7 @@ object AppUpdater {
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    if (out.size() + n > maxBytes) throw IOException("Resposta excede o limite permitido.")
+                    if (out.size() + n > maxBytes) throw IOException(com.lockwallet.app.ui.UP.RESPONSE_TOO_BIG)
                     out.write(buf, 0, n)
                 }
             }
@@ -858,7 +858,7 @@ object AppUpdater {
         val conn = openPinnedConnection(rawUrl, "application/octet-stream")
         try {
             val len = conn.contentLengthLong
-            if (len > maxBytes) throw IOException("APK excede o tamanho máximo.")
+            if (len > maxBytes) throw IOException(com.lockwallet.app.ui.UP.APK_TOO_BIG)
             val totalExpected = if (len > 0L) len else 0L
             var total = 0L
             var lastReported = 0L
@@ -870,7 +870,7 @@ object AppUpdater {
                         val n = input.read(buf)
                         if (n < 0) break
                         total += n
-                        if (total > maxBytes) throw IOException("APK excede o tamanho máximo.")
+                        if (total > maxBytes) throw IOException(com.lockwallet.app.ui.UP.APK_TOO_BIG)
                         out.write(buf, 0, n)
                         if (onProgress != null && (total - lastReported >= 65_536L || total == totalExpected)) {
                             lastReported = total

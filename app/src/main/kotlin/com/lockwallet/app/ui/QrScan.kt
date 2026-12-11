@@ -106,7 +106,7 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
         }
       }
         Body(S.QR_HINT)
-        Secondary("Fechar câmera", icon = Ic.CLOSE) { onClose() }
+        Secondary(OS.CLOSE_CAMERA, icon = Ic.CLOSE) { onClose() }
     }
     DisposableEffect(Unit) {
         onDispose {

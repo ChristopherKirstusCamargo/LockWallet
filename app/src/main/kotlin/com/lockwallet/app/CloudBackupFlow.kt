@@ -206,6 +206,10 @@ class CloudBackupFlow(
             if (autoDetect) c.onCloudAutoDetected(listed)
         } catch (e: CloudBackupException) {
             if (started == epoch) fail(errorMessage(e.error))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (started == epoch) fail(CS.FAILED)
         }
     }
 

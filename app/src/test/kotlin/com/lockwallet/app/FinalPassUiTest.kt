@@ -110,7 +110,7 @@ class FinalPassUiTest {
         rule.runOnUiThread { c.tab = Tab.SETTINGS }; rule.mainClock.advanceTimeBy(1_000)
         // Main list: profile card + six categories (icon, title, chevron) and nothing else.
         rule.onNodeWithTag("profile-card").assertExists()
-        val titles = listOf("Segurança", "Moeda", "Privacidade", "Carteiras", "Aparência", "Sobre")
+        val titles = listOf("Segurança", "Moeda", "Privacidade", "Carteiras", "Aparência e idioma", "Sobre")
         for (t in titles) rule.onNodeWithText(t).assertExists()
         for (t in listOf("Tema", "Cotação ao vivo", "PIN do cofre", "Bloquear agora", "Contatos", "Limite diário", "Servidor da rede",
             "Animações", "Vibração", "Ajuda", "Ocultar saldo", "Exibir saldo em", "Ver frase de recuperação")) rule.onNodeWithText(t).assertDoesNotExist()

@@ -56,10 +56,10 @@ fun TokenRows(c: AppController) {
     visible.forEach { h ->
         val name = c.chain.tokenName(h)
         val sub = when {
-            !h.verdict.allowed -> "bloqueado pela política"
-            h.state.frozen -> "congelado"
-            h.symbol != null || h.name != null -> "nome não verificado"
-            else -> "sem nome"
+            !h.verdict.allowed -> TK.BLOCKED
+            h.state.frozen -> TK.FROZEN
+            h.symbol != null || h.name != null -> TK.UNVERIFIED
+            else -> TK.NO_NAME
         }
         AssetRow(logo = { TokenAvatar(name, modifier = Modifier.shared("logo-${h.account.toBase58()}")) }, name = name,
             sub = if (c.hideBalance) "••••" else "${shownAmountOf(h)} · $sub", right = "", change = null, tag = "token-${h.account.toBase58().take(8)}") {
@@ -68,10 +68,10 @@ fun TokenRows(c: AppController) {
     }
     val nHidden = all.count { it.state.mint.toBase58() in c.chain.hidden }
     if (nHidden > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextAction(if (showHidden) "Esconder ocultos" else "Mostrar ocultos ($nHidden)", color = C.dim) { showHidden = !showHidden }
+        TextAction(if (showHidden) TK.HIDE_HIDDEN else TK.showHidden(nHidden), color = C.dim) { showHidden = !showHidden }
         HelpIcon(Help.HIDDEN_TOKENS, 16.dp)
     }
-    if (st is Loadable.Failed) Text("Sem conexão", color = C.dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    if (st is Loadable.Failed) Text(TK.OFFLINE, color = C.dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
 }
 
 @Composable
@@ -81,8 +81,8 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
         if (h != null) {
             ErrorText(c.error)
             if (c.busy) Busy() else {
-                if (h.sendable) Primary("Enviar", icon = Ic.SEND, tag = "token-send") { c.error = null; c.go(Screen.Send(account)) }
-                if (h.closable && (h.state.amount == 0L || h.state.isNative)) Secondary("Fechar conta e recuperar depósito") { c.chain.reviewClose(account) }
+                if (h.sendable) Primary(SS.SEND, icon = Ic.SEND, tag = "token-send") { c.error = null; c.go(Screen.Send(account)) }
+                if (h.closable && (h.state.amount == 0L || h.state.isNative)) Secondary(TK.CLOSE_RECOVER) { c.chain.reviewClose(account) }
             }
         }
     }) {
@@ -102,46 +102,46 @@ fun TokenScreen(c: AppController, p: Platform, account: String) {
                 Modifier.fillMaxWidth(), maxSize = 40.sp, minSize = 9.sp, weight = FontWeight.Bold, align = TextAlign.Center)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val line = when {
-                    unnamed -> "Token sem nome"
+                    unnamed -> TK.UNNAMED_TOKEN
                     h.name != null && h.name != h.symbol -> h.name!!
-                    else -> "Nome não verificado"
+                    else -> TK.UNVERIFIED_NAME
                 }
                 Text(line, color = C.dim, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 if (!unnamed) HelpIcon(Help.UNVERIFIED_NAME, 16.dp)
             }
         }
-        Group("Segurança do token", Help.TOKEN_POLICY) {
-            if (h.verdict.allowed) ListRow("Aprovado pela política", Ic.CHECK, "Sem recursos arriscados", chevron = false)
+        Group(TK.SECURITY, Help.TOKEN_POLICY) {
+            if (h.verdict.allowed) ListRow(TK.APPROVED, Ic.CHECK, TK.NO_RISK, chevron = false)
             else h.verdict.reasons.forEach { ListRow(it, Ic.X_CIRCLE, chevron = false) }
-            if (h.mint?.freezeAuthority != null) { Divider(); ListRow("Emissor pode congelar", Ic.WARN, help = Help.FREEZE, chevron = false) }
-            if (h.mint?.mintAuthority != null) { Divider(); ListRow("Emissor pode criar mais", Ic.WARN, help = Help.MINT_AUTH, chevron = false) }
+            if (h.mint?.freezeAuthority != null) { Divider(); ListRow(TK.CAN_FREEZE, Ic.WARN, help = Help.FREEZE, chevron = false) }
+            if (h.mint?.mintAuthority != null) { Divider(); ListRow(TK.CAN_MINT, Ic.WARN, help = Help.MINT_AUTH, chevron = false) }
             if (h.state.delegate != null) {
                 Divider()
                 val delAmt = h.mint?.let { Compact.units(h.state.delegatedAmount, it.decimals, Compact.enabled) } ?: h.state.delegatedAmount.toString()
                 ListRow(
-                    "Há um delegado",
+                    TK.HAS_DELEGATE,
                     Ic.WARN,
-                    if (c.hideBalance) "Pode mover até ••••" else "Pode mover até $delAmt",
+                    if (c.hideBalance) TK.CAN_MOVE_HIDDEN else TK.canMove(delAmt),
                     help = Help.DELEGATE,
                     chevron = false,
                 )
             }
-            if (h.state.frozen) { Divider(); ListRow("Sua conta está congelada", Ic.LOCK, help = Help.FREEZE, chevron = false) }
-            if (h.state.isNative) { Divider(); ListRow("SOL embrulhado", Ic.COIN, "Fechar a conta devolve o SOL", chevron = false) }
+            if (h.state.frozen) { Divider(); ListRow(TK.ACCOUNT_FROZEN, Ic.LOCK, help = Help.FREEZE, chevron = false) }
+            if (h.state.isNative) { Divider(); ListRow(TK.WRAPPED_SOL, Ic.COIN, TK.CLOSE_RETURNS, chevron = false) }
         }
-        Group("Detalhes") {
-            ListRow("Endereço do token", Ic.LINK, shortAddress(mint), chevron = false,
+        Group(TK.DETAILS) {
+            ListRow(TK.TOKEN_ADDRESS, Ic.LINK, shortAddress(mint), chevron = false,
                 trailing = { Icon(Ic.COPY, C.dim, 18.dp) }) { p.copyAddress(mint) }
             Divider()
-            ListRow("Padrão", Ic.CHIP, TxText.program(h.program) + " · ${h.mint?.decimals ?: "?"} casas decimais", chevron = false)
+            ListRow(TK.STANDARD, Ic.CHIP, TxText.program(h.program) + TK.decimals(h.mint?.decimals?.toString() ?: "?"), chevron = false)
             Divider()
             val hid = mint in c.chain.hidden
-            QuietToggleRow("Ocultar da lista", hid, Ic.EYE_OFF, help = Help.HIDDEN_TOKENS) { c.chain.setHidden(mint, it) }
-            c.chain.config.cluster.explorerAddress(mint)?.let { url -> Divider(); ListRow("Ver no explorador", Ic.GLOBE, help = Help.EXPLORER) { p.openUrl(url) } }
+            QuietToggleRow(TK.HIDE_FROM_LIST, hid, Ic.EYE_OFF, help = Help.HIDDEN_TOKENS) { c.chain.setHidden(mint, it) }
+            c.chain.config.cluster.explorerAddress(mint)?.let { url -> Divider(); ListRow(SS.VIEW_EXPLORER, Ic.GLOBE, help = Help.EXPLORER) { p.openUrl(url) } }
         }
         if (h.closable && (h.state.amount == 0L || h.state.isNative)) Row(verticalAlignment = Alignment.CenterVertically) {
-            Body(if (h.state.amount == 0L) "Conta vazia" else "Fechar conta desembrulha o SOL")
+            Body(if (h.state.amount == 0L) TK.EMPTY_ACCOUNT else TK.CLOSE_UNWRAPS)
             HelpIcon(Help.CLOSE_TOKEN, 16.dp)
         }
     }
@@ -159,7 +159,7 @@ fun SendToken(c: AppController, p: Platform, account: String) {
     val warning = when {
         amount.isBlank() -> null
         com.lockwallet.app.UserAmount.ambiguous(amount) -> S.AMBIGUOUS_AMOUNT
-        h != null && parsedUnits != null && parsedUnits > h.state.amount -> "Acima do saldo disponível."
+        h != null && parsedUnits != null && parsedUnits > h.state.amount -> SS.OVER_BALANCE
         else -> null
     }
     val quickActions: List<Pair<String, () -> Unit>> = if (h != null && mintDecimals != null && h.state.amount >= 4L && !c.hideBalance) {
@@ -169,13 +169,13 @@ fun SendToken(c: AppController, p: Platform, account: String) {
             "75%" to { amount = Fmt.units(Amounts.percentFloor(h.state.amount, 75), mintDecimals) },
         )
     } else emptyList()
-    Screen("Enviar $name", onBack = { c.go(Screen.Token(account)) }, imeAware = true, bottom = {
+    Screen(TK.send(name), onBack = { c.go(Screen.Token(account)) }, imeAware = true, bottom = {
         ErrorText(c.error)
-        if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewToken(account, to, amount) }
+        if (c.busy) Busy(SS.PREPARING) else Primary(SS.REVIEW, enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewToken(account, to, amount) }
     }) {
         if (h == null || h.mint == null) { Body(S.TOKEN_GONE); return@Screen }
         c.chain.wallet()?.let { w ->
-            FromCard(w.name, w.id, name, if (c.hideBalance) "•••• disponíveis" else "${shownAmountOf(h)} disponíveis") {
+            FromCard(w.name, w.id, name, if (c.hideBalance) SS.HIDDEN_AVAILABLE else SS.available(shownAmountOf(h))) {
                 TokenAvatar(name, 42.dp, Modifier.shared("logo-$account"))
             }
         }
@@ -188,9 +188,9 @@ fun SendToken(c: AppController, p: Platform, account: String) {
             quickActions = quickActions,
             onMax = { amount = amountOf(h) },
         )
-        AddressField(to, { to = it; if (c.error != null) c.error = null }, "token-to", c, p, "Carteira de destino") { scanning = true }
+        AddressField(to, { to = it; if (c.error != null) c.error = null }, "token-to", c, p, TK.DEST_WALLET) { scanning = true }
         if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
         PrivacyDisclosureCard()
-        Row(verticalAlignment = Alignment.CenterVertically) { Body("Conta de token", modifier = Modifier.weight(1f)); HelpIcon(Help.ATA, 16.dp) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Body(TK.TOKEN_ACCOUNT, modifier = Modifier.weight(1f)); HelpIcon(Help.ATA, 16.dp) }
     }
 }

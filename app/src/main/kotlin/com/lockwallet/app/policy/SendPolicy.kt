@@ -66,10 +66,10 @@ class SendPolicy(private val store: Store) {
         kind: ContactKind = ContactKind.PUBLIC,
     ): Contact {
         val clean = sanitizeLabel(name, MAX_NAME)
-        require(clean.isNotEmpty()) { "Informe um nome para o contato." }
+        require(clean.isNotEmpty()) { com.lockwallet.app.ui.PL.NEED_CONTACT_NAME }
         val list = contacts()
-        require(list.none { it.address == address }) { "Este endereço já está nos contatos." }
-        require(list.size < MAX_CONTACTS) { "Limite de $MAX_CONTACTS contatos atingido." }
+        require(list.none { it.address == address }) { com.lockwallet.app.ui.PL.CONTACT_EXISTS }
+        require(list.size < MAX_CONTACTS) { com.lockwallet.app.ui.PL.contactLimit(MAX_CONTACTS) }
         val c = Contact(address, clean, nowMs, kind)
         save(list + c)
         return c
@@ -77,7 +77,7 @@ class SendPolicy(private val store: Store) {
 
     fun renameContact(address: String, name: String, nowMs: Long = 0L) {
         val clean = sanitizeLabel(name, MAX_NAME)
-        require(clean.isNotEmpty()) { "Informe um nome para o contato." }
+        require(clean.isNotEmpty()) { com.lockwallet.app.ui.PL.NEED_CONTACT_NAME }
         // V-02 CTSW: a rename re-arms the 24 h "fresh contact" window ([nowMs] is the verified network time;
         // callers without a clock keep the previous value, which can only be more conservative).
         save(contacts().map { if (it.address == address) it.copy(name = clean, editedAtMs = if (nowMs > 0L) nowMs else it.editedAtMs) else it })
@@ -279,10 +279,10 @@ class SendPolicy(private val store: Store) {
         if (allowlistOnly && destination !in ownAddresses) {
             val c = contacts().firstOrNull { it.address == destination && it.kind == ContactKind.PUBLIC }
                 ?: return Verdict.Blocked(
-                    "Modo somente contatos ativo: adicione este endereço aos contatos. Ele poderá receber 24 h depois de adicionado."
+                    com.lockwallet.app.ui.PL.CONTACTS_ONLY_ADD
                 )
             if (c.addedAtMs > nowMs || nowMs - c.addedAtMs < COOLDOWN_MS) return Verdict.Blocked(
-                "Contato adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado."
+                com.lockwallet.app.ui.PL.CONTACT_TOO_NEW
             )
         }
         return checkDailyLimit(lamports, nowMs)
@@ -303,10 +303,10 @@ class SendPolicy(private val store: Store) {
         if (allowlistOnly && canonicalShielded !in ownShieldedAddresses) {
             val c = contacts().firstOrNull { it.address == canonicalShielded && it.kind == ContactKind.SHIELDED }
                 ?: return Verdict.Blocked(
-                    "Modo somente contatos ativo: adicione o endereço confidencial completo (97 bytes) aos contatos. Ele poderá receber 24 h depois de adicionado."
+                    com.lockwallet.app.ui.PL.CONF_CONTACTS_ONLY_ADD
                 )
             if (c.addedAtMs > nowMs || nowMs - c.addedAtMs < COOLDOWN_MS) return Verdict.Blocked(
-                "Contato confidencial adicionado há menos de 24 h. Com o modo somente contatos ativo, ele fica disponível 24 h após ser adicionado."
+                com.lockwallet.app.ui.PL.CONF_CONTACT_TOO_NEW
             )
         }
         return checkDailyLimit(lamports, nowMs)

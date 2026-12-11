@@ -190,7 +190,7 @@ open class MainActivity : FragmentActivity() {
                 copyAddress = { addr ->
                     // Public address only (never a secret: the phrase/keys have no copy action anywhere).
                     val cm = getSystemService(ClipboardManager::class.java)
-                    cm?.setPrimaryClip(ClipData.newPlainText("Endereço Solana", addr))
+                    cm?.setPrimaryClip(ClipData.newPlainText(com.lockwallet.app.ui.OS.SOLANA_ADDRESS, addr))
                     // CLPR: schedule via application-scoped main Handler so Activity recreation never drops cleanup.
                     scheduleClipboardClear(applicationContext, addr)
                     // Android 13+ shows its own copy confirmation; a toast would duplicate it.

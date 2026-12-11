@@ -41,11 +41,8 @@ import com.lockwallet.app.Screen
 import com.lockwallet.app.policy.SendPolicy
 import com.lockwallet.custody.local.api.CustodyProviderId
 import com.lockwallet.data.rpc.Cluster
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private fun whenText(ms: Long): String = SimpleDateFormat("dd/MM 'às' HH:mm", Locale.forLanguageTag("pt-BR")).format(Date(ms))
+private fun whenText(ms: Long): String = I18n.formatDateTime(ms)
 
 // ======================================================================= Privado tab (Solana Privacy Rings)
 
@@ -67,7 +64,7 @@ fun PrivacyTab(c: AppController) {
     }
 
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Title("Privado", Modifier.weight(1f))
+        Title(PR.PRIVATE, Modifier.weight(1f))
         HelpIcon(Help.PRIVACY_RING, 20.dp)
     }
 
@@ -77,49 +74,49 @@ fun PrivacyTab(c: AppController) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HeroDisc(Ic.RINGS, 64.dp)
         SpacerH(2.dp)
-        Text("Saldo confidencial", color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Text("Valores e ativos das transferências ficam cifrados na rede. Endereços, depósitos e retiradas continuam públicos.",
+        Text(SS.CONF_BALANCE, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(PR.HERO_SUB,
             color = C.dim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
         StatusPill(
             when {
-                w == null -> "Sem carteira"
-                !mainnet -> "Somente Mainnet"
-                !eligible -> "Indisponível para esta carteira"
-                !configured -> "Configuração pendente"
-                else -> "Pronto"
+                w == null -> PR.NO_WALLET
+                !mainnet -> PR.MAINNET_ONLY
+                !eligible -> PR.NOT_ELIGIBLE
+                !configured -> PR.SETUP_PENDING
+                else -> PR.READY
             },
             icon = if (ready) Ic.CHECK else Ic.INFO,
             modifier = Modifier.testTag("privacy-status"),
         )
     }
     if (ready) {
-        Primary("Abrir saldo confidencial", icon = Ic.LOCK, tag = "privacy-open") {
+        Primary(PR.OPEN_CONF, icon = Ic.LOCK, tag = "privacy-open") {
             c.error = null; c.chain.notice = null; c.chain.enterPrivacy()
         }
     }
 
-    Box(Modifier.fillMaxWidth().testTag("privacy-visibility")) { Group("O que fica visível", Help.PRIVACY_RING) {
-        VisibilityRow(Ic.ARROW_DOWN, "Depósito", "Público: origem e valor aparecem na rede")
+    Box(Modifier.fillMaxWidth().testTag("privacy-visibility")) { Group(PR.WHAT_VISIBLE, Help.PRIVACY_RING) {
+        VisibilityRow(Ic.ARROW_DOWN, PR.DEPOSIT, PR.DEPOSIT_VIS)
         Divider()
-        VisibilityRow(Ic.RINGS, "Transferência confidencial", "Valor e ativo cifrados; endereços visíveis")
+        VisibilityRow(Ic.RINGS, SS.OP_TRANSFER, PR.TRANSFER_VIS)
         Divider()
-        VisibilityRow(Ic.ARROW_UP, "Retirada", "Pública: valor e destino aparecem na rede")
+        VisibilityRow(Ic.ARROW_UP, PR.WITHDRAWAL, PR.WITHDRAW_VIS)
     } }
 
-    Box(Modifier.fillMaxWidth().testTag("privacy-helius")) { Group("Conexão Helius") {
-        ListRow("Endpoint", Ic.LINK, value = if (currentHost.isNotBlank()) currentHost else "Não configurado", chevron = false, tag = "spr-status")
+    Box(Modifier.fillMaxWidth().testTag("privacy-helius")) { Group(PR.HELIUS) {
+        ListRow("Endpoint", Ic.LINK, value = if (currentHost.isNotBlank()) currentHost else PR.NOT_SET, chevron = false, tag = "spr-status")
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Field(spr, { spr = it.trim().take(512) }, if (configured) "Substituir URL Helius (com API key)" else "URL Helius com API key",
+            Field(spr, { spr = it.trim().take(512) }, if (configured) PR.REPLACE_URL else PR.URL_FIELD,
                 keyboard = KeyboardType.Uri, mono = true, secret = true, tag = "spr-field")
-            Text("HTTPS da Helius para a Mainnet. A URL é conferida antes de salvar, fica só neste aparelho e a API key não é exibida.",
+            Text(PR.URL_HELP,
                 color = C.dim, fontSize = 13.sp, lineHeight = 18.sp)
             c.chain.notice?.let { Notice(it, Ic.INFO) }
             ErrorText(c.error)
-            if (c.busy) Busy("Conferindo conexão…") else {
+            if (c.busy) Busy(PR.CHECKING) else {
                 // One white CTA per screen: once the session can be opened, saving a replacement URL is secondary.
-                if (ready) Secondary("Testar e salvar", enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
-                else Primary("Testar e salvar", enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
-                if (currentHost.isNotBlank()) Secondary("Remover endpoint", tag = "spr-remove") { c.chain.resetSprEndpoint() }
+                if (ready) Secondary(PR.TEST_SAVE, enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
+                else Primary(PR.TEST_SAVE, enabled = spr.isNotBlank(), tag = "spr-save") { c.chain.saveSprEndpoint(spr) }
+                if (currentHost.isNotBlank()) Secondary(PR.REMOVE_ENDPOINT, tag = "spr-remove") { c.chain.resetSprEndpoint() }
             }
         }
     }
@@ -147,32 +144,32 @@ fun SendProtectionsGroup(c: AppController) {
     val pol = c.chain.policy
     val pending = pol.pending()
     LaunchedEffect(Unit) { c.chain.settlePolicy() }
-    Group("Proteções de envio", Help.ALLOWLIST) {
-        ListRow("Contatos", Ic.CONTACTS, value = pol.contacts().size.toString(), help = Help.CONTACTS, tag = "contacts") { c.error = null; c.go(Screen.Contacts) }
+    Group(PR.SEND_PROTECTIONS, Help.ALLOWLIST) {
+        ListRow(PR.CONTACTS, Ic.CONTACTS, value = pol.contacts().size.toString(), help = Help.CONTACTS, tag = "contacts") { c.error = null; c.go(Screen.Contacts) }
         Divider()
-        ToggleRow("Somente contatos", pol.allowlistOnly, Ic.LIST_CHECK, help = Help.ALLOWLIST, tag = "allowlist-toggle") { on ->
+        ToggleRow(PR.CONTACTS_ONLY, pol.allowlistOnly, Ic.LIST_CHECK, help = Help.ALLOWLIST, tag = "allowlist-toggle") { on ->
             if (on) c.chain.enableAllowlist() else c.go(Screen.Authorize(AuthPurpose.LoosenPolicy(PolicyChange.AllowlistOff)))
         }
         Divider()
         val lim = pol.dailyLimitLamports
-        ListRow("Limite diário", Ic.GAUGE, value = if (lim > 0L) Fmt.sol(lim) + " SOL" else "Desligado", help = Help.DAILY_LIMIT, tag = "daily-limit") {
+        ListRow(PR.DAILY_LIMIT, Ic.GAUGE, value = if (lim > 0L) Fmt.sol(lim) + " SOL" else PR.OFF, help = Help.DAILY_LIMIT, tag = "daily-limit") {
             c.error = null; sheets.show { DailyLimitSheet(c) }
         }
         Divider()
-        ToggleRow("Confirmar endereço novo", pol.confirmNewAddress, Ic.CHECK, help = Help.CONFIRM_NEW, tag = "confirm-new-toggle") { on ->
+        ToggleRow(PR.CONFIRM_NEW, pol.confirmNewAddress, Ic.CHECK, help = Help.CONFIRM_NEW, tag = "confirm-new-toggle") { on ->
             c.chain.setConfirmNewAddress(on)
         }
         Divider()
-        ListRow("PIN em cada envio", Ic.KEY, value = "Sempre", chevron = false, help = Help.PIN, tag = "pin-every-send")
+        ListRow(PR.PIN_EVERY, Ic.KEY, value = PR.ALWAYS, chevron = false, help = Help.PIN, tag = "pin-every-send")
         if (pending != null) {
             Divider()
             Column(Modifier.fillMaxWidth().padding(16.dp).testTag("policy-pending"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val what = when (pending.kind) {
-                    SendPolicy.Kind.ALLOWLIST_OFF -> "Desligar “Somente contatos”"
-                    SendPolicy.Kind.LIMIT_CHANGE -> if (pending.value > 0L) "Limite diário para ${Fmt.sol(pending.value)} SOL" else "Desligar o limite diário"
+                    SendPolicy.Kind.ALLOWLIST_OFF -> PR.TURN_OFF_ALLOWLIST
+                    SendPolicy.Kind.LIMIT_CHANGE -> if (pending.value > 0L) PR.limitTo(Fmt.sol(pending.value)) else PR.TURN_OFF_LIMIT
                 }
-                Notice("$what: agendado para ${whenText(pending.effectiveAtMs)} (horário da rede).", Ic.CLOCK, Help.DAILY_LIMIT)
-                Secondary("Cancelar alteração agendada", tag = "policy-cancel") { c.chain.cancelPolicyChange() }
+                Notice(PR.scheduled(what, whenText(pending.effectiveAtMs)), Ic.CLOCK, Help.DAILY_LIMIT)
+                Secondary(PR.CANCEL_SCHEDULED, tag = "policy-cancel") { c.chain.cancelPolicyChange() }
             }
         }
     }
@@ -183,16 +180,16 @@ private fun DailyLimitSheet(c: AppController) {
     val sheets = LocalSheets.current
     val cur = c.chain.policy.dailyLimitLamports
     var text by remember { mutableStateOf("") }
-    Text("Limite diário", color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-    Body("Máximo de SOL que pode sair em 24 horas corridas. Diminuir vale na hora. Aumentar ou desligar pede o PIN e vale 24 h depois.")
+    Text(PR.DAILY_LIMIT, color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Body(PR.LIMIT_HELP)
     Card(padding = 16.dp) {
-        DetailLine("Atual", if (cur > 0L) Fmt.sol(cur) + " SOL" else "Desligado")
+        DetailLine(PR.CURRENT, if (cur > 0L) Fmt.sol(cur) + " SOL" else PR.OFF)
     }
     AmountEntry(text, { text = it }, "SOL", "limit-amount", onMax = null)
     ErrorText(c.error)
     if (c.busy) Busy() else {
-        Primary("Salvar limite", enabled = text.isNotBlank(), tag = "limit-save") { c.chain.requestDailyLimit(text); sheets.dismiss() }
-        if (cur > 0L) Secondary("Desligar limite", tag = "limit-off") { c.chain.requestDailyLimit(""); sheets.dismiss() }
+        Primary(PR.SAVE_LIMIT, enabled = text.isNotBlank(), tag = "limit-save") { c.chain.requestDailyLimit(text); sheets.dismiss() }
+        if (cur > 0L) Secondary(PR.LIMIT_OFF, tag = "limit-off") { c.chain.requestDailyLimit(""); sheets.dismiss() }
     }
 }
 
@@ -204,15 +201,15 @@ fun ContactsScreen(c: AppController, p: Platform) {
     val sheets = LocalSheets.current
     val pol = c.chain.policy
     val list = pol.contacts().sortedBy { it.name.lowercase() }
-    Screen("Contatos", onBack = { c.error = null; c.home() }, help = Help.CONTACTS, bottom = {
+    Screen(PR.CONTACTS, onBack = { c.error = null; c.home() }, help = Help.CONTACTS, bottom = {
         ErrorText(c.error)
-        Primary("Adicionar contato", icon = Ic.PLUS, tag = "contact-add") { c.error = null; sheets.show { ContactSheet(c, p, null) } }
+        Primary(PR.ADD_CONTACT, icon = Ic.PLUS, tag = "contact-add") { c.error = null; sheets.show { ContactSheet(c, p, null) } }
     }) {
-        if (pol.allowlistOnly) Notice("“Somente contatos” está ativo: um contato novo pode receber 24 h depois de adicionado.", Ic.LIST_CHECK, Help.ALLOWLIST)
+        if (pol.allowlistOnly) Notice(PR.ALLOWLIST_NOTE, Ic.LIST_CHECK, Help.ALLOWLIST)
         if (list.isEmpty()) {
-            QuietEmpty(Ic.CONTACTS, "Nenhum contato", "Salve os endereços que você já conferiu para enviar sem copiar do histórico.", Modifier.padding(top = 96.dp))
+            QuietEmpty(Ic.CONTACTS, PR.NO_CONTACTS, PR.NO_CONTACTS_SUB, Modifier.padding(top = 96.dp))
         } else {
-            SectionCaption(if (list.size == 1) "1 contato" else "${list.size} contatos")
+            SectionCaption(PR.contacts(list.size))
             Column(Modifier.fillMaxWidth().surface()) {
                 list.forEachIndexed { i, ct ->
                     if (i > 0) AvatarDivider()
@@ -246,23 +243,23 @@ private fun ContactSheet(c: AppController, p: Platform, existing: SendPolicy.Con
     val sheets = LocalSheets.current
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var address by remember { mutableStateOf(existing?.address ?: "") }
-    Text(if (existing == null) "Novo contato" else "Contato", color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-    Field(name, { name = it.take(SendPolicy.MAX_NAME) }, "Nome", tag = "contact-name")
+    Text(if (existing == null) PR.NEW_CONTACT else PR.CONTACT, color = C.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Field(name, { name = it.take(SendPolicy.MAX_NAME) }, PR.NAME, tag = "contact-name")
     if (existing == null) {
-        Field(address, { address = it.filterNot(Char::isWhitespace).take(180) }, "Endereço Solana ou Shielded", tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
-        Body("Confira o endereço inteiro com a fonte original antes de salvar. Salvar pede o PIN: a agenda de contatos é uma proteção de envio.")
+        Field(address, { address = it.filterNot(Char::isWhitespace).take(180) }, PR.ADDR_FIELD, tag = "contact-address", mono = true, keyboard = KeyboardType.Ascii)
+        Body(PR.ADDR_HELP)
     } else {
-        Card(padding = 14.dp) { Label("Endereço"); Mono(groupedAddress(existing.address), C.text, 13, Modifier.fillMaxWidth()) }
-        Secondary("Copiar endereço", icon = Ic.COPY) { p.copyAddress(existing.address) }
+        Card(padding = 14.dp) { Label(PR.ADDRESS); Mono(groupedAddress(existing.address), C.text, 13, Modifier.fillMaxWidth()) }
+        Secondary(PR.COPY_ADDRESS, icon = Ic.COPY) { p.copyAddress(existing.address) }
     }
     ErrorText(c.error)
     if (c.busy) Busy() else if (existing == null) {
         // V-02 CTSW: creating/editing contacts goes through the PIN (the book is a send protection).
-        Primary("Salvar contato", enabled = name.isNotBlank() && address.isNotBlank(), tag = "contact-save") {
+        Primary(PR.SAVE_CONTACT, enabled = name.isNotBlank() && address.isNotBlank(), tag = "contact-save") {
             c.chain.requestAddContact(address, name); sheets.dismiss()
         }
     } else {
-        Primary("Salvar nome", enabled = name.isNotBlank() && name != existing.name, tag = "contact-rename") { c.chain.requestRenameContact(existing.address, name); sheets.dismiss() }
-        Secondary("Excluir contato", icon = Ic.TRASH, tag = "contact-delete") { c.chain.requestRemoveContact(existing.address); sheets.dismiss() }
+        Primary(PR.SAVE_NAME, enabled = name.isNotBlank() && name != existing.name, tag = "contact-rename") { c.chain.requestRenameContact(existing.address, name); sheets.dismiss() }
+        Secondary(PR.DELETE_CONTACT, icon = Ic.TRASH, tag = "contact-delete") { c.chain.requestRemoveContact(existing.address); sheets.dismiss() }
     }
 }

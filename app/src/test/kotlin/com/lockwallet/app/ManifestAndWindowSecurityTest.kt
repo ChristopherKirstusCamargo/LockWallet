@@ -39,8 +39,8 @@ class ManifestAndWindowSecurityTest {
         @Suppress("DEPRECATION")
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         assertEquals(info.versionName, BuildConfig.VERSION_NAME)
-        assertEquals(37L, info.longVersionCode)
-        assertEquals("5.XVI", BuildConfig.VERSION_NAME)
+        assertEquals(38L, info.longVersionCode)
+        assertEquals("5.XVII", BuildConfig.VERSION_NAME)
     }
 
     @Test fun signingAndPolicyChangesAlwaysRequirePin() {

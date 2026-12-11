@@ -81,7 +81,7 @@ fun SendSol(c: AppController, p: Platform) {
         amount.isBlank() -> null
         com.lockwallet.app.UserAmount.ambiguous(amount) -> S.AMBIGUOUS_AMOUNT
         parsedLamports == null -> null
-        avail != null && parsedLamports > avail -> "Acima do saldo disponível."
+        avail != null && parsedLamports > avail -> SS.OVER_BALANCE
         else -> null
     }
     val fiatHint = parsedLamports?.let { lam -> v.price?.let { pr -> formatFiat(Amounts.toDecimal(lam, 9).multiply(pr), v.fiat!!) } }
@@ -92,15 +92,15 @@ fun SendSol(c: AppController, p: Platform) {
             "75%" to { amount = Fmt.sol(Amounts.percentFloor(avail, 75)) },
         )
     } else emptyList()
-    Screen("Enviar", onBack = { c.home() }, imeAware = true, bottom = {
+    Screen(SS.SEND, onBack = { c.home() }, imeAware = true, bottom = {
         ErrorText(c.error)
-        if (c.busy) Busy("Preparando e testando…") else Primary("Revisar", enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewSol(to, amount, max = false) }
+        if (c.busy) Busy(SS.PREPARING) else Primary(SS.REVIEW, enabled = to.isNotBlank() && amount.isNotBlank(), icon = Ic.SEND, tag = "review") { c.chain.reviewSol(to, amount, max = false) }
     }) {
         val solAvailLine = when {
-            c.hideBalance -> "•••• disponíveis"
-            avail != null -> Compact.sol(avail, Compact.enabled) + " disponíveis"
-            c.chain.balance is com.lockwallet.app.Loadable.Failed -> "Saldo indisponível (sem conexão)"
-            else -> "Carregando saldo…"
+            c.hideBalance -> SS.HIDDEN_AVAILABLE
+            avail != null -> SS.available(Compact.sol(avail, Compact.enabled))
+            c.chain.balance is com.lockwallet.app.Loadable.Failed -> SS.BALANCE_OFFLINE
+            else -> SS.LOADING_BALANCE
         }
         w?.let {
             FromCard(
@@ -138,7 +138,7 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
     if (!review) {
         Row(Modifier.fillMaxWidth().surface(LwShape.md).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.GLOBE, C.dim, 16.dp); Spacer(Modifier.width(10.dp))
-            Text("Transferência pública: endereços e valor ficam visíveis na rede.", color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+            Text(SS.PUBLIC_NOTE, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
             HelpIcon(Help.PRIVACY_RING, 16.dp)
         }
         return
@@ -149,14 +149,14 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
                 Icon(Ic.GLOBE, size = 18.dp)
             }
             Spacer(Modifier.width(10.dp))
-            Text("Visibilidade na rede", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Chip("Pública")
+            Text(SS.VISIBILITY_TITLE, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Chip(SS.PUBLIC)
             HelpIcon(Help.PRIVACY_RING, 16.dp)
         }
         Body(
-            (if (review) "Nesta transação, os endereços, o ativo e a quantidade ficam visíveis na rede Solana."
-            else "Os endereços, o ativo e a quantidade ficam visíveis na rede Solana.") +
-                " Para ocultar o valor, use o saldo confidencial na aba Privado."
+            (if (review) SS.VIS_REVIEW
+            else SS.VIS_GENERAL) +
+                SS.VIS_HINT
         )
     }
 }
@@ -180,7 +180,7 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // The fiat value leads the balance block: it never squeezes the asset title or the account name.
                 if (subtitle != null) NumberText(subtitle, C.text, 15.sp, FontWeight.SemiBold, Modifier.fillMaxWidth(), align = TextAlign.Start)
-                NumberText(balance ?: "Carregando saldo…", C.dim, 13.sp, FontWeight.Medium, Modifier.fillMaxWidth(), align = TextAlign.Start)
+                NumberText(balance ?: SS.LOADING_BALANCE, C.dim, 13.sp, FontWeight.Medium, Modifier.fillMaxWidth(), align = TextAlign.Start)
             }
         }
     }
@@ -191,7 +191,7 @@ internal fun contactChipLabel(name: String, address: String): String =
     name.take(13) + " · " + shortAddress(address)
 
 @Composable
-fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = "Endereço Solana", onScan: () -> Unit) {
+fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppController, p: Platform, label: String = OS.SOLANA_ADDRESS, onScan: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val pv = c.chain.policyVersion
     val contacts = c.chain.policy.contacts().filter { it.kind == com.lockwallet.app.policy.SendPolicy.ContactKind.PUBLIC }
     val match = contacts.firstOrNull { it.address == value }
@@ -202,11 +202,11 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label("Destinatário", modifier = Modifier.weight(1f))
+            Label(SS.RECIPIENT, modifier = Modifier.weight(1f))
             if (match != null) {
                 Chip(contactChipLabel(match.name, match.address), icon = Ic.PERSON)
             } else if (validAddr) {
-                Chip("Endereço válido", icon = Ic.CHECK)
+                Chip(SS.VALID_ADDRESS, icon = Ic.CHECK)
             }
             HelpIcon(Help.POISONING, 16.dp)
         }
@@ -218,7 +218,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
                             Icon(Ic.CLOSE, C.dim, 14.dp)
                         }
                     } else {
-                        Chip("Colar", icon = Ic.PASTE) { p.paste()?.let { onChange(it.trim().take(64)) } }
+                        Chip(OS.PASTE, icon = Ic.PASTE) { p.paste()?.let { onChange(it.trim().take(64)) } }
                     }
                     Box(Modifier.size(34.dp).surface(CircleShape, hi = true).pressable { c.requestCamera(onScan) }.testTag("scan-qr"), contentAlignment = Alignment.Center) { Icon(Ic.SCAN, size = 18.dp) }
                 }
@@ -229,7 +229,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Contatos salvos", color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(SS.SAVED_CONTACTS, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("contact-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     contacts.sortedBy { it.name.lowercase() }.take(20).forEach { ct -> Chip(contactChipLabel(ct.name, ct.address), icon = Ic.PERSON) { onChange(ct.address) } }
                 }
@@ -246,8 +246,8 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             ) {
                 if (match != null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Ic.PERSON, C.text, 14.dp); Spacer(Modifier.width(6.dp))
-                    Text("Contato: ${match.name}", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                } else Text("Confira o endereço completo:", color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(SS.contact(match.name), color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                } else Text(SS.CHECK_FULL, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Mono(groupedAddress(value), C.text, 12)
             }
         }
@@ -256,7 +256,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             enter = expandVertically(Motion.smooth()) + fadeIn(Motion.fade(200)),
             exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
         ) {
-            Notice("“Somente contatos” está ativo: este endereço não está nos contatos.", Ic.LIST_CHECK, Help.ALLOWLIST)
+            Notice(SS.CONTACTS_ONLY_BLOCK, Ic.LIST_CHECK, Help.ALLOWLIST)
         }
     }
 }
@@ -294,7 +294,7 @@ fun AmountEntry(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             // The unit sits once, beside the number (no second "SOL" chip in the corner).
-            Label("Valor", modifier = Modifier.weight(1f))
+            Label(SS.AMOUNT, modifier = Modifier.weight(1f))
         }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -331,7 +331,7 @@ fun AmountEntry(
         if (fiatHint != null) {
             AnimatedNumber(fiatHint, 15, C.dim, FontWeight.Medium)
         } else {
-            Text(if (value.isEmpty()) "Digite o valor para enviar" else " ", color = C.dim, fontSize = 13.sp)
+            Text(if (value.isEmpty()) SS.AMOUNT_HINT else " ", color = C.dim, fontSize = 13.sp)
         }
         AnimatedVisibility(
             visible = warning != null,
@@ -355,7 +355,7 @@ fun AmountEntry(
             ) {
                 quickActions.forEach { (label, action) -> Chip(label, onClick = action) }
                 if (onMax != null) {
-                    Chip("Máx", icon = Ic.BOLT, onClick = onMax)
+                    Chip(SS.MAX, icon = Ic.BOLT, onClick = onMax)
                     HelpIcon(Help.SEND_MAX, 16.dp)
                 }
             }
@@ -369,7 +369,7 @@ fun AmountEntry(
 fun Review(c: AppController) {
     val pt = c.chain.prepared
     val info = c.chain.review
-    if (pt == null || info == null) { Screen("Revisão", onBack = { c.home() }) { Body("Nada para revisar.") }; return }
+    if (pt == null || info == null) { Screen(SS.REVIEW_TITLE, onBack = { c.home() }) { Body(SS.NOTHING_TO_REVIEW) }; return }
     // A typed tail (new address, Ajustes > Segurança) replaces the tick box: it proves the address was read.
     var ack by remember(pt) { mutableStateOf(info.ackText == null || info.confirmSuffix != null) }
     var typedTail by remember(pt) { mutableStateOf("") }
@@ -380,11 +380,11 @@ fun Review(c: AppController) {
     val blocks = pt.blockers.map { TxText.blocker(it) } + pt.analysis.blockers.map { TxText.finding(it) }
     val warns = pt.analysis.warnings.map { TxText.finding(it) } + info.warnings
     Screen(info.title, onBack = { c.chain.cancelReview() }, help = Help.ANALYZER, imeAware = true, bottom = {
-        c.chain.notice?.let { ErrorText(it); Secondary("Revisar de novo") { c.chain.reviewAgain() } }
+        c.chain.notice?.let { ErrorText(it); Secondary(SS.REVIEW_AGAIN) { c.chain.reviewAgain() } }
         ErrorText(c.error)
         if (c.busy) Busy() else {
-            if (pt.signable) Primary("Assinar", enabled = ack && tailOk, icon = Ic.LOCK, tag = "sign") { c.chain.authorize() }
-            Secondary("Cancelar") { c.chain.cancelReview() }
+            if (pt.signable) Primary(SS.SIGN, enabled = ack && tailOk, icon = Ic.LOCK, tag = "sign") { c.chain.authorize() }
+            Secondary(SS.CANCEL) { c.chain.cancelReview() }
         }
     }) {
         // Hero: what moves.
@@ -405,18 +405,18 @@ fun Review(c: AppController) {
                 // Big amounts shrink to one line and switch to compact notation; the exact value is always shown below.
                 val shown = pt.intent.amountUnits?.let { u -> pt.intent.decimals?.let { d -> Compact.reviewUnits(u, d, Compact.enabled) } } ?: amt
                 FitText("$shown $unit".trim(), C.text, 40.sp, FontWeight.Black, Modifier.fillMaxWidth().testTag("review-amount")
-                    .semantics { contentDescription = "Valor exato: $amt $unit" })
-                if (shown != amt) Text("Exato: $amt $unit", color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.testTag("review-amount-exact"))
+                    .semantics { contentDescription = SS.exactValue(amt, unit) })
+                if (shown != amt) Text(SS.exact(amt, unit), color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.testTag("review-amount-exact"))
             }
             if (nativeSol && amt != null && v.price != null) Text(formatFiat(Amounts.toDecimal(pt.intent.amountUnits!!, 9).multiply(v.price), v.fiat!!), color = C.dim, fontSize = 15.sp)
-            if (mint != null) Mono("Mint: ${groupedAddress(mint)}", C.dim, 11)
+            if (mint != null) Mono(SS.mint(groupedAddress(mint)), C.dim, 11)
             // The one-line summary repeats the amount and a short recipient; only show it when the hero has no amount.
             if (amt == null) Text(pt.intent.summary, color = C.dim, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
         pt.intent.counterparty?.let { cp ->
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(if (pt.intent.kind == TxKind.STAKE_CREATE) "Validador" else "Para", modifier = Modifier.weight(1f))
+                    Label(if (pt.intent.kind == TxKind.STAKE_CREATE) SS.VALIDATOR else SS.TO, modifier = Modifier.weight(1f))
                     HelpIcon(if (pt.intent.kind == TxKind.STAKE_CREATE) Help.VALIDATOR else Help.FIRST_SEND, 16.dp)
                 }
                 GroupedAddressLines(cp, C.text, 16)
@@ -424,25 +424,25 @@ fun Review(c: AppController) {
             val tail = info.confirmSuffix
             if (tail != null && pt.signable) Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Endereço novo: digite os 4 últimos caracteres", modifier = Modifier.weight(1f))
+                    Label(SS.NEW_ADDR_TYPE4, modifier = Modifier.weight(1f))
                     HelpIcon(Help.CONFIRM_NEW, 16.dp)
                 }
-                Field(typedTail, { typedTail = it.filterNot(Char::isWhitespace).take(4) }, "Últimos 4 caracteres", tag = "confirm-tail", mono = true,
+                Field(typedTail, { typedTail = it.filterNot(Char::isWhitespace).take(4) }, SS.LAST4, tag = "confirm-tail", mono = true,
                     keyboard = androidx.compose.ui.text.input.KeyboardType.Ascii)
-                if (typedTail.length == 4 && !tailOk) Text("Não confere. Leia o fim do endereço acima.", color = C.down, fontSize = 13.sp)
+                if (typedTail.length == 4 && !tailOk) Text(SS.LAST4_MISMATCH, color = C.down, fontSize = 13.sp)
             }
         }
         Group {
             info.lines.forEach { (k, value) -> DetailLine(k, value) }
-            DetailLine("Taxa de rede", (pt.feeLamports?.let { Fmt.sol(it) + " SOL" } ?: "desconhecida") +
+            DetailLine(SS.NETWORK_FEE, (pt.feeLamports?.let { Fmt.sol(it) + " SOL" } ?: SS.UNKNOWN_FEE) +
                 (pt.feeLamports?.let { f -> v.price?.let { pr -> " · " + formatFiat(Amounts.toDecimal(f, 9).multiply(pr), v.fiat!!) } } ?: ""), Help.NETWORK_FEE)
-            DetailLine("Rede", "Solana", Help.GENESIS)
-            DetailLine("Carteira", groupedAddress(me.toBase58()))
+            DetailLine(SS.NETWORK, "Solana", Help.GENESIS)
+            DetailLine(SS.WALLET, groupedAddress(me.toBase58()))
         }
         if (pt.intent.kind == TxKind.SEND_SOL || pt.intent.kind == TxKind.SEND_TOKEN) {
             PrivacyDisclosureCard(review = true)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) { Label("O que será assinado"); HelpIcon(Help.ANALYZER, 14.dp) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Label(SS.WHAT_SIGNED); HelpIcon(Help.ANALYZER, 14.dp) }
         Card {
             pt.analysis.ops.forEach { o ->
                 Row(verticalAlignment = Alignment.Top) {
@@ -455,9 +455,9 @@ fun Review(c: AppController) {
         Row(Modifier.fillMaxWidth().surface(LwShape.md).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(when { sim == null -> Ic.INFO; sim.err == null -> Ic.CHECK; else -> Ic.X_CIRCLE }, size = 20.dp); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(when { sim == null -> "Teste não executado"; sim.err != null -> "O teste falhou"; else -> "Teste na rede: ok" }, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(when { sim == null -> SS.SIM_NONE; sim.err != null -> SS.SIM_FAILED; else -> SS.SIM_OK }, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 // No second "Saldo depois" when the detail list above already states it.
-                pt.simulatedPayerLamports?.takeIf { info.lines.none { l -> l.first == "Saldo depois" } }?.let { Text("Saldo depois: ${Fmt.solGrouped(it)} SOL", color = C.dim, fontSize = 13.sp) }
+                pt.simulatedPayerLamports?.takeIf { info.lines.none { l -> l.first == SS.BALANCE_AFTER } }?.let { Text(SS.balanceAfter(Fmt.solGrouped(it)), color = C.dim, fontSize = 13.sp) }
                 sim?.err?.let { Text(it.take(140), color = C.dim, fontSize = 12.sp) }
             }
             HelpIcon(Help.SIMULATION, 16.dp)
@@ -465,15 +465,15 @@ fun Review(c: AppController) {
         blocks.forEach { Notice(it, Ic.X_CIRCLE, strong = true) }
         warns.forEach { Notice(it, Ic.WARN) }
         Row(Modifier.clip(CircleShape).pressable(haptic = Haptic.TICK) { tech = !tech }.padding(vertical = 6.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (tech) "Ocultar detalhes técnicos" else "Detalhes técnicos", color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(if (tech) SS.TECH_HIDE else SS.TECH_SHOW, color = C.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             val r by animateFloatAsState(if (tech) 180f else 0f, Motion.bouncy(), label = "chev")
             Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp, Modifier.androidxRotate(r))
         }
         AnimatedVisibility(tech, enter = LwMotion.reveal(), exit = LwMotion.conceal()) {
             Card {
-                Mono("Hash: " + pt.messageHash.joinToString("") { "%02x".format(it) }.take(32) + "…", C.dim, 12)
-                Mono("Validade até o bloco ${pt.lastValidBlockHeight}", C.dim, 12)
-                Mono("Programas: " + (pt.analysis.message?.instructions?.map { TxText.short(pt.analysis.message!!.accountKeys[it.programIndex]) }?.distinct()?.joinToString() ?: "—"), C.dim, 12)
+                Mono(SS.HASH + pt.messageHash.joinToString("") { "%02x".format(it) }.take(32) + "…", C.dim, 12)
+                Mono(SS.validUntil(pt.lastValidBlockHeight.toString()), C.dim, 12)
+                Mono(SS.PROGRAMS + (pt.analysis.message?.instructions?.map { TxText.short(pt.analysis.message!!.accountKeys[it.programIndex]) }?.distinct()?.joinToString() ?: "—"), C.dim, 12)
                 sim?.logs?.takeLast(10)?.forEach { Mono(it.take(160), C.dim, 11) }
             }
         }
@@ -537,23 +537,23 @@ fun TxStatus(c: AppController, p: Platform, sig: String) {
     val h = LocalHaptics.current
     Screen("", onBack = { c.home() }, actions = { HelpIcon(Help.TX_STATUS, 20.dp) }, bottom = {
         if (r != null) {
-            r.cluster.explorerTx(r.signature)?.let { url -> Secondary("Ver no explorador", icon = Ic.GLOBE) { p.openUrl(url) } }
-            if (r.state == TransactionState.EXPIRED || r.state == TransactionState.FAILED) Primary("Revisar de novo") { c.chain.reviewAgain() }
-            Primary("Concluir", tag = "done") { c.home() }
+            r.cluster.explorerTx(r.signature)?.let { url -> Secondary(SS.VIEW_EXPLORER, icon = Ic.GLOBE) { p.openUrl(url) } }
+            if (r.state == TransactionState.EXPIRED || r.state == TransactionState.FAILED) Primary(SS.REVIEW_AGAIN) { c.chain.reviewAgain() }
+            Primary(SS.DONE, tag = "done") { c.home() }
         }
     }) {
-        if (r == null) { Body("Registro não encontrado."); return@Screen }
+        if (r == null) { Body(SS.RECORD_MISSING); return@Screen }
         val ok = r.state == TransactionState.CONFIRMED || r.state == TransactionState.FINALIZED
         val bad = r.state == TransactionState.FAILED || r.state == TransactionState.EXPIRED || r.state == TransactionState.CANCELLED
         LaunchedEffect(ok, bad) { if (ok) h(Haptic.CONFIRM) else if (bad) h(Haptic.REJECT) }
         Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             StatusOrb(ok, bad)
-            Text(when { ok -> "Enviado!"; bad -> if (r.state == TransactionState.EXPIRED) "Não processada" else "Não concluída"; else -> "Enviando…" },
+            Text(when { ok -> SS.ST_SENT; bad -> if (r.state == TransactionState.EXPIRED) SS.ST_NOT_PROCESSED else SS.ST_NOT_DONE; else -> SS.ST_SENDING },
                 color = C.text, fontSize = 30.sp, fontWeight = FontWeight.Black)
             Text(r.summary, color = C.dim, fontSize = 15.sp, textAlign = TextAlign.Center)
             Text(TxText.state(r.state), color = C.text, fontSize = 15.sp, modifier = Modifier.testTag("tx-state"))
         }
-        val steps = listOf("Assinada", "Enviada à rede", "Confirmada", "Finalizada")
+        val steps = listOf(SS.STEP_SIGNED, SS.STEP_SENT, SS.STEP_CONFIRMED, SS.STEP_FINALIZED)
         val reached = when (r.state) {
             TransactionState.SIGNED -> 0; TransactionState.SUBMITTED, TransactionState.UNKNOWN, TransactionState.PROCESSED -> 1
             TransactionState.CONFIRMED -> 2; TransactionState.FINALIZED -> 3; else -> -1
@@ -576,7 +576,7 @@ fun TxStatus(c: AppController, p: Platform, sig: String) {
             TransactionState.FAILED -> Notice(S.TX_FAILED + (r.detail?.let { " ($it)" } ?: ""), Ic.X_CIRCLE)
             else -> {}
         }
-        Label("Assinatura")
+        Label(SS.SIGNATURE)
         Mono(r.signature, C.dim, 12)
     }
 }
@@ -639,21 +639,21 @@ fun PrivacyScreen(c: AppController, p: Platform) {
     var typedTail by remember(prepared) { mutableStateOf("") }
     val tailOk = review?.confirmSuffix == null || typedTail == review?.confirmSuffix
 
-    Screen("Saldo confidencial", onBack = { c.home() }, help = Help.PRIVACY_RING, imeAware = true, bottom = {
+    Screen(SS.CONF_BALANCE, onBack = { c.home() }, help = Help.PRIVACY_RING, imeAware = true, bottom = {
         ErrorText(c.error)
         if (prepared != null && review != null) {
-            if (c.busy) Busy("Verificando a operação…") else {
-                Primary("Autorizar com PIN", enabled = ack && tailOk, icon = Ic.LOCK, tag = "privacy-authorize") {
+            if (c.busy) Busy(SS.VERIFYING_OP) else {
+                Primary(SS.AUTH_PIN, enabled = ack && tailOk, icon = Ic.LOCK, tag = "privacy-authorize") {
                     c.chain.authorizePrivacy()
                 }
-                Secondary("Cancelar revisão", tag = "privacy-cancel-review") {
+                Secondary(SS.CANCEL_REVIEW, tag = "privacy-cancel-review") {
                     c.chain.cancelPrivacyReview()
                 }
             }
         } else {
-            if (c.busy) Busy("Consultando o saldo confidencial…") else {
+            if (c.busy) Busy(SS.QUERYING_CONF) else {
                 Primary(
-                    "Preparar e revisar",
+                    SS.PREPARE_REVIEW,
                     enabled = amount.isNotBlank() && (action == 0 || recipient.isNotBlank()),
                     icon = Ic.LOCK,
                     tag = "privacy-prepare",
@@ -665,7 +665,7 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                         else -> c.chain.preparePrivacyWithdraw(recipient, amount)
                     }
                 }
-                Secondary("Atualizar saldo", icon = Ic.BOLT, tag = "privacy-refresh") {
+                Secondary(SS.REFRESH_BALANCE, icon = Ic.BOLT, tag = "privacy-refresh") {
                     c.chain.refreshPrivacySol()
                 }
             }
@@ -677,7 +677,7 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text("SALDO DISPONÍVEL", color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(SS.AVAILABLE_CAPS, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 FitText(
                     when {
                         c.hideBalance -> "•••••• SOL"
@@ -690,9 +690,9 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                     Modifier.fillMaxWidth(),
                 )
                 Text(
-                    if (c.hideBalance) "Saldo oculto"
-                    else if (c.chain.privacyUtxoCount != null) "Saldo sincronizado"
-                    else "Aguardando sincronização",
+                    if (c.hideBalance) SS.BALANCE_HIDDEN
+                    else if (c.chain.privacyUtxoCount != null) SS.BALANCE_SYNCED
+                    else SS.AWAITING_SYNC,
                     color = C.dim,
                     fontSize = 12.sp,
                 )
@@ -700,55 +700,55 @@ fun PrivacyScreen(c: AppController, p: Platform) {
         }
         if (address != null) {
             Card(padding = 14.dp) {
-                Label("Endereço para receber")
+                Label(SS.RECEIVE_ADDR)
                 Mono(groupedAddress(address), C.text, 12, Modifier.fillMaxWidth())
             }
-            Secondary("Copiar endereço confidencial", icon = Ic.COPY, tag = "privacy-copy-address") {
+            Secondary(SS.COPY_CONF_ADDR, icon = Ic.COPY, tag = "privacy-copy-address") {
                 p.copyAddress(address)
             }
         }
 
         if (prepared != null && review != null) {
-            Group("Revisão da operação") {
+            Group(SS.OP_REVIEW) {
                 val title = when (review.operation) {
-                    "deposit_sol" -> "Depósito público"
-                    "transfer_sol" -> "Transferência confidencial"
-                    else -> "Retirada pública"
+                    "deposit_sol" -> SS.OP_DEPOSIT
+                    "transfer_sol" -> SS.OP_TRANSFER
+                    else -> SS.OP_WITHDRAW
                 }
                 Text(title, color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                DetailLine("Valor", Fmt.sol(review.amountLamports) + " SOL")
-                DetailLine("Visibilidade", review.visibility)
+                DetailLine(SS.AMOUNT, Fmt.sol(review.amountLamports) + " SOL")
+                DetailLine(SS.VISIBILITY, review.visibility)
                 if (review.counterparty.isNotBlank()) {
                     PrivacyReviewAddress(
-                        if (review.operation == "deposit_sol") "Carteira de origem" else "Endereço público embutido",
+                        if (review.operation == "deposit_sol") SS.SOURCE_WALLET else SS.EMBEDDED_PUBLIC,
                         review.counterparty,
                     )
                 }
                 review.shieldedCounterparty?.let { fullShielded ->
-                    PrivacyReviewAddress("Identidade confidencial completa (97 bytes)", fullShielded)
+                    PrivacyReviewAddress(SS.FULL_IDENTITY, fullShielded)
                 }
                 // The destination exactly as typed (shielded address for private transfers): the only form the
                 // user can compare against what they pasted; the derived public address is not comparable by eye.
                 review.typedCounterparty?.takeIf { it != review.shieldedCounterparty }?.let { typed ->
                     PrivacyReviewAddress(
-                        if (review.operation == "transfer_sol") "Destino digitado (confira)" else "Destino digitado",
+                        if (review.operation == "transfer_sol") SS.TYPED_DEST_CHECK else SS.TYPED_DEST,
                         typed,
                     )
                 }
-                DetailLine("Taxa estimada", Fmt.sol(prepared.feeLamports) + " SOL")
-                DetailLine("Válida até o bloco", review.lastValidBlockHeight.toString())
+                DetailLine(SS.EST_FEE, Fmt.sol(prepared.feeLamports) + " SOL")
+                DetailLine(SS.VALID_UNTIL_BLOCK, review.lastValidBlockHeight.toString())
                 if (review.operation == "withdraw_sol" && c.wallets.none { it.address.toBase58() == review.counterparty }) {
                     Notice(
-                        "ATENÇÃO: esta retirada pública vai para outro endereço, vinculando publicamente a saída do pool confidencial a um terceiro na blockchain.",
+                        SS.WARN_THIRD_PARTY,
                         Ic.WARN,
                         strong = true,
                     )
                 }
                 Notice(
                     when (review.operation) {
-                        "deposit_sol" -> "O depósito revela publicamente a carteira de origem, o ativo e o valor."
-                        "transfer_sol" -> "O anel padrão oculta ativo e valor da transferência, mas não os endereços do remetente e destinatário."
-                        else -> "A retirada é pública e revela o ativo, o valor e o endereço de destino."
+                        "deposit_sol" -> SS.NOTE_DEPOSIT
+                        "transfer_sol" -> SS.NOTE_TRANSFER
+                        else -> SS.NOTE_WITHDRAW
                     },
                     Ic.INFO,
                     Help.PRIVACY_RING,
@@ -758,38 +758,38 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                 val tail = review.confirmSuffix
                 if (tail != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Label("Endereço novo: digite os 4 últimos caracteres", modifier = Modifier.weight(1f))
+                        Label(SS.NEW_ADDR_TYPE4, modifier = Modifier.weight(1f))
                         HelpIcon(Help.CONFIRM_NEW, 16.dp)
                     }
-                    Field(typedTail, { typedTail = it.filterNot(Char::isWhitespace).take(4) }, "Últimos 4 caracteres", tag = "privacy-confirm-tail", mono = true,
+                    Field(typedTail, { typedTail = it.filterNot(Char::isWhitespace).take(4) }, SS.LAST4, tag = "privacy-confirm-tail", mono = true,
                         keyboard = KeyboardType.Ascii)
-                    if (typedTail.length == 4 && !tailOk) Text("Não confere. Leia o fim do endereço acima.", color = C.down, fontSize = 13.sp)
+                    if (typedTail.length == 4 && !tailOk) Text(SS.LAST4_MISMATCH, color = C.down, fontSize = 13.sp)
                 }
                 review.ackText?.takeIf { review.confirmSuffix == null }?.let { ackText -> AckRow(ackText, ack, "privacy-ack") { checked -> ack = checked } }
             }
-            if (!tailOk || !ack) Notice("Confirme o destino antes de autorizar.", Ic.LOCK, strong = true)
+            if (!tailOk || !ack) Notice(SS.CONFIRM_DEST, Ic.LOCK, strong = true)
         } else {
-            Group("Operação") {
-                Segmented(listOf("Depositar", "Transferir", "Retirar"), action) {
+            Group(SS.OPERATION) {
+                Segmented(listOf(SS.DEPOSIT, SS.TRANSFER, SS.WITHDRAW), action) {
                     action = it
                     recipient = ""
                 }
                 when (action) {
                     0 -> Notice(
-                        "O depósito é público e revela o valor enviado.",
+                        SS.DEPOSIT_NOTE_SHORT,
                         Ic.ARROW_DOWN,
                         Help.PRIVACY_RING,
                     )
                     1 -> {
                         Notice(
-                            "O valor fica oculto; os endereços continuam públicos.",
+                            SS.TRANSFER_NOTE_SHORT,
                             Ic.LOCK,
                             Help.PRIVACY_RING,
                         )
                         Field(
                             recipient,
                             { recipient = it.filterNot(Char::isWhitespace).take(180) },
-                            "Endereço Shielded do destinatário",
+                            SS.SHIELDED_DEST,
                             tag = "privacy-recipient",
                             mono = true,
                             keyboard = KeyboardType.Ascii,
@@ -797,20 +797,20 @@ fun PrivacyScreen(c: AppController, p: Platform) {
                     }
                     else -> {
                         Notice(
-                            "A retirada é pública e revela o valor e o destino.",
+                            SS.WITHDRAW_NOTE_SHORT,
                             Ic.ARROW_UP,
                             Help.PRIVACY_RING,
                         )
                         Field(
                             recipient,
                             { recipient = it.filterNot(Char::isWhitespace).take(64) },
-                            "Endereço Solana de destino",
+                            SS.DEST_SOLANA,
                             tag = "privacy-withdraw-recipient",
                             mono = true,
                             keyboard = KeyboardType.Ascii,
                         )
                         c.chain.wallet()?.address?.toBase58()?.let { me ->
-                            if (recipient != me) Chip("Esta carteira", Modifier.testTag("privacy-withdraw-self"), icon = Ic.WALLET) { recipient = me }
+                            if (recipient != me) Chip(SS.THIS_WALLET, Modifier.testTag("privacy-withdraw-self"), icon = Ic.WALLET) { recipient = me }
                         }
                     }
                 }

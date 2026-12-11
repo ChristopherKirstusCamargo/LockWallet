@@ -31,21 +31,21 @@ class ProfilePhotoStore(private val directory: File) {
      */
     fun prepare(input: ByteArray): ByteArray {
         if (input.isEmpty() || input.size > MAX_INPUT_BYTES) {
-            throw ProfilePhotoException("A imagem deve ter até 10 MB.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.TOO_BIG)
         }
         if (GifSanitizer.isGif(input)) {
-            if (input.size > GifSanitizer.MAX_BYTES) throw ProfilePhotoException("O GIF deve ter até 4 MB.")
+            if (input.size > GifSanitizer.MAX_BYTES) throw ProfilePhotoException(com.lockwallet.app.ui.PP.GIF_BIG)
             val gif = try { GifSanitizer.sanitize(input) } catch (e: GifSanitizer.Invalid) {
                 throw ProfilePhotoException(when (e.message) {
-                    "dimensions" -> "O GIF deve ter até ${GifSanitizer.MAX_SIDE} × ${GifSanitizer.MAX_SIDE} px."
-                    "frames" -> "O GIF deve ter até ${GifSanitizer.MAX_FRAMES} quadros."
-                    else -> "O arquivo não é um GIF válido."
+                    "dimensions" -> com.lockwallet.app.ui.PP.gifSide(GifSanitizer.MAX_SIDE)
+                    "frames" -> com.lockwallet.app.ui.PP.gifFrames(GifSanitizer.MAX_FRAMES)
+                    else -> com.lockwallet.app.ui.PP.BAD_GIF
                 })
             }
             // The platform decoder must also accept the first frame, or the file is refused.
             val probe = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(gif.bytes, 0, gif.bytes.size, probe)
-            if (probe.outWidth <= 0 || probe.outHeight <= 0) throw ProfilePhotoException("O arquivo não é um GIF válido.")
+            if (probe.outWidth <= 0 || probe.outHeight <= 0) throw ProfilePhotoException(com.lockwallet.app.ui.PP.BAD_GIF)
             if (gif.frames >= 2) return gif.bytes
             return prepareStatic(gif.bytes)
         }
@@ -54,7 +54,7 @@ class ProfilePhotoStore(private val directory: File) {
 
     private fun prepareStatic(input: ByteArray): ByteArray {
         if (!hasSupportedImageSignature(input)) {
-            throw ProfilePhotoException("O arquivo não é uma imagem válida ou possui dimensões excessivas.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.BAD_IMAGE)
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true; inScaled = false }
         BitmapFactory.decodeByteArray(input, 0, input.size, bounds)
@@ -63,7 +63,7 @@ class ProfilePhotoStore(private val directory: File) {
         if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION ||
             width.toLong() * height.toLong() > MAX_PIXELS
         ) {
-            throw ProfilePhotoException("O arquivo não é uma imagem válida ou possui dimensões excessivas.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.BAD_IMAGE)
         }
 
         var sample = 1
@@ -75,7 +75,7 @@ class ProfilePhotoStore(private val directory: File) {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeByteArray(input, 0, input.size, options)
-            ?: throw ProfilePhotoException("Não foi possível abrir essa imagem.")
+            ?: throw ProfilePhotoException(com.lockwallet.app.ui.PP.CANT_OPEN)
         var oriented: Bitmap = decoded
         try {
             val orientation = runCatching {
@@ -101,11 +101,11 @@ class ProfilePhotoStore(private val directory: File) {
 
             val output = ByteArrayOutputStream()
             if (!oriented.compress(Bitmap.CompressFormat.WEBP_LOSSY, 84, output)) {
-                throw ProfilePhotoException("Não foi possível processar essa imagem.")
+                throw ProfilePhotoException(com.lockwallet.app.ui.PP.CANT_PROCESS)
             }
             val bytes = output.toByteArray()
             if (bytes.isEmpty() || bytes.size > MAX_STORED_BYTES) {
-                throw ProfilePhotoException("A imagem processada ficou grande demais.")
+                throw ProfilePhotoException(com.lockwallet.app.ui.PP.PROCESSED_BIG)
             }
             return bytes
         } finally {
@@ -117,17 +117,17 @@ class ProfilePhotoStore(private val directory: File) {
     /** AtomicFile prevents a partial image replacing the previous valid photo. */
     fun savePrepared(walletId: String, bytes: ByteArray) {
         if (bytes.isEmpty()) {
-            throw ProfilePhotoException("A imagem processada é inválida.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.PROCESSED_BAD)
         }
         if (!directory.exists() && !directory.mkdirs()) {
-            throw ProfilePhotoException("Não foi possível criar o armazenamento privado da fotografia.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.CANT_STORE)
         }
         val animated = GifSanitizer.isGif(bytes)
-        if (animated && bytes.size > GifSanitizer.MAX_BYTES) throw ProfilePhotoException("A imagem processada é inválida.")
-        if (!animated && bytes.size > MAX_STORED_BYTES) throw ProfilePhotoException("A imagem processada é inválida.")
+        if (animated && bytes.size > GifSanitizer.MAX_BYTES) throw ProfilePhotoException(com.lockwallet.app.ui.PP.PROCESSED_BAD)
+        if (!animated && bytes.size > MAX_STORED_BYTES) throw ProfilePhotoException(com.lockwallet.app.ui.PP.PROCESSED_BAD)
         val atomic = AtomicFile(File(directory, fileName(walletId, if (animated) GIF else WEBP)))
         val stream = try { atomic.startWrite() } catch (_: Exception) {
-            throw ProfilePhotoException("Não foi possível salvar a fotografia neste aparelho.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.CANT_SAVE)
         }
         try {
             stream.write(bytes)
@@ -135,7 +135,7 @@ class ProfilePhotoStore(private val directory: File) {
             atomic.finishWrite(stream)
         } catch (_: Exception) {
             atomic.failWrite(stream)
-            throw ProfilePhotoException("Não foi possível salvar a fotografia neste aparelho.")
+            throw ProfilePhotoException(com.lockwallet.app.ui.PP.CANT_SAVE)
         }
         // Replacing an animated photo with a static one (or the reverse) leaves exactly one file.
         AtomicFile(File(directory, fileName(walletId, if (animated) WEBP else GIF))).delete()

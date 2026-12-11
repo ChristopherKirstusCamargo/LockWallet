@@ -781,7 +781,7 @@ fun SecretChars(chars: CharArray, modifier: Modifier = Modifier, sizeSp: Int = 1
     val base = with(density) { sizeSp.sp.toPx() }
     paint.color = color.toArgb()
     val h = with(density) { (sizeSp * 1.6).sp.toDp() }
-    Canvas(modifier.height(h).semantics { contentDescription = "palavra oculta" }) {
+    Canvas(modifier.height(h).semantics { contentDescription = OS.HIDDEN_WORD }) {
         paint.textSize = base
         val w = paint.measureText(chars, 0, chars.size)
         if (w > size.width && w > 0f) paint.textSize = (base * size.width / w).coerceAtLeast(base * 0.6f)
@@ -876,7 +876,7 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
         if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
         // Fit all 6/8/10/12 indicators into the actual content width. Fixed 16 dp cells can
         // overflow on narrow devices or when the parent applies additional horizontal insets.
-        BoxWithConstraints(Modifier.fillMaxWidth().testTag("pin-progress").semantics { contentDescription = "$n de $digits dígitos" }) {
+        BoxWithConstraints(Modifier.fillMaxWidth().testTag("pin-progress").semantics { contentDescription = OS.pinProgress(n, digits) }) {
             val dotGap = when {
                 digits >= 10 -> 4.dp
                 digits >= 8 -> 8.dp

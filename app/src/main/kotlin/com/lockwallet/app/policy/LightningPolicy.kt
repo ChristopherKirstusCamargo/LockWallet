@@ -141,18 +141,18 @@ class LightningPolicy(
         check(!s.tampered) { TAMPER_MSG }
         val cleanAddr = rawAddress.trim()
         val key = SolanaPublicKey.fromBase58OrNull(cleanAddr)
-            ?: throw IllegalArgumentException("Endereço Solana inválido.")
+            ?: throw IllegalArgumentException(com.lockwallet.app.ui.PL.BAD_SOL_ADDR)
         val canonicalAddr = key.toBase58()
-        require(canonicalAddr == cleanAddr) { "Endereço Solana inválido." }
+        require(canonicalAddr == cleanAddr) { com.lockwallet.app.ui.PL.BAD_SOL_ADDR }
 
         val cleanLabel = SendPolicy.sanitizeLabel(rawLabel, MAX_LABEL)
-        require(cleanLabel.isNotEmpty()) { "Informe uma identificação para o endereço." }
-        require(s.addresses.none { it.address == canonicalAddr }) { "Este endereço já está cadastrado." }
-        require(s.addresses.size < MAX_ADDRESSES) { "Limite de $MAX_ADDRESSES endereços confiáveis atingido." }
+        require(cleanLabel.isNotEmpty()) { com.lockwallet.app.ui.PL.NEED_LABEL }
+        require(s.addresses.none { it.address == canonicalAddr }) { com.lockwallet.app.ui.PL.ADDR_EXISTS }
+        require(s.addresses.size < MAX_ADDRESSES) { com.lockwallet.app.ui.PL.trustedLimit(MAX_ADDRESSES) }
 
         val rem = remainingCooldownMs(nowNetworkMs, nowBootCount, nowElapsedMs)
         require(rem == 0L) {
-            "Aguarde ${formatRemaining(rem)} para cadastrar um novo endereço confiável."
+            com.lockwallet.app.ui.PL.waitTrusted(formatRemaining(rem))
         }
 
         val entry = TrustedAddress(canonicalAddr, cleanLabel, nowNetworkMs)
@@ -165,15 +165,15 @@ class LightningPolicy(
         val s = load()
         check(!s.tampered) { TAMPER_MSG }
         val cleanLabel = SendPolicy.sanitizeLabel(rawLabel, MAX_LABEL)
-        require(cleanLabel.isNotEmpty()) { "Informe uma identificação para o endereço." }
-        require(s.addresses.any { it.address == address }) { "Endereço confiável não encontrado." }
+        require(cleanLabel.isNotEmpty()) { com.lockwallet.app.ui.PL.NEED_LABEL }
+        require(s.addresses.any { it.address == address }) { com.lockwallet.app.ui.PL.TRUSTED_MISSING }
         save(s.copy(addresses = s.addresses.map { if (it.address == address) it.copy(label = cleanLabel) else it }))
     }
 
     fun removeTrustedAddress(address: String) = synchronized(lock) {
         val s = load()
         check(!s.tampered) { TAMPER_MSG }
-        require(s.addresses.any { it.address == address }) { "Endereço confiável não encontrado." }
+        require(s.addresses.any { it.address == address }) { com.lockwallet.app.ui.PL.TRUSTED_MISSING }
         save(s.copy(addresses = s.addresses.filterNot { it.address == address }))
     }
 
@@ -281,7 +281,7 @@ class LightningPolicy(
         private const val MAGIC = "LWLP1\n"
         private const val MAC_LEN = 32
         private const val MAX_FILE_BYTES = 262_144
-        private const val TAMPER_MSG = "Armazenamento do Envio Relâmpago corrompido ou adulterado."
+        private val TAMPER_MSG get() = com.lockwallet.app.ui.PL.LIGHTNING_CORRUPT
 
         fun formatRemaining(ms: Long): String {
             val totalSec = ((ms + 999L) / 1000L).coerceAtLeast(1L)

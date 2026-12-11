@@ -112,7 +112,7 @@ private fun sectionTitle(s: SettingsSection): String = when (s) {
     SettingsSection.LIGHTNING -> tr("Lightning Send", "闪电发送", "त्वरित भेजें", "Envío Relámpago", "الإرسال السريع", "Envoi Éclair", "লাইটনিং সেন্ড", "Envio Relâmpago", "Kirim Kilat", "لائٹننگ سینڈ")
     SettingsSection.PRIVACY -> tr("Privacy", "隐私与节点", "गोपनीयता", "Privacidad", "الخصوصية", "Confidentialité", "গোপনীয়তা", "Privacidade", "Privasi", "پرائیویسی")
     SettingsSection.CURRENCY -> tr("Currency", "计价货币", "मुद्रा", "Moneda", "العملة", "Devise", "মুদ্রা", "Moeda", "Mata uang", "کرنسی")
-    SettingsSection.APPEARANCE -> tr("Appearance & Language", "外观与语言", "दिखावट और भाषा", "Apariencia e idioma", "المظهر واللغة", "Apparence et langue", "চেহারা ও ভাষা", "Aparência", "Tampilan & bahasa", "ظاہری شکل اور زبان")
+    SettingsSection.APPEARANCE -> tr("Appearance & Language", "外观与语言", "दिखावट और भाषा", "Apariencia e idioma", "المظهر واللغة", "Apparence et langue", "চেহারা ও ভাষা", "Aparência e idioma", "Tampilan & bahasa", "ظاہری شکل اور زبان")
     SettingsSection.ABOUT -> tr("About", "关于与更新", "बारे में", "Acerca de", "حول", "À propos", "সম্পর্কে", "Sobre", "Tentang", "تعارف")
 }
 
@@ -149,7 +149,7 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                     ListRow(S.SECURITY_CENTER, Ic.SHIELD, help = Help.SECURITY_CENTER, tag = "security-center") { c.go(Screen.SecurityCenter) }
                 }
                 if (c.vaultPresent) Group(tr("Access", "解锁与锁定", "पहुँच", "Acceso", "الوصول", "Accès", "অ্যাক্সেস", "Acesso", "Akses", "رسائی")) {
-                    val digitsVal = tr("${c.pinLength} digits", "${c.pinLength} 位数字", "${c.pinLength} अंक", "${c.pinLength} dígitos", "${c.pinLength} أرقام", "${c.pinLength} chiffres", "${c.pinLength} সংখ্যা", "${c.pinLength} dígitos", "${c.pinLength} digit", "${c.pinLength} ہندسے")
+                    val digitsVal = tr("${c.pinLength} digits", "${c.pinLength} 位数字", "${c.pinLength} अंक", "${c.pinLength} dígitos", "${arDigits(c.pinLength)}", "${c.pinLength} chiffres", "${c.pinLength} সংখ্যা", "${c.pinLength} dígitos", "${c.pinLength} digit", "${c.pinLength} ہندسے")
                     ListRow(tr("Vault PIN", "保险库 PIN", "वॉल्ट PIN", "PIN de la bóveda", "رمز PIN للخزنة", "PIN du coffre", "ভল্ট PIN", "PIN do cofre", "PIN brankas", "والٹ PIN"), Ic.KEY, value = digitsVal, help = Help.PIN, chevron = false, tag = "pin-info")
                     if (c.bioCapable) {
                         Divider()
@@ -201,7 +201,7 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                     "无遥测、无账号、无自有服务器。应用仅连接 Solana 主网，并在开启实时行情时连接 Coinbase 或 Kraken。",
                     "कोई टेलीमेट्री, खाता या निजी सर्वर नहीं। ऐप केवल Solana और Coinbase/Kraken से जुड़ता है।",
                     "Sin telemetría, cuenta ni servidor propio. La app habla solo con Solana y Coinbase o Kraken.",
-                    "بلا تتبع أو حسابات أو خادم خاص. يتصل التطبيق فقط بشبكة Solana وCoinbase أو Kraken.",
+                    "بلا تتبع أو حسابات أو خادم خاص. يتصل التطبيق فقط بشبكة Solana و Coinbase أو Kraken.",
                     "Aucune télémétrie, aucun compte ni serveur propriétaire.",
                     "কোনো টেলিমেট্রি, অ্যাকাউন্ট বা নিজস্ব সার্ভার নেই।",
                     "Sem telemetria, conta ou servidor próprio. O app fala só com a rede Solana e, com a cotação ligada, com Coinbase ou Kraken.",
@@ -214,10 +214,10 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                     ListRow(tr("Currency", "货币", "मुद्रा", "Moneda", "العملة", "Devise", "মুদ্রা", "Moeda", "Mata uang", "کرنسی"), Ic.COIN, value = "${fiatSymbol(c.fiat)} · ${c.fiat.name}", tag = "currency") { sheets.show { CurrencySheet(c) } }
                 }
                 Group(tr("Large amounts", "大额数字格式", "बड़ी राशियाँ", "Valores grandes", "المبالغ الكبيرة", "Grands montants", "বড় অঙ্ক", "Valores grandes", "Jumlah besar", "بڑی رقوم")) {
-                    val compWord = tr("Compact", "简写", "संक्षिप्त", "Compacto", "مختصر", "Compact", "সংক্ষিপ্ত", "Compacto", "Ringkas", "مختصر")
-                    val fullWord = tr("Full", "完整", "पूर्ण", "Completo", "كامل", "Complet", "পূর্ণ", "Completo", "Penuh", "مکمل")
+                    val compWord = tr("Compact", "简写", "संक्षिप्त", OS.LARGE_COMPACT, "مختصر", "Compact", "সংক্ষিপ্ত", OS.LARGE_COMPACT, "Ringkas", "مختصر")
+                    val fullWord = tr("Full", "完整", "पूर्ण", OS.LARGE_FULL, "كامل", "Complet", "পূর্ণ", OS.LARGE_FULL, "Penuh", "مکمل")
                     Segmented(listOf(compWord, fullWord), if (c.compactAmounts) 0 else 1,
-                        Modifier.padding(16.dp).testTag("compact-format"), segTags = listOf("Compacto", "Completo")) { c.setCompactAmountsPref(it == 0) }
+                        Modifier.padding(16.dp).testTag("compact-format"), segTags = listOf(OS.LARGE_COMPACT, OS.LARGE_FULL)) { c.setCompactAmountsPref(it == 0) }
                 }
                 Group(tr("Prices", "行情报价", "कीमतें", "Precios", "الأسعار", "Prix", "দর", "Preços", "Harga", "قیمتیں"), Help.PRICE) {
                     ToggleRow(tr("Live quote", "实时行情", "लाइव भाव", "Cotización en vivo", "السعر المباشر", "Cours en direct", "লাইভ দর", "Cotação ao vivo", "Harga langsung", "لائیو قیمت"), c.priceEnabled, Ic.BOLT, tag = "price-toggle") { c.setPriceOn(it) }
@@ -428,7 +428,7 @@ fun NetworkScreen(c: AppController) {
                 value = if (current.isEmpty()) tr("Default", "默认", "डिफ़ॉल्ट", "Predeterminado", "افتراضي", "Par défaut", "ডিফল্ট", "Padrão", "Bawaan", "ڈیفالٹ")
                     else tr("Custom", "自定义", "कस्टम", "Propio", "مخصص", "Personnalisé", "কাস্টম", "Próprio", "Kustom", "کسٹم"), chevron = false)
             Divider()
-            ListRow(tr("Fallback", "备用校验节点", "बैकअप", "Reserva", "الاحتياطي", "Secours", "ব্যাকআপ", "Reserva", "Cadangan", "بیک اپ"), Ic.SHIELD, hostLabel(cfg.secondaryUrl),
+            ListRow(tr("Fallback", "备用校验节点", "वैकल्पिक सर्वर", "Reserva", "الاحتياطي", "Secours", "বিকল্প সার্ভার", "Reserva", "Server cadangan", "متبادل سرور"), Ic.SHIELD, hostLabel(cfg.secondaryUrl),
                 value = tr("Fixed", "固定", "स्थिर", "Fijo", "ثابت", "Fixe", "স্থির", "Fixo", "Tetap", "مستقل"), chevron = false)
         }
         // V-16 NTPR: the fallback is only useful as a second, independent opinion. When the custom primary
@@ -445,7 +445,7 @@ fun NetworkScreen(c: AppController) {
                 "ব্যাকআপ নিষ্ক্রিয়: এটি আপনার কাস্টম প্রাইমারি থেকে স্বাধীন নয় (একই ডোমেইন)। মেয়াদ ও অজানা রেকর্ডের দ্বৈত যাচাই নেই।",
                 "Reserva desativada: ela não é independente do principal personalizado (mesmo domínio). Sem ela, não há dupla verificação para expirar registros ou resolver transações desconhecidas.",
                 "Cadangan dinonaktifkan: tidak independen dari server utama kustom (domain sama). Tidak ada verifikasi ganda untuk kedaluwarsa dan catatan yang tidak diketahui.",
-                "بیک اپ غیر فعال ہے: یہ آپ کی كسٹم پرائمری سے آزاد نہیں (ایک ہی ڈومین)۔ میعاد ختم ہونے اور نامعلوم ریکارڈز کی دہری تصدیق نہیں ہوتی۔",
+                "بیک اپ غیر فعال ہے: یہ آپ کی کسٹم پرائمری سے آزاد نہیں (ایک ہی ڈومین)۔ میعاد ختم ہونے اور نامعلوم ریکارڈز کی دہری تصدیق نہیں ہوتی۔",
             ),
             Ic.WARN,
             strong = true,
@@ -483,8 +483,8 @@ fun Detail(c: AppController, p: Platform, id: String) {
     val photoPath = c.profilePhotoPath(w.id)
     val pendingPhotoBytes = c.pendingProfilePhoto?.takeIf { it.first == w.id }?.second
     val photoPreview = rememberProfilePicture(null, pendingPhotoBytes, 0, 88.dp)
-    val addPhotoTxt = tr("Add photo", "添加头像", "फ़ोटो जोड़ें", "Añadir foto", "إضافة صورة", "Ajouter une photo", "ছবি যোগ করুন", "Adicionar fotografia", "Tambah foto", "تصویر شامل کریں")
-    val chgPhotoTxt = tr("Change photo", "更换头像", "फ़ोटो बदलें", "Cambiar foto", "تغيير الصورة", "Changer la photo", "ছবি পরিবর্তন করুন", "Alterar fotografia", "Ubah foto", "تصویر تبدیل کریں")
+    val addPhotoTxt = tr("Add photo", "添加头像", "फ़ोटो जोड़ें", "Añadir foto", "إضافة صورة", "Ajouter une photo", "ছবি যোগ করুন", "Adicionar foto", "Tambah foto", "تصویر شامل کریں")
+    val chgPhotoTxt = tr("Change photo", "更换头像", "फ़ोटो बदलें", "Cambiar foto", "تغيير الصورة", "Changer la photo", "ছবি পরিবর্তন করুন", "Alterar foto", "Ubah foto", "تصویر تبدیل کریں")
     val delWord = tr("DELETE", "DELETE", "DELETE", "ELIMINAR", "حذف", "SUPPRIMER", "DELETE", "EXCLUIR", "HAPUS", "DELETE")
 
     val isSelected = c.chain.wallet()?.id == w.id
@@ -523,20 +523,20 @@ fun Detail(c: AppController, p: Platform, id: String) {
                     }
                     (v.total ?: v.lamports)?.let { stat(Compact.sol(it, Compact.enabled), tr("total", "总计", "कुल", "total", "إجمالي", "total", "মোট", "no total", "total", "کل")) }
                     val nTok = (c.chain.tokens as? com.lockwallet.app.Loadable.Ready)?.value?.size
-                    if (nTok != null) stat(nTok.toString(), if (nTok == 1) "token" else "tokens")
+                    if (nTok != null) stat(nTok.toString(), if (nTok == 1) tr("token", "个代币", "टोकन", "token", "رمز", "jeton", "টোকেন", "token", "token", "ٹوکن") else tr("tokens", "个代币", "टोकन", "tokens", if (nTok in 3..10) "رموز" else "رمزًا", "jetons", "টোকেন", "tokens", "token", "ٹوکنز"))
                 }
             }
 
         if (photoPreview != null) {
             Card(padding = 14.dp) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val prevDesc = tr("Profile photo preview", "头像预览", "प्रोफ़ाइल फ़ोटो पूर्वावलोकन", "Vista previa de foto", "معاينة الصورة", "Aperçu de la photo", "ছবির প্রিভিউ", "Prévia da fotografia de perfil", "Pratinjau foto profil", "پروفائل تصویر کا پیش منظر")
+                    val prevDesc = tr("Profile photo preview", "头像预览", "प्रोफ़ाइल फ़ोटो पूर्वावलोकन", "Vista previa de foto", "معاينة الصورة", "Aperçu de la photo", "ছবির প্রিভিউ", "Prévia da foto de perfil", "Pratinjau foto profil", "پروفائل تصویر کا پیش منظر")
                     Box(Modifier.size(88.dp).clip(CircleShape).semantics { contentDescription = prevDesc }) { ProfilePictureView(photoPreview) }
                     Spacer(Modifier.size(12.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(tr("Use this photo?", "使用这张头像？", "क्या यह फ़ोटो उपयोग करें?", "¿Usar esta foto?", "استخدام هذه الصورة؟", "Utiliser cette photo ?", "এই ছবিটি ব্যবহার করবেন?", "Usar esta fotografia?", "Gunakan foto ini?", "کیا یہ تصویر استعمال کریں؟"), color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Use this photo?", "使用这张头像？", "क्या यह फ़ोटो उपयोग करें?", "¿Usar esta foto?", "استخدام هذه الصورة؟", "Utiliser cette photo ?", "এই ছবিটি ব্যবহার করবেন?", "Usar esta foto?", "Gunakan foto ini?", "کیا یہ تصویر استعمال کریں؟"), color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Primary(tr("Save photo", "保存头像", "फ़ोटो सहेजें", "Guardar foto", "حفظ الصورة", "Enregistrer la photo", "ছবি সংরক্ষণ করুন", "Salvar foto", "Simpan foto", "تصویر محفوظ کریں"), icon = Ic.CHECK) { c.savePendingProfilePhoto(w.id) }
-                        Secondary(tr("Discard", "放弃", "छोड़ें", "Descartar", "تجاهل", "Ignorer", "বাতিল", "Descartar", "Buang", "رد کریں")) { c.discardPendingProfilePhoto() }
+                        Secondary(tr("Discard", "放弃", "छोड़ें", "Descartar", "إلغاء", "Annuler", "বাতিল", "Descartar", "Buang", "رد کریں")) { c.discardPendingProfilePhoto() }
                     }
                 }
             }
@@ -557,7 +557,7 @@ fun Detail(c: AppController, p: Platform, id: String) {
             }
             if (photoPath != null) {
                 Divider()
-                ListRow(tr("Remove photo", "移除头像", "फ़ोटो हटाएँ", "Eliminar foto", "إزالة الصورة", "Supprimer la photo", "ছবি সরান", "Remover fotografia", "Hapus foto", "تصویر ہٹائیں"), Ic.TRASH, tag = "profile-photo-remove") { c.removeProfilePhoto(w.id) }
+                ListRow(tr("Remove photo", "移除头像", "फ़ोटो हटाएँ", "Eliminar foto", "إزالة الصورة", "Supprimer la photo", "ছবি সরান", "Remover foto", "Hapus foto", "تصویر ہٹائیں"), Ic.TRASH, tag = "profile-photo-remove") { c.removeProfilePhoto(w.id) }
             }
         }
 
@@ -598,7 +598,7 @@ fun Detail(c: AppController, p: Platform, id: String) {
                     ),
                     Ic.WARN, Help.DELETE_WALLET, strong = true,
                 )
-                Field(typed, { if (it.length <= 16) typed = it }, tr("Type $delWord", "输入 $delWord", "$delWord टाइप करें", "Escribe $delWord", "اكتب $delWord", "Tapez $delWord", "$delWord লিখুন", "Digite EXCLUIR", "Ketik $delWord", "$delWord لکھیں"))
+                Field(typed, { if (it.length <= 16) typed = it }, tr("Type $delWord", "输入 $delWord", "$delWord टाइप करें", "Escribe $delWord", "اكتب $delWord", "Tapez $delWord", "$delWord লিখুন", "Digite $delWord", "Ketik $delWord", "$delWord لکھیں"))
                 val matchesDelete = typed.trim().equals(delWord, ignoreCase = true) || typed.trim().equals("EXCLUIR", ignoreCase = true)
                 if (matchesDelete) Primary(delTitle, icon = Ic.TRASH) { confirmDelete = false; typed = ""; c.go(Screen.Authorize(AuthPurpose.DeleteWallet(w.id))) }
                 Secondary(S.CANCEL) { confirmDelete = false; typed = "" }

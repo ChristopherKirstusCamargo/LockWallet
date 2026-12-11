@@ -107,13 +107,13 @@ fun Welcome(c: AppController) {
         )
         SpacerH(10.dp)
         Text(
-            "Sua chave, seu dinheiro.\nSolana com segurança de cofre.",
+            OS.TAGLINE,
             color = C.dim, fontSize = 16.sp, lineHeight = 23.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().rise(1),
         )
         SpacerH(32.dp)
         Column(Modifier.fillMaxWidth().rise(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Criar uma carteira", Modifier.fillMaxWidth(), tag = "create") { c.startFlow(FlowMode.CREATE) }
-            PillButton("Adicionar uma carteira existente", Modifier.fillMaxWidth(), filled = false, tag = "restore") { c.startFlow(FlowMode.RESTORE) }
+            PillButton(OS.WELCOME_CREATE, Modifier.fillMaxWidth(), tag = "create") { c.startFlow(FlowMode.CREATE) }
+            PillButton(OS.WELCOME_ADD, Modifier.fillMaxWidth(), filled = false, tag = "restore") { c.startFlow(FlowMode.RESTORE) }
             CloudPill(c)
         }
         SpacerH(12.dp)
@@ -131,9 +131,9 @@ fun LengthChoice(c: AppController) {
         onBack = { c.discardDraft(); c.home() }, step = 0, help = Help.PHRASE_LENGTH,
     ) {
         FlatGroup {
-            OptionRow(S.LENGTH_12, "Mais fácil de anotar sem erro", Ic.FILE, selected = d.words == 12, tag = "len-12") { d.words = 12; c.go(Screen.Warning) }
+            OptionRow(S.LENGTH_12, OS.LEN12_SUB, Ic.FILE, selected = d.words == 12, tag = "len-12") { d.words = 12; c.go(Screen.Warning) }
             RowHairline()
-            OptionRow(S.LENGTH_24, "Margem extra para grandes reservas", Ic.SHIELD, selected = d.words == 24, tag = "len-24") { d.words = 24; c.go(Screen.Warning) }
+            OptionRow(S.LENGTH_24, OS.LEN24_SUB, Ic.SHIELD, selected = d.words == 24, tag = "len-24") { d.words = 24; c.go(Screen.Warning) }
         }
     }
 }
@@ -212,15 +212,15 @@ fun RestoreMethod(c: AppController) = StepScaffold(
     onBack = { c.discardDraft(); c.home() }, help = Help.RESTORE_PRIVACY,
 ) {
     FlatGroup {
-        OptionRow(S.R_PHRASE, "Palavras em inglês, na ordem", Ic.FILE, tag = "r-phrase") { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }
+        OptionRow(S.R_PHRASE, OS.R_PHRASE_SUB, Ic.FILE, tag = "r-phrase") { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }
         RowHairline()
-        OptionRow(S.R_LWRP, "Arquivo de backup da Lock Wallet + senha", Ic.SHIELD, tag = "r-lwrp") { c.go(Screen.RestoreInput(RestoreKind.LWRP)) }
+        OptionRow(S.R_LWRP, OS.R_LWRP_SUB, Ic.SHIELD, tag = "r-lwrp") { c.go(Screen.RestoreInput(RestoreKind.LWRP)) }
         RowHairline()
         OptionRow(CS.RESTORE_TITLE, CS.RESTORE_SUB, Ic.GLOBE, tag = "r-cloud") { c.go(Screen.CloudRestore) }
         RowHairline()
-        OptionRow(S.R_PRIVKEY, "Uma única conta, sem frase", Ic.KEY, tag = "r-privkey") { c.go(Screen.RestoreInput(RestoreKind.PRIVATE_KEY)) }
+        OptionRow(S.R_PRIVKEY, OS.R_PRIVKEY_SUB, Ic.KEY, tag = "r-privkey") { c.go(Screen.RestoreInput(RestoreKind.PRIVATE_KEY)) }
         RowHairline()
-        OptionRow(S.R_JSON, "Arquivo id.json de ferramentas Solana", Ic.CHIP, tag = "r-json") { c.go(Screen.RestoreInput(RestoreKind.KEYPAIR_JSON)) }
+        OptionRow(S.R_JSON, OS.R_JSON_SUB, Ic.CHIP, tag = "r-json") { c.go(Screen.RestoreInput(RestoreKind.KEYPAIR_JSON)) }
     }
 }
 
@@ -254,7 +254,7 @@ private fun ThirdPartyImeNotice() {
     }
     if (ime.isNotEmpty() && OEM_IME_PREFIXES.none { ime.startsWith(it) }) {
         Notice(
-            "O teclado ativo ($ime) não é do fabricante do aparelho. Um teclado de terceiros pode gravar tudo o que você digitar aqui, inclusive a frase de recuperação e a senha. Para digitar segredos, prefira o teclado original do sistema (Configurações, Idioma e entrada) ou use o botão Colar.",
+            OS.imeWarning(ime),
             Ic.WARN, strong = true,
         )
     }
@@ -271,10 +271,10 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
     var file by remember { mutableStateOf<ByteArray?>(null) }
     DisposableEffect(Unit) { onDispose { text = ""; file?.fill(0) } }
     val (title, sub, help) = when (kind) {
-        RestoreKind.PHRASE -> Triple("Digite sua frase de recuperação", "As palavras separadas por espaço, na ordem.", Help.PHRASE)
-        RestoreKind.LWRP -> Triple("Recovery Package", "Escolha o arquivo .lwrp e digite a senha dele.", Help.LWRP)
-        RestoreKind.PRIVATE_KEY -> Triple("Chave privada", "Cole a chave exportada da outra carteira.", Help.PRIVATE_KEY)
-        RestoreKind.KEYPAIR_JSON -> Triple("Arquivo keypair", "Escolha o arquivo .json com 64 números.", Help.KEYPAIR_JSON)
+        RestoreKind.PHRASE -> Triple(OS.IN_PHRASE_TITLE, OS.IN_PHRASE_SUB, Help.PHRASE)
+        RestoreKind.LWRP -> Triple(OS.RECOVERY_PACKAGE, OS.IN_LWRP_SUB, Help.LWRP)
+        RestoreKind.PRIVATE_KEY -> Triple(OS.IN_PRIVKEY_TITLE, OS.IN_PRIVKEY_SUB, Help.PRIVATE_KEY)
+        RestoreKind.KEYPAIR_JSON -> Triple(OS.IN_JSON_TITLE, OS.IN_JSON_SUB, Help.KEYPAIR_JSON)
     }
     val valid = when (kind) {
         RestoreKind.PHRASE -> phraseLooksComplete(text)
@@ -292,7 +292,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
                 Modifier.fillMaxWidth().testTag("mnemonic-suggestions"),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("Sugestões BIP-39", color = C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(OS.BIP39_SUGGEST, color = C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -319,7 +319,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         // Typed secrets (phrase, private key, LWRP password) pass through the active IME; warn about third-party keyboards.
         if (kind != RestoreKind.KEYPAIR_JSON) ThirdPartyImeNotice()
         val pasteChip = @Composable {
-            Chip("Colar", Modifier.padding(end = 8.dp).testTag("paste"), icon = Ic.PASTE) {
+            Chip(OS.PASTE, Modifier.padding(end = 8.dp).testTag("paste"), icon = Ic.PASTE) {
                 p.pasteSecret()?.let { pasted ->
                     text = when (kind) {
                         RestoreKind.PHRASE -> MnemonicPhraseInput.normalize(pasted).take(400)
@@ -338,7 +338,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
                 val n = text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
                 // Word counter + the accepted lengths; the matched length lights up.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (n == 1) "1 palavra" else "$n palavras", color = if (valid) C.text else C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (n == 1) OS.ONE_WORD else OS.words(n), color = if (valid) C.text else C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     if (valid) { Spacer(Modifier.width(6.dp)); Icon(Ic.CHECK, C.up, 14.dp) }
                     Spacer(Modifier.weight(1f))
                     Text("12 · 15 · 18 · 21 · 24", color = C.dim, fontSize = 12.sp, maxLines = 1)
@@ -348,7 +348,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
             RestoreKind.PRIVATE_KEY -> Field(text, { text = it.trim().take(100) }, S.PRIVKEY_INPUT, secret = true, mono = true, trailing = { pasteChip() })
             RestoreKind.KEYPAIR_JSON, RestoreKind.LWRP -> {
                 FlatGroup {
-                    ListRow(if (file == null) S.PICK_FILE else "Arquivo selecionado", Ic.FILE, subtitle = file?.let { "${it.size} bytes" }) {
+                    ListRow(if (file == null) S.PICK_FILE else OS.FILE_PICKED, Ic.FILE, subtitle = file?.let { OS.bytes(it.size) }) {
                         p.openDocument { b -> file?.fill(0); file = b; if (b == null) c.error = S.BAD_FILE }
                     }
                 }
@@ -361,7 +361,7 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
 @Composable
 fun NameWallet(c: AppController) {
     val d = c.draft ?: return
-    var name by remember { mutableStateOf("Conta 1") }
+    var name by remember { mutableStateOf(OS.DEFAULT_NAME) }
     StepScaffold(
         S.NAME_TITLE,
         tr("Only you see it. You can change it later.", "只有您能看到，之后可以修改。", "यह सिर्फ़ आपको दिखेगा। बाद में बदल सकते हैं।", "Solo tú lo ves. Puedes cambiarlo después.", "لا يراه غيرك. يمكنك تغييره لاحقاً.", "Vous seul le voyez. Modifiable plus tard.", "শুধু আপনিই দেখবেন। পরে বদলানো যায়।", "Só você vê. Dá para mudar depois.", "Hanya Anda yang melihatnya. Bisa diubah nanti.", "یہ صرف آپ کو نظر آئے گا۔ بعد میں بدل سکتے ہیں۔"),
@@ -395,13 +395,13 @@ private fun PinLengthOption(length: Int, selected: Boolean, modifier: Modifier =
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
         // "8\u00A0dígitos" keeps the number with its word; WordSafeText shrinks rather than split "dígi/tos".
-        WordSafeText("$length\u00A0dígitos", androidx.compose.ui.text.TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold))
+        WordSafeText(OS.digits(length), androidx.compose.ui.text.TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold))
         Text(
             when (length) {
-                6 -> "Compatibilidade"
-                8 -> "Recomendado"
-                10 -> "Mais longo"
-                else -> "Máximo"
+                6 -> OS.PIN_COMPAT
+                8 -> OS.PIN_RECOMMENDED
+                10 -> OS.PIN_LONGER
+                else -> OS.PIN_MAX
             },
             color = sub, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
@@ -416,8 +416,8 @@ fun PinCreate(c: AppController) {
     DisposableEffect(Unit) { onDispose { first?.fill('\u0000') } }
     StepScaffold(
         tr("Your Lock Wallet PIN", "您的 Lock Wallet PIN", "आपका Lock Wallet PIN", "Tu PIN de Lock Wallet", "رمز PIN الخاص بـ Lock Wallet", "Votre PIN Lock Wallet", "আপনার Lock Wallet PIN", "Seu PIN da Lock Wallet", "PIN Lock Wallet Anda", "آپ کا Lock Wallet PIN"),
-        if (first == null) "Mais dígitos, mais resistência contra tentativas de adivinhação."
-        else "Digite o mesmo PIN mais uma vez.",
+        if (first == null) OS.PIN_CREATE_SUB
+        else OS.PIN_CONFIRM_SUB,
         onBack = { c.home() }, help = Help.PIN,
     ) {
         if (first == null) {
@@ -456,16 +456,16 @@ fun BioChoice(c: AppController) {
     val biometric = remember { c.capabilities.biometricAvailability() }
     val biometricReady = biometric == com.lockwallet.custody.local.BiometricAvailability.AVAILABLE
     StepScaffold(
-        "Proteção do cofre",
-        "PIN + biometria forte",
+        OS.VAULT_TITLE,
+        OS.VAULT_SUB,
         onBack = { c.go(Screen.PinCreate) }, help = Help.BIOMETRIC,
         bottom = {
             ErrorText(c.error)
             // The vault is only created with a secure lock screen AND strong biometrics (no PIN-only local vault).
             when {
-                !deviceSecure || !biometricReady -> PillButton("Criar cofre protegido", Modifier.fillMaxWidth(), enabled = false, icon = Ic.SHIELD, tag = "bio-enable-blocked") {}
+                !deviceSecure || !biometricReady -> PillButton(OS.VAULT_CREATE, Modifier.fillMaxWidth(), enabled = false, icon = Ic.SHIELD, tag = "bio-enable-blocked") {}
                 c.busy -> Busy()
-                else -> PillButton("Criar cofre protegido", Modifier.fillMaxWidth(), icon = Ic.SHIELD, tag = "bio-enable") {
+                else -> PillButton(OS.VAULT_CREATE, Modifier.fillMaxWidth(), icon = Ic.SHIELD, tag = "bio-enable") {
                     c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
                 }
             }
@@ -474,11 +474,11 @@ fun BioChoice(c: AppController) {
         // What is missing is said up front, in the scrolling content, so it never squeezes the page on small phones.
         when {
             !deviceSecure -> Notice(
-                "Configure primeiro um bloqueio de tela seguro no Android (PIN, padrão ou senha). Sem ele, a Lock Wallet não cria um cofre local.",
+                OS.VAULT_NEED_LOCK,
                 Ic.WARN, strong = true,
             )
             !biometricReady -> Notice(
-                "Cadastre uma biometria forte nas configurações do Android. A Lock Wallet exige essa confirmação em cada uso da chave principal; biometria fraca, indisponível ou não cadastrada não é aceita.",
+                OS.VAULT_NEED_BIO,
                 Ic.WARN, strong = true,
             )
         }
@@ -486,13 +486,13 @@ fun BioChoice(c: AppController) {
             Emblem(Ic.FINGER, minOf(maxWidth * 0.62f, 200.dp))
         }
         FlatGroup {
-            PointRow(Ic.CHIP, "A chave principal do cofre fica no Android Keystore.")
+            PointRow(Ic.CHIP, OS.VAULT_P1)
             RowHairline(72.dp)
-            PointRow(Ic.FINGER, "Ela só é liberada após uma biometria forte, em cada operação.")
+            PointRow(Ic.FINGER, OS.VAULT_P2)
             RowHairline(72.dp)
-            PointRow(Ic.LOCK, "Depois, o PIN da Lock Wallet abre a carteira e autoriza ações sensíveis.")
+            PointRow(Ic.LOCK, OS.VAULT_P3)
         }
-        Body("Não há opção de criar um cofre local protegido apenas pelo PIN.")
+        Body(OS.VAULT_P4)
     }
 }
 
@@ -502,39 +502,39 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
     LaunchedEffect(purpose) { c.lockMessage = null; c.refreshLockout() }
     LaunchedEffect(c.lockoutMs > 0) { while (c.lockoutMs > 0) { delay(1000); c.refreshLockout() } }
     val title = when (purpose) {
-        null -> "Bem-vindo de volta"
-        com.lockwallet.app.AuthPurpose.SealDraft -> "Confirme para guardar a nova carteira"
-        is com.lockwallet.app.AuthPurpose.RevealPhrase -> "Confirme para ver a frase"
-        is com.lockwallet.app.AuthPurpose.ExportLwrp -> "Confirme para exportar"
-        is com.lockwallet.app.AuthPurpose.AddAccount -> "Confirme para adicionar a conta"
-        is com.lockwallet.app.AuthPurpose.Sign -> "Confirme para assinar"
-        is com.lockwallet.app.AuthPurpose.PrivacyOpen -> "Autorize o saldo confidencial"
-        is com.lockwallet.app.AuthPurpose.PrivacySign -> "Confirme a operação confidencial"
-        is com.lockwallet.app.AuthPurpose.LoosenPolicy -> "Confirme o PIN para alterar a proteção"
-        is com.lockwallet.app.AuthPurpose.AddContact -> "Confirme o PIN para salvar o contato"
-        is com.lockwallet.app.AuthPurpose.RenameContact -> "Confirme o PIN para renomear o contato"
-        is com.lockwallet.app.AuthPurpose.RemoveContact -> "Confirme o PIN para excluir o contato"
-        com.lockwallet.app.AuthPurpose.OpenLightningSettings -> "Confirme para abrir o Envio Relâmpago"
-        is com.lockwallet.app.AuthPurpose.AddLightningAddress -> "Confirme para cadastrar endereço confiável"
-        is com.lockwallet.app.AuthPurpose.RenameLightningAddress -> "Confirme para renomear endereço confiável"
-        is com.lockwallet.app.AuthPurpose.RemoveLightningAddress -> "Confirme para remover endereço confiável"
-        is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> "Confirme para alterar a taxa Relâmpago"
-        is com.lockwallet.app.AuthPurpose.LightningSign -> "Confirme o Envio Relâmpago com PIN"
-        com.lockwallet.app.AuthPurpose.EnableBiometric -> "Confirme o PIN para ativar a digital"
-        is com.lockwallet.app.AuthPurpose.SetBioWindow -> "Confirme o PIN para aumentar o prazo"
-        is com.lockwallet.app.AuthPurpose.DeleteWallet -> "Confirme o PIN para excluir a carteira"
+        null -> OS.LOCK_WELCOME
+        com.lockwallet.app.AuthPurpose.SealDraft -> OS.A_SEAL
+        is com.lockwallet.app.AuthPurpose.RevealPhrase -> OS.A_REVEAL
+        is com.lockwallet.app.AuthPurpose.ExportLwrp -> OS.A_EXPORT
+        is com.lockwallet.app.AuthPurpose.AddAccount -> OS.A_ADD_ACCOUNT
+        is com.lockwallet.app.AuthPurpose.Sign -> OS.A_SIGN
+        is com.lockwallet.app.AuthPurpose.PrivacyOpen -> OS.A_PRIVACY_OPEN
+        is com.lockwallet.app.AuthPurpose.PrivacySign -> OS.A_PRIVACY_SIGN
+        is com.lockwallet.app.AuthPurpose.LoosenPolicy -> OS.A_LOOSEN
+        is com.lockwallet.app.AuthPurpose.AddContact -> OS.A_ADD_CONTACT
+        is com.lockwallet.app.AuthPurpose.RenameContact -> OS.A_RENAME_CONTACT
+        is com.lockwallet.app.AuthPurpose.RemoveContact -> OS.A_REMOVE_CONTACT
+        com.lockwallet.app.AuthPurpose.OpenLightningSettings -> OS.A_OPEN_LIGHTNING
+        is com.lockwallet.app.AuthPurpose.AddLightningAddress -> OS.A_ADD_TRUSTED
+        is com.lockwallet.app.AuthPurpose.RenameLightningAddress -> OS.A_RENAME_TRUSTED
+        is com.lockwallet.app.AuthPurpose.RemoveLightningAddress -> OS.A_REMOVE_TRUSTED
+        is com.lockwallet.app.AuthPurpose.SetLightningMultiplier -> OS.A_LIGHTNING_MULT
+        is com.lockwallet.app.AuthPurpose.LightningSign -> OS.A_LIGHTNING_SIGN
+        com.lockwallet.app.AuthPurpose.EnableBiometric -> OS.A_ENABLE_BIO
+        is com.lockwallet.app.AuthPurpose.SetBioWindow -> OS.A_BIO_WINDOW
+        is com.lockwallet.app.AuthPurpose.DeleteWallet -> OS.A_DELETE_WALLET
     }
     val biometricViewUnlock = c.canUseBiometric && purpose.biometricAllowed()
     val sub = when (purpose) {
         null -> when {
-            c.biometricPolicyRefreshing -> "Conferindo a segurança do aparelho…"
-            biometricViewUnlock -> "Use a digital ou digite o PIN."
-            c.bioEnabled -> "Digital indisponível agora. Digite o PIN."
+            c.biometricPolicyRefreshing -> OS.LOCK_CHECKING
+            biometricViewUnlock -> OS.LOCK_BIO_OR_PIN
+            c.bioEnabled -> OS.LOCK_BIO_DOWN
             else -> S.PIN_ENTER
         }
         is com.lockwallet.app.AuthPurpose.Sign -> c.chain.prepared?.intent?.summary
         is com.lockwallet.app.AuthPurpose.LightningSign -> c.chain.lightningPrepared?.intent?.summary
-        is com.lockwallet.app.AuthPurpose.PrivacyOpen -> "O saldo confidencial será sincronizado."
+        is com.lockwallet.app.AuthPurpose.PrivacyOpen -> OS.LOCK_PRIVACY_SUB
         is com.lockwallet.app.AuthPurpose.PrivacySign -> c.chain.privacyReview?.let { Fmt.sol(it.amountLamports) + " SOL · " + it.visibility }
         else -> S.PIN_ENTER
     }
@@ -571,7 +571,7 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
             Row(verticalAlignment = Alignment.CenterVertically) { Body(S.lockedOut(c.lockoutMs), C.text, align = TextAlign.Center, modifier = Modifier.weight(1f, fill = false)); HelpIcon(Help.LOCKOUT, 18.dp) }
             Spacer(Modifier.weight(1f))
         } else if (c.finalizingManualLock) {
-            Busy("Gravando bloqueio por PIN…")
+            Busy(OS.SAVING_PIN_LOCK)
             Spacer(Modifier.weight(1f))
         } else if (c.busy) { Busy(S.UNLOCKING); Spacer(Modifier.weight(1f)) }
         else {

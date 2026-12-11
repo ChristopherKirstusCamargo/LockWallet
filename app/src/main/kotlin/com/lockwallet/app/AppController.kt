@@ -147,15 +147,15 @@ enum class SettingsSection { SECURITY, LIGHTNING, CURRENCY, PRIVACY, WALLETS, AP
 /** In-progress create/restore. Holds secret material only until sealed or discarded. */
 class Draft(val mode: FlowMode) {
     var words: Int = 12
-    var material: PendingMaterial? = null
+    var material: PendingMaterial? by mutableStateOf(null)
     var quiz: List<QuizQuestion> = emptyList()
-    var account: DiscoveredAccount? = null
+    var account: DiscoveredAccount? by mutableStateOf(null)
     var name: String = ""
     var newPin: CharArray? = null
     /** Started from the welcome cloud pill: the connected account decides between restore and create. */
     var cloudAuto: Boolean = false
     /** Cloud onboarding found no backup: a new wallet is created and its encrypted copy uploaded once sealed. */
-    var cloudCreate: Boolean = false
+    var cloudCreate: Boolean by mutableStateOf(false)
 
     fun discard() {
         material?.close(); material = null
@@ -510,9 +510,9 @@ class AppController(
 
     internal suspend fun authorizeLightningSendInOp() {
         val w = chain.wallet() ?: run { error = S.NO_WALLET; return }
-        val p = chain.lightningPrepared ?: run { error = "Prepare a transferência antes de confirmar."; return }
+        val p = chain.lightningPrepared ?: run { error = com.lockwallet.app.ui.PL.PREPARE_FIRST; return }
         if (!p.signable || p.intent.wallet != w.address) {
-            error = "Transferência não autorizável."
+            error = com.lockwallet.app.ui.PL.NOT_AUTHORIZABLE
             return
         }
         if (lightningBiometricReady) {
@@ -524,13 +524,13 @@ class AppController(
     }
 
     private suspend fun authorizeLightningWithBiometric(walletId: String) {
-        val p = chain.lightningPrepared ?: run { error = "Prepare a transferência antes de confirmar."; return }
-        val dest = chain.lightningSelectedDest ?: run { error = "Destinatário inválido."; return }
-        val trusted = chain.lightningPolicy.trustedAddress(dest) ?: run { error = "O destinatário não consta nos Endereços confiáveis."; return }
+        val p = chain.lightningPrepared ?: run { error = com.lockwallet.app.ui.PL.PREPARE_FIRST; return }
+        val dest = chain.lightningSelectedDest ?: run { error = com.lockwallet.app.ui.PL.BAD_RECIPIENT; return }
+        val trusted = chain.lightningPolicy.trustedAddress(dest) ?: run { error = com.lockwallet.app.ui.PL.NOT_TRUSTED; return }
         val amountLamports = p.intent.amountUnits ?: 0L
         val feeLamports = p.feeLamports ?: 0L
         val promptSub = "${com.lockwallet.app.ui.Fmt.sol(amountLamports)} SOL → ${trusted.label}"
-        val promptDesc = "${com.lockwallet.app.ui.groupedAddress(dest)}\nTaxa: ${com.lockwallet.app.ui.Fmt.sol(feeLamports)} SOL"
+        val promptDesc = com.lockwallet.app.ui.PL.fee(com.lockwallet.app.ui.groupedAddress(dest), com.lockwallet.app.ui.Fmt.sol(feeLamports))
         lastLightningPromptContext = promptSub to promptDesc
         val requestEpoch = lifecycleEpoch
         val t = try {
@@ -540,7 +540,7 @@ class AppController(
             when (e.reason) {
                 CustodyException.Reason.BIO_INVALIDATED -> error = S.BIO_INVALIDATED
                 CustodyException.Reason.BIO_PIN_REQUIRED, CustodyException.Reason.BIO_NOT_ENROLLED -> {
-                    error = "Biometria indisponível agora. Confirme com PIN (limite de 0,5 SOL)."
+                    error = com.lockwallet.app.ui.PL.BIO_DOWN_LIMIT
                 }
                 else -> throw e
             }
@@ -620,7 +620,7 @@ class AppController(
                 // Fail closed in this process even if a subsequent gate refresh still reports READY.
                 manualLockFailClosed = true
                 bioReady = false
-                error = "Não foi possível gravar o bloqueio biométrico. A carteira permanece bloqueada nesta sessão."
+                error = com.lockwallet.app.ui.PL.BIO_LOCK_FAIL
             } finally {
                 manualLockPersisting = false
                 finalizingManualLock = false
@@ -793,7 +793,7 @@ class AppController(
             catch (e: com.lockwallet.data.rpc.RpcException) { error = S.rpc(e) }
             catch (e: ChainModel.UserError) { error = e.message }
             catch (e: ProfilePhotoException) { error = e.message }
-            catch (e: com.lockwallet.core.solana.MalformedException) { error = "Dados inválidos recebidos da rede. Nada foi assinado." }
+            catch (e: com.lockwallet.core.solana.MalformedException) { error = com.lockwallet.app.ui.PL.BAD_NETWORK_DATA }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             // Last line of defence: an unexpected answer (hostile/garbled RPC, platform quirk) must never crash the
             // wallet mid-flow. Nothing is signed on this path; the message carries no secret.
@@ -1078,7 +1078,7 @@ class AppController(
                             r.session.close()
                             // A lock happened mid-confirmation (e.g. the app went to the background). The user
                             // already typed PIN+bio and deserves a clear reason instead of silence.
-                            if (purpose != null) error = "Sessão encerrada por segurança. Confirme de novo."
+                            if (purpose != null) error = com.lockwallet.app.ui.PL.SESSION_ENDED
                             return@launchOp
                         }
                         lockMessage = null; lockoutMs = 0
@@ -1094,7 +1094,7 @@ class AppController(
                                 false
                             }
                             migrationWarning = if (migrated) null else
-                                "A atualização da proteção não foi concluída. A proteção anterior continua valendo e a atualização será tentada de novo no próximo desbloqueio por PIN."
+                                com.lockwallet.app.ui.PL.UPGRADE_PENDING
                         }
                         refreshKdfMigrationStatus()
                         // A pause can occur during migration/biometric confirmation. Never reopen a stale session.
@@ -1322,7 +1322,7 @@ class AppController(
             // why nothing was saved.
             externalPicker = false
             clearExport()
-            error = "Nenhum aplicativo de documentos disponível para salvar o backup."
+            error = com.lockwallet.app.ui.PL.NO_DOCS_APP
         }
     }
 

@@ -313,12 +313,12 @@ private fun HomeTab(c: AppController, p: Platform) {
     }
     if (c.needsBackup(w)) BackupCard(c, w)
     (c.chain.balance as? Loadable.Failed)?.let {
-        Notice(tr("Offline", "无网络连接", "ऑफ़लाइन", "Sin conexión", "غير متصل", "Hors ligne", "সংযোগ নেই", "Sem conexão", "Tanpa koneksi", "کنکশন نہیں"), Ic.GLOBE, Help.RPC)
+        Notice(tr("Offline", "无网络连接", "ऑफ़लाइन", "Sin conexión", "غير متصل", "Hors ligne", "সংযোগ নেই", "Sem conexão", "Tanpa koneksi", "کنکشن نہیں"), Ic.GLOBE, Help.RPC)
     }
     val segTokens = tr("Tokens", "代币", "टोकन", "Tokens", "الرموز", "Jetons", "টোকেন", "Tokens", "Token", "ٹوکنز")
-    val segActivity = tr("Activity", "活动", "गतिविधि", "Actividad", "النشاط", "Activité", "কার্যকলাপ", "Atividade", "Aktivitas", "سرگرمی")
+    val segActivity = tr("Activity", "活动", "गतिविधि", "Actividad", "النشاط", "Activité", "কার্যকলাপ", OS.ACTIVITY, "Aktivitas", "سرگرمی")
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ChipTabs(listOf(segTokens, segActivity), c.homeSegment, Modifier.weight(1f), segTags = listOf("Tokens", "Atividade")) { c.homeSegment = it }
+        ChipTabs(listOf(segTokens, segActivity), c.homeSegment, Modifier.weight(1f), segTags = listOf("Tokens", OS.ACTIVITY)) { c.homeSegment = it }
         HelpIcon(if (c.homeSegment == 0) Help.TOKENS else Help.TX_STATUS, 18.dp)
     }
     AnimatedContent(c.homeSegment, transitionSpec = {
@@ -590,7 +590,7 @@ private fun BackupCard(c: AppController, w: WalletInfo) =
         Spacer(Modifier.width(14.dp))
         androidx.compose.foundation.layout.FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Back up wallet", "请立即备份", "बैकअप लें", "Haz el respaldo", "انسخ احتياطياً", "Sauvegarder", "ব্যাকআপ নিন", "Faça o backup", "Buat cadangan", "بیک اپ لیں"), color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Back up wallet", "请立即备份", "बैकअप लें", "Haz una copia de seguridad", "انسخ احتياطياً", "Sauvegarder", "ব্যাকআপ নিন", "Faça o backup", "Buat cadangan", "بیک اپ لیں"), color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Chip(tr("Required", "必需", "अनिवार्य", "Obligatorio", "إلزامي", "Requis", "আবশ্যক", "Obrigatório", "Wajib", "لازمی"))
         }
         HelpIcon(Help.BACKUP_REQUIRED, 16.dp)

@@ -36,12 +36,12 @@ object Curated {
 
     /** Verified on-chain 2026-11-19 (epoch 1091) via getVoteAccounts — see docs/adr/0022-validadores-curados.md. */
     val LIST = listOf(
-        CuratedValidator("Shinobi Systems", "BLADE1qNA1uNjRgER6DtUFf7FU3c1TWLLdpPeEcKatZ2", "Ninja1spj6n9t5hVYgF3PdnYz2PLnkt7rvaw3firmjs", 0, "desde a época 160"),
-        CuratedValidator("Solana Compass", "EARNynHRWg6GfyJCmrrizcZxARB3HVzcaasvNa8kBS72", "CMPSSdrTnRQBiBGTyFpdCc3VMNuLWYWaSkE8Zh5z6gbd", 0, "desde a época 242"),
-        CuratedValidator("Chainflow", "CAf8jfgqhia5VNrEF4A7Y9VLD3numMq9DVSceq7cPhNY", "2mMGsb5uy1Q4Dvezr8HK2E8SJoChcb2X7b61tJPaVHHd", 5, "desde a época 67"),
-        CuratedValidator("Overclock", "AS3nKBQfKs8fJ8ncyHrdvo4FDT6S8HMRhD75JjCcyr1t", "C1ocKDYMCm2ooWptMMnpd5VEB2Nx4UMJgRuYofysyzcA", 0, "desde a época 318"),
-        CuratedValidator("Stakeconomy", "GNZ1PAAS33davY4Q1BMEpZEpVBtRtGvSpcTH5wYVkkVt", "4QNekaDqrLmUENqkVhGCJrgHziPxkX9kridbKwunx9su", 2, "desde a época 174"),
-        CuratedValidator("Nansen", "2NxEEbhqqj1Qptq5LXLbDTP5tLa9f7PqkU8zNgxbGU9P", "CoG8d9Fp2TFJRkAmrPMiPsGhQWHzdTTVoegEp9svRgmJ", 0, "desde a época 302"),
+        CuratedValidator("Shinobi Systems", "BLADE1qNA1uNjRgER6DtUFf7FU3c1TWLLdpPeEcKatZ2", "Ninja1spj6n9t5hVYgF3PdnYz2PLnkt7rvaw3firmjs", 0, "since epoch 160"),
+        CuratedValidator("Solana Compass", "EARNynHRWg6GfyJCmrrizcZxARB3HVzcaasvNa8kBS72", "CMPSSdrTnRQBiBGTyFpdCc3VMNuLWYWaSkE8Zh5z6gbd", 0, "since epoch 242"),
+        CuratedValidator("Chainflow", "CAf8jfgqhia5VNrEF4A7Y9VLD3numMq9DVSceq7cPhNY", "2mMGsb5uy1Q4Dvezr8HK2E8SJoChcb2X7b61tJPaVHHd", 5, "since epoch 67"),
+        CuratedValidator("Overclock", "AS3nKBQfKs8fJ8ncyHrdvo4FDT6S8HMRhD75JjCcyr1t", "C1ocKDYMCm2ooWptMMnpd5VEB2Nx4UMJgRuYofysyzcA", 0, "since epoch 318"),
+        CuratedValidator("Stakeconomy", "GNZ1PAAS33davY4Q1BMEpZEpVBtRtGvSpcTH5wYVkkVt", "4QNekaDqrLmUENqkVhGCJrgHziPxkX9kridbKwunx9su", 2, "since epoch 174"),
+        CuratedValidator("Nansen", "2NxEEbhqqj1Qptq5LXLbDTP5tLa9f7PqkU8zNgxbGU9P", "CoG8d9Fp2TFJRkAmrPMiPsGhQWHzdTTVoegEp9svRgmJ", 0, "since epoch 302"),
     )
 
     fun find(vote: String): CuratedValidator? = LIST.firstOrNull { it.vote == vote }

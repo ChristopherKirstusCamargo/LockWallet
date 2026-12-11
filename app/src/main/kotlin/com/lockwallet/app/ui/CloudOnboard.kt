@@ -191,6 +191,11 @@ fun CloudOnboard(c: AppController) {
             return@Screen
         }
         CloudAccountSection(c)
+        if (f.state == CloudState.FAILED) {
+            Notice(f.message ?: CS.FAILED, Ic.X_CIRCLE, strong = true)
+            Secondary(S.BACK) { c.finishCloudOnboarding() }
+            return@Screen
+        }
         if (!d.cloudCreate) { Busy(CS.SEARCHING); return@Screen }
         val m = d.material
         if (m == null) {

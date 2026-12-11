@@ -31,7 +31,7 @@ internal fun feeTierLabel(t: FeeTier): String = when (t) {
 
 /** "5.000 lamports" with locale grouping. */
 internal fun feeLamports(lamports: Long): String =
-    java.text.NumberFormat.getIntegerInstance(java.util.Locale.forLanguageTag(I18n.lang.tag)).format(lamports) + " lamports"
+    java.text.NumberFormat.getIntegerInstance(I18n.lang.numberLocale).format(lamports) + " lamports"
 
 /** "5.000 lamports · 0,000005 SOL". */
 internal fun feeLamportsLine(lamports: Long): String = "${feeLamports(lamports)} · ${Fmt.sol(lamports)} SOL"
