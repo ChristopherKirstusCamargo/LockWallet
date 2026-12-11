@@ -31,6 +31,7 @@ Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no forma
 - **Artefato isolado (LW-P1, LW-P5, LW-P6):** o APK unsigned e o SBOM são gerados em um job próprio, só em push na `main`, depois dos testes, em runner limpo, sem testes unitários (o Robolectric baixa `android-all` em tempo de teste, fora do `verification-metadata.xml`) e sem cache Gradle; SHA-256 no resumo da execução, `if-no-files-found: error` e checkout com `persist-credentials: false`. O wrapper Gradle é validado.
 - **Gitleaks no histórico completo (LW-13):** push na `main` varre todo o histórico Git (`fetch-depth: 0`).
 - **Governança (LW-14):** `CODEOWNERS` e `cargo audit` no CI.
+- **Dependências Rust:** `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, -0650 e -0659). RUSTSEC-2026-0620 (`curve25519-dalek` 4.1.3, backend AVX-512 só disponível em Rust nightly) é o único aviso ignorado no `cargo audit`, em `native/privacy-ring/.cargo/audit.toml`, com justificativa: o projeto usa Rust estável 1.98.1 e o patch (>= 5.1.0) é incompatível com `ed25519-dalek` 2.2.0 e as crates Solana fixadas. Remover quando o upstream suportar a 5.x.
 - **SBOM com a versão certa (LW-21):** a versão do SBOM vem do `versionName` (antes fixa em `5.11.0`).
 - **Assinatura fora do repositório (LW-23):** o build falha se `lockwallet.signingProps` ou o `storeFile` apontarem para dentro do repositório.
 
