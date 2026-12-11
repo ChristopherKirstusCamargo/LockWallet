@@ -155,8 +155,20 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
     /** Fee choice applied to traditional transactions (Send, tokens, stake). Never used by Envio Relâmpago. */
     @Volatile var feePreference: FeePreference = FeePreference.DEFAULT
 
+    /**
+     * LW2-01: true when the last prioritization-fee quote failed (offline or RPC error). The fee then falls back to the
+     * tier's floor, and the UI must say so instead of presenting that floor as a live estimate.
+     */
+    @Volatile var lastFeeQuoteFailed: Boolean = false
+        private set
+
     private fun recentFees(writable: List<SolanaPublicKey>): List<Long> =
-        try { net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) } } catch (_: RpcException) { emptyList() }
+        try {
+            net.withFallback { it.getRecentPrioritizationFees(writable.distinct().take(64)) }.also { lastFeeQuoteFailed = false }
+        } catch (_: RpcException) {
+            lastFeeQuoteFailed = true
+            emptyList()
+        }
 
     /**
      * Budget with [unitLimit] for [pref]: the tier's unit price, clamped so the total fee never exceeds the user's
