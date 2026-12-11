@@ -30,7 +30,7 @@ Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no forma
 ### Build e CI
 - **Artefato isolado (LW-P1, LW-P5, LW-P6):** o APK unsigned e o SBOM são gerados em um job próprio, só em push na `main`, depois dos testes, em runner limpo, sem testes unitários (o Robolectric baixa `android-all` em tempo de teste, fora do `verification-metadata.xml`) e sem cache Gradle; SHA-256 no resumo da execução, `if-no-files-found: error` e checkout com `persist-credentials: false`. O wrapper Gradle é validado.
 - **Gitleaks no histórico completo (LW-13):** push na `main` varre todo o histórico Git (`fetch-depth: 0`).
-- **Governança (LW-14):** `CODEOWNERS`, `dependabot.yml` (Gradle, Cargo, GitHub Actions e pip) e `cargo audit` no CI.
+- **Governança (LW-14):** `CODEOWNERS` e `cargo audit` no CI.
 - **SBOM com a versão certa (LW-21):** a versão do SBOM vem do `versionName` (antes fixa em `5.11.0`).
 - **Assinatura fora do repositório (LW-23):** o build falha se `lockwallet.signingProps` ou o `storeFile` apontarem para dentro do repositório.
 
