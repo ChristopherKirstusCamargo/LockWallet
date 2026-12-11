@@ -1,5 +1,6 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.appear
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -154,14 +155,16 @@ private fun StatusHero(risk: Boolean, warn: Boolean, verdict: String, lead: Stri
             Text(lead, color = C.dim, fontSize = 14.sp, lineHeight = 19.sp)
         }
         if (statuses.isNotEmpty()) Row(Modifier.fillMaxWidth().height(4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            statuses.sortedBy { when (it) { CheckStatus.RISK -> 0; CheckStatus.WARN -> 1; CheckStatus.OK -> 2; else -> 3 } }.forEach { s ->
+            statuses.sortedBy { when (it) { CheckStatus.RISK -> 0; CheckStatus.WARN -> 1; CheckStatus.OK -> 2; else -> 3 } }.forEachIndexed { i, s ->
                 val color = when (s) {
                     CheckStatus.OK -> C.text
                     CheckStatus.WARN -> C.dim
                     CheckStatus.RISK -> C.down
                     else -> C.surfaceHi
                 }
-                Box(Modifier.weight(1f).height(4.dp).graphicsLayer { alpha = intro.value }.clip(CircleShape).background(color))
+                // Segments light up in sequence as the hero settles (all at once under reduced motion).
+                val n = statuses.size
+                Box(Modifier.weight(1f).height(4.dp).graphicsLayer { alpha = (intro.value * (n + 2) - i).coerceIn(0f, 1f) }.clip(CircleShape).background(color))
             }
         }
     }
@@ -175,7 +178,8 @@ private fun CheckGroup(title: String, items: List<com.lockwallet.custody.local.S
         FlatGroup {
             items.forEachIndexed { i, ch ->
                 if (i > 0) RowHairline(64.dp)
-                CheckRow(S.checkTitle(ch.id), S.checkDetail(ch.id, ch.status, ch.value), ch.status)
+                val rowIn = com.lockwallet.app.ui.foundation.rememberAppear(Unit, Motion.stagger(i, 30L))
+                Box(Modifier.appear(rowIn, rise = 6.dp)) { CheckRow(S.checkTitle(ch.id), S.checkDetail(ch.id, ch.status, ch.value), ch.status) }
             }
         }
     }

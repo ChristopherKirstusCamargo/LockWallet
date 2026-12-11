@@ -1,5 +1,6 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.appear
 import android.provider.Settings
 import kotlinx.coroutines.launch
 import com.lockwallet.app.biometricAllowed
@@ -560,7 +561,8 @@ fun LockScreen(c: AppController, purpose: com.lockwallet.app.AuthPurpose?) {
         }
         Spacer(Modifier.weight(0.5f))
         // One mark, no shouting caps chip: the disc says locked (or fingerprint when it is offered), the title says why.
-        com.lockwallet.app.ui.foundation.HeroDisc(if (biometricViewUnlock) Ic.FINGER else Ic.LOCK, 72.dp)
+        val discIn = com.lockwallet.app.ui.foundation.rememberAppear()
+        Box(Modifier.appear(discIn, rise = 0.dp, scaleFrom = 0.9f)) { com.lockwallet.app.ui.foundation.HeroDisc(if (biometricViewUnlock) Ic.FINGER else Ic.LOCK, 72.dp) }
         SpacerH(20.dp)
         if (c.lockoutMs > 0) {
             Text(title, color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)

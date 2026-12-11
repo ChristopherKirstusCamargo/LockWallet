@@ -814,7 +814,9 @@ fun WordGrid(words: List<CharArray>, tag: String = "word-grid") {
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().testTag(tag)) {
             val cols = if ((maxWidth - 32.dp) / 2 >= 132.dp * fontScale) 2 else 1
-            Column(Modifier.fillMaxWidth().surface().padding(12.dp).then(if (revealed) Modifier else Modifier.blur(18.dp)),
+            // Hiding is instant; revealing un-blurs with the settle spring.
+            val veil by animateDpAsState(if (revealed) 0.dp else 18.dp, if (revealed) Motion.settle() else androidx.compose.animation.core.snap(), label = "veil")
+            Column(Modifier.fillMaxWidth().surface().padding(12.dp).then(if (veil > 0.5.dp) Modifier.blur(veil) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val rows = (words.size + cols - 1) / cols
                 for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

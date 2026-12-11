@@ -303,7 +303,7 @@ fun PhraseGrid(words: List<CharArray>, tag: String = "word-grid") {
                 val rows = (words.size + cols - 1) / cols
                 // Hidden: one calm solid panel the size of the grid; no fake cells, no text, no word lengths.
                 if (!revealed) Box(Modifier.fillMaxWidth().height((48.dp * rows + 8.dp * (rows - 1)).coerceIn(232.dp, 320.dp)).clip(com.lockwallet.app.ui.LwShape.md).background(C.surface))
-                else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else Column(Modifier.fillMaxWidth().appear(rememberAppear(revealed), rise = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (col in 0 until cols) {
                             val i = col * rows + r
