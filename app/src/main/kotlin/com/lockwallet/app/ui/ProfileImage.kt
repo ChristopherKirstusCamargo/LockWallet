@@ -89,7 +89,7 @@ fun ProfilePictureView(picture: ProfilePicture, modifier: Modifier = Modifier) {
                     override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {}
                     override fun unscheduleDrawable(who: Drawable, what: Runnable) {}
                 }
-                fun sync() { if (Motion.enabled && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) d.start() else d.stop() }
+                fun sync() { if (!Motion.reduced && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) d.start() else d.stop() }
                 val obs = LifecycleEventObserver { _, _ -> sync() }
                 owner.lifecycle.addObserver(obs)
                 sync()

@@ -138,7 +138,7 @@ else tr("$n items need attention", "$n 项需要注意", "$n बिंदुओ�
 /** Verdict block: glyph disc (ink when all clear), bold verdict, dim count line, and one segment per check. */
 @Composable
 private fun StatusHero(risk: Boolean, warn: Boolean, verdict: String, lead: String, statuses: List<CheckStatus>) {
-    val intro = remember { Animatable(if (Motion.enabled) 0f else 1f) }
+    val intro = remember { Animatable(if (Motion.reduced) 1f else 0f) }
     LaunchedEffect(Unit) { intro.animateTo(1f, LwMotion.settle()) }
     Column(Modifier.fillMaxWidth().surface().padding(20.dp).testTag("sc-hero"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val clear = !risk && !warn

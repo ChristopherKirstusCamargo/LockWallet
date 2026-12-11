@@ -152,7 +152,7 @@ internal fun stakeValidatorName(v: StakeView): String =
 @Composable
 private fun StakeRow(c: AppController, v: StakeView, onClick: () -> Unit) {
     val name = stakeValidatorName(v)
-    Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK) { onClick() }.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp).testTag("stake-row"),
+    Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp).testTag("stake-row"),
         verticalAlignment = Alignment.CenterVertically) {
         TokenAvatar(nameInitials(name), 40.dp)
         Spacer(Modifier.width(12.dp))
@@ -213,7 +213,7 @@ fun StakeNew(c: AppController) {
             advanced = !advanced
             if (!advanced) { filter = ""; if (picked != null && Curated.find(picked!!) == null) picked = null }
         }
-        AnimatedVisibility(advanced, enter = expandVertically(Motion.soft()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.soft()) + fadeOut(Motion.fade())) {
+        AnimatedVisibility(advanced, enter = LwMotion.reveal(), exit = LwMotion.conceal()) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Notice(S.ADVANCED_WARNING, Ic.WARN, Help.ADVANCED_STAKE, strong = true)
                 Field(filter, { filter = it.trim().take(44) }, "Buscar ou colar endereço de voto", trailing = { Icon(Ic.SEARCH, C.dim, 18.dp, Modifier.padding(end = 12.dp)) })
@@ -238,14 +238,15 @@ fun StakeNew(c: AppController) {
 @Composable
 private fun CuratedRow(v: CuratedView, index: Int, selected: Boolean, onClick: () -> Unit) {
     // Staggered rise-in (draw-phase only: graphicsLayer reads the animated value, no recomposition per frame).
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { delay(40L * index); enter.animateTo(1f, Motion.gentle()) }
+    // Reduced motion: rows are simply there (no delay, no rise).
+    val enter = remember { Animatable(if (Motion.reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { if (enter.value < 1f) { delay(Motion.stagger(index, 40L, max = 8)); enter.animateTo(1f, Motion.gentle()) } }
     val ring by animateColorAsState(if (selected) C.text else Color.Transparent, Motion.soft(), label = "ring")
     val fill by animateColorAsState(if (selected) C.glassStrong else Color.Transparent, Motion.soft(), label = "fill")
     val alpha = if (v.selectable) 1f else 0.45f
     val live = v.live
-    Row(Modifier.fillMaxWidth().graphicsLayer { val e = enter.value; this.alpha = alpha * e; translationY = (1f - e) * 14.dp.toPx() }.clip(RoundedCornerShape(18.dp)).background(fill).border(1.5.dp, ring, RoundedCornerShape(18.dp))
-        .pressable(enabled = v.selectable, haptic = Haptic.TICK) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("curated"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().graphicsLayer { val e = enter.value; this.alpha = alpha * e; translationY = (1f - e) * 14.dp.toPx() }.clip(LwShape.md).background(fill).border(1.5.dp, ring, LwShape.md)
+        .pressable(enabled = v.selectable, haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("curated"), verticalAlignment = Alignment.CenterVertically) {
         TokenAvatar(nameInitials(v.entry.name), 40.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -268,7 +269,7 @@ private fun CuratedRow(v: CuratedView, index: Int, selected: Boolean, onClick: (
             Text(v.returnIndex?.let { Fmt.pct1(it) } ?: "—", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text("retorno", color = C.dim, fontSize = 11.sp, maxLines = 1)
         }
-        AnimatedVisibility(selected, enter = scaleIn(Motion.bouncy()) + fadeIn(Motion.fadeIn()), exit = scaleOut(Motion.snappy()) + fadeOut(Motion.fadeOut())) { Icon(Ic.CHECK, size = 18.dp, modifier = Modifier.padding(start = 8.dp)) }
+        AnimatedVisibility(selected, enter = LwMotion.popIn(), exit = LwMotion.popOut()) { Icon(Ic.CHECK, size = 18.dp, modifier = Modifier.padding(start = 8.dp)) }
     }
 }
 
@@ -286,8 +287,8 @@ internal fun nameInitials(name: String): String {
 @Composable
 private fun ValidatorRow(v: ValidatorInfo, selected: Boolean, onClick: () -> Unit) {
     val ring = if (selected) C.text else Color.Transparent
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (selected) C.glass else Color.Transparent).border(1.5.dp, ring, RoundedCornerShape(18.dp))
-        .pressable(haptic = Haptic.TICK) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("validator"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(LwShape.md).background(if (selected) C.glass else Color.Transparent).border(1.5.dp, ring, LwShape.md)
+        .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("validator"), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(38.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(Ic.STAKE, size = 18.dp) }
         Spacer(Modifier.width(12.dp))
         // Unlisted validators have no verified name: lead with the decision facts, the vote account as a small reference.

@@ -151,6 +151,15 @@ object C {
 object Motion {
     /** User preference "Animações": off ⇒ every transition snaps (no movement, no fades). */
     var enabled = true
+    /** System "Remove animations" (animator duration scale 0). Refreshed by the activity on create/resume. */
+    @Volatile var systemOff = false
+    /**
+     * Reduced motion: the user preference is off or the system removed animations. Every spec below snaps, loops
+     * (shimmer, spin, sweeps) render a still frame and staggered entrances start at their final state.
+     */
+    val reduced: Boolean get() = !enabled || systemOff
+    /** Stagger delay for the [index]-th item of an entrance (capped so long lists never wait). 0 when [reduced]. */
+    fun stagger(index: Int, stepMs: Long = 36L, max: Int = 6): Long = if (reduced) 0L else stepMs * index.coerceIn(0, max)
     const val MICRO = 120
     const val SHORT = 200
     const val MEDIUM = 280
@@ -160,7 +169,7 @@ object Motion {
     val Decelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     /** Exit curve: a fade-out starts fast and is gone before the eye follows it. */
     val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-    private fun <T> sp(d: Float, k: Float): FiniteAnimationSpec<T> = if (enabled) androidx.compose.animation.core.spring(dampingRatio = d, stiffness = k) else snap()
+    private fun <T> sp(d: Float, k: Float): FiniteAnimationSpec<T> = if (!reduced) androidx.compose.animation.core.spring(dampingRatio = d, stiffness = k) else snap()
     fun <T> spring(dampingRatio: Float, stiffness: Float): FiniteAnimationSpec<T> = sp(dampingRatio, stiffness)
     /** Content (layout, size, offsets): critically damped, never overshoots. */
     fun <T> content(): FiniteAnimationSpec<T> = sp(1f, 520f)
@@ -176,9 +185,12 @@ object Motion {
     fun <T> gentle(): FiniteAnimationSpec<T> = sp(1f, 220f)
     /** Morphing shared bounds (avatar, balance): soft, almost no overshoot. */
     fun <T> bounds(): FiniteAnimationSpec<T> = sp(0.95f, 420f)
-    fun <T> fade(ms: Int = 240): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = Emphasized) else snap()
-    fun <T> fadeIn(ms: Int = SHORT): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = Decelerate) else snap()
-    fun <T> fadeOut(ms: Int = MICRO): FiniteAnimationSpec<T> = if (enabled) tween(ms, easing = EmphasizedAccelerate) else snap()
+    fun <T> fade(ms: Int = 240): FiniteAnimationSpec<T> = if (!reduced) tween(ms, easing = Emphasized) else snap()
+    fun <T> fadeIn(ms: Int = SHORT): FiniteAnimationSpec<T> = if (!reduced) tween(ms, easing = Decelerate) else snap()
+    fun <T> fadeOut(ms: Int = MICRO): FiniteAnimationSpec<T> = if (!reduced) tween(ms, easing = EmphasizedAccelerate) else snap()
+    /** Press: the surface sinks quickly and comes back with the chrome spring (pressable, keys, chips). */
+    fun <T> press(): FiniteAnimationSpec<T> = sp(1f, 1400f)
+    fun <T> release(): FiniteAnimationSpec<T> = chrome()
     /** Value change: cross-fade with a 6 % vertical drift in the direction of change, in a single text node. */
     const val VALUE_DRIFT = 0.06f
     /** Per-glyph odometer roll (inline numbers only, never a hero): 85 % of the glyph height. */
@@ -199,10 +211,27 @@ object Space {
     @Composable fun gutter(): Dp = if (LocalConfiguration.current.screenWidthDp <= 360) 16.dp else 22.dp
 }
 
-/** Type scale (sp). One place, so every screen uses the same rhythm. */
+/**
+ * Corner radii. Four steps only, so nested surfaces read as one family: [sm] inner tiles and badges,
+ * [md] list rows and inset surfaces, [lg] cards and groups, [xl] large tiles (keys, QR), [sheet] the top of a sheet.
+ */
+object Radius {
+    val xs = 8.dp; val sm = 12.dp; val md = 16.dp; val lg = 22.dp; val xl = 28.dp; val sheet = 32.dp
+}
+
+/** Shapes built from [Radius] (allocated once). */
+object LwShape {
+    val sm = RoundedCornerShape(Radius.sm)
+    val md = RoundedCornerShape(Radius.md)
+    val lg = RoundedCornerShape(Radius.lg)
+    val xl = RoundedCornerShape(Radius.xl)
+    val sheet = RoundedCornerShape(topStart = Radius.sheet, topEnd = Radius.sheet)
+}
+
+/** Type scale (sp). One place, so every screen uses the same rhythm; whole sp only. */
 object Type {
     val display = 52.sp; val hero = 44.sp; val title = 28.sp; val titleCompact = 24.sp; val headline = 20.sp
-    val body = 16.sp; val bodySmall = 15.sp; val caption = 13.sp; val label = 13.sp
+    val body = 16.sp; val bodySmall = 15.sp; val meta = 14.sp; val caption = 13.sp; val label = 13.sp; val small = 12.sp; val micro = 11.sp
     /** Top bar title (X style: bold, one line, next to the back button). */
     val bar = 19.sp
 }
@@ -241,14 +270,14 @@ internal object Wool {
 }
 
 /** Flat content surface: solid, no rim, no sheen (grouped lists, cards, icon bubbles). Glass is for floating chrome only. */
-fun Modifier.surface(shape: Shape = RoundedCornerShape(22.dp), hi: Boolean = false): Modifier =
+fun Modifier.surface(shape: Shape = LwShape.lg, hi: Boolean = false): Modifier =
     this.clip(shape).background(if (hi) C.surfaceHi else C.surface)
 
 /**
  * Layered glass: translucent fill → soft top sheen → frosted grain → rim light (bright top edge fading to a faint
  * bottom edge). Everything is cached per size with drawWithCache: no allocation per frame.
  */
-fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), strong: Boolean = false): Modifier {
+fun Modifier.glass(shape: Shape = LwShape.lg, strong: Boolean = false): Modifier {
     // Strong glass (sheets/menus) is see-through only where the content behind is really blurred; otherwise near-opaque.
     val fill = if (strong) C.glassStrong.let { if (Fx.blurSupported) it else it.copy(alpha = maxOf(it.alpha, 0.985f)) } else C.glass
     val sheen = C.sheen; val hi = C.edgeHi; val lo = C.edgeLo; val grain = C.grain
@@ -321,7 +350,7 @@ fun LockTheme(haptics: (Haptic) -> Unit = {}, content: @Composable () -> Unit) {
     // user-blocking lasts longer than LONG. Starts at the current theme: no flash on launch or in tests.
     val target = if (C.dark) 1f else 0f
     val anim = remember { Animatable(target) }
-    LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (Motion.enabled) tween(Motion.LONG, easing = Motion.Emphasized) else snap()) { C.mix = value } }
+    LaunchedEffect(target) { C.mix = anim.value; anim.animateTo(target, if (!Motion.reduced) tween(Motion.LONG, easing = Motion.Emphasized) else snap()) { C.mix = value } }
     val dir = I18n.lang.layoutDirection
     MaterialTheme(
         colorScheme = if (C.dark) darkColorScheme(primary = C.text, onPrimary = C.bg, background = C.bg, surface = C.bg, onSurface = C.text,

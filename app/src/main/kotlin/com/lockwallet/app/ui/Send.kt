@@ -1,11 +1,13 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.LwMotion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -134,7 +136,7 @@ fun SendSol(c: AppController, p: Platform) {
 @Composable
 fun PrivacyDisclosureCard(review: Boolean = false) {
     if (!review) {
-        Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().surface(LwShape.md).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.GLOBE, C.dim, 16.dp); Spacer(Modifier.width(10.dp))
             Text("Transferência pública: endereços e valor ficam visíveis na rede.", color = C.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
             HelpIcon(Help.PRIVACY_RING, 16.dp)
@@ -161,7 +163,7 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
 
 @Composable
 fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle: String? = null, logo: @Composable () -> Unit) =
-    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().surface(LwShape.lg).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             logo(); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -173,7 +175,7 @@ fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle
             }
         }
         // Balance on its own full-width line: big or long amounts shrink instead of being cut ("4,20 bi SOL dis…").
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.surfaceHi).padding(horizontal = 12.dp, vertical = 10.dp),
+        Row(Modifier.fillMaxWidth().clip(LwShape.sm).background(C.surfaceHi).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // The fiat value leads the balance block: it never squeezes the asset title or the account name.
@@ -196,7 +198,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
     val validAddr = value.length >= 32 && com.lockwallet.core.solana.SolanaPublicKey.fromBase58OrNull(value) != null
     val blockedByAllowlist = value.length >= 32 && match == null && c.chain.policy.allowlistOnly && c.wallets.none { it.address.toBase58() == value }
     Column(
-        Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(16.dp),
+        Modifier.fillMaxWidth().surface(LwShape.lg).animateContentSize(Motion.smooth()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -239,7 +241,7 @@ fun AddressField(value: String, onChange: (String) -> Unit, tag: String, c: AppC
             exit = shrinkVertically(Motion.smooth()) + fadeOut(Motion.fade(140)),
         ) {
             Column(
-                Modifier.fillMaxWidth().surface(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().surface(LwShape.md).padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (match != null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,7 +288,7 @@ fun AmountEntry(
             maxLines = 1, softWrap = false).size.width.toDp() + 6.dp)
     }
     Column(
-        Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).animateContentSize(Motion.smooth()).padding(horizontal = 16.dp, vertical = 18.dp),
+        Modifier.fillMaxWidth().surface(LwShape.lg).animateContentSize(Motion.smooth()).padding(horizontal = 16.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -450,7 +452,7 @@ fun Review(c: AppController) {
             }
         }
         val sim = pt.simulation
-        Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().surface(LwShape.md).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(when { sim == null -> Ic.INFO; sim.err == null -> Ic.CHECK; else -> Ic.X_CIRCLE }, size = 20.dp); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(when { sim == null -> "Teste não executado"; sim.err != null -> "O teste falhou"; else -> "Teste na rede: ok" }, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -467,7 +469,7 @@ fun Review(c: AppController) {
             val r by animateFloatAsState(if (tech) 180f else 0f, Motion.bouncy(), label = "chev")
             Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp, Modifier.androidxRotate(r))
         }
-        AnimatedVisibility(tech, enter = expandVertically(Motion.snappy()) + fadeIn(Motion.fadeIn()), exit = shrinkVertically(Motion.snappy())) {
+        AnimatedVisibility(tech, enter = LwMotion.reveal(), exit = LwMotion.conceal()) {
             Card {
                 Mono("Hash: " + pt.messageHash.joinToString("") { "%02x".format(it) }.take(32) + "…", C.dim, 12)
                 Mono("Validade até o bloco ${pt.lastValidBlockHeight}", C.dim, 12)
@@ -519,7 +521,7 @@ fun DetailLine(k: String, v: String, help: HelpTopic? = null, stacked: Boolean =
 fun AckRow(text: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     val s by animateFloatAsState(if (checked) 1f else 0f, Motion.bouncy(), label = "tick")
     val bg by animateColorAsState(if (checked) C.text else androidx.compose.ui.graphics.Color.Transparent, Motion.fadeIn(), label = "tickbg")
-    Row(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).pressable(haptic = Haptic.TICK) { onChange(!checked) }.padding(14.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().surface(LwShape.md).pressable(haptic = Haptic.TICK) { onChange(!checked) }.padding(14.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(bg).border(1.5.dp, C.text, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
             Icon(Ic.CHECK, C.bg, 18.dp, Modifier.scale(s))
         }
@@ -579,22 +581,30 @@ fun TxStatus(c: AppController, p: Platform, sig: String) {
     }
 }
 
-/** Pending = orbiting arc; success = check that springs in; failure = X. */
+/**
+ * Pending = orbiting arc (a still quarter arc under reduced motion); done = the arc closes into a full ring and the
+ * check (or X) springs in. Monochrome: the outcome is carried by the glyph, not by colour.
+ */
 @Composable
 private fun StatusOrb(ok: Boolean, bad: Boolean) {
-    val t = rememberInfiniteTransition(label = "orb")
-    val spin by t.animateFloat(0f, 360f, Motion.spin(), label = "spin")
+    val done = ok || bad
+    val spin = if (!done && !Motion.reduced) {
+        val t = rememberInfiniteTransition(label = "orb")
+        t.animateFloat(0f, 360f, Motion.spin(), label = "spin").value
+    } else -90f
+    val sweep by animateFloatAsState(if (ok) 360f else if (bad) 0f else 90f, Motion.settle(), label = "orb-sweep")
     val pop = remember { Animatable(0f) }
-    LaunchedEffect(ok, bad) { pop.snapTo(0f); if (ok || bad) pop.animateTo(1f, Motion.bouncy()) }
+    LaunchedEffect(ok, bad) { pop.snapTo(0f); if (done) pop.animateTo(1f, Motion.chrome()) }
     val ring = C.text
     val faint = C.faint
     Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(120.dp)) {
             drawCircle(faint, style = Stroke(3.dp.toPx()))
-            if (!ok && !bad) drawArc(ring, spin, 90f, false, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+            if (sweep > 0.5f) drawArc(ring, spin, sweep, false, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
         }
-        if (ok || bad) Box(Modifier.size(96.dp).scale(pop.value).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(if (ok) Ic.CHECK else Ic.CLOSE, if (ok) C.up else C.text, 44.dp)
+        if (done) Box(Modifier.size(96.dp).graphicsLayer { val p = pop.value; scaleX = p; scaleY = p; alpha = p.coerceIn(0f, 1f) }
+            .surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(if (ok) Ic.CHECK else Ic.CLOSE, C.text, 44.dp)
         }
     }
 }

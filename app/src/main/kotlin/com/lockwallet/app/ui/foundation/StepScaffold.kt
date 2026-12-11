@@ -165,7 +165,7 @@ fun StepScaffold(
 /** One flat group (#0F0F11, 22 dp corners) holding hairline-separated rows. */
 @Composable
 fun FlatGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface), content = content)
+    Column(modifier.fillMaxWidth().clip(com.lockwallet.app.ui.LwShape.lg).background(C.surface), content = content)
 
 /** Hairline between rows of a [FlatGroup], inset to the text column. */
 @Composable
@@ -214,7 +214,7 @@ fun OptionRow(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     val roomy = maxWidth / LocalDensity.current.fontScale >= 230.dp
     Row(
-        Modifier.fillMaxWidth().pressable(enabled, Haptic.TICK) { onClick() }
+        Modifier.fillMaxWidth().pressable(enabled, Haptic.TICK, pressScale = 0.985f) { onClick() }
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -249,9 +249,9 @@ fun PointRow(icon: Ic, text: String, modifier: Modifier = Modifier) {
  */
 @Composable
 fun Emblem(icon: Ic, side: Dp, modifier: Modifier = Modifier, live: Boolean = false, ink: Boolean = true) {
-    val intro = remember { Animatable(if (Motion.enabled) 0f else 1f) }
+    val intro = remember { Animatable(if (Motion.reduced) 1f else 0f) }
     LaunchedEffect(Unit) { intro.animateTo(1f, LwMotion.settle()) }
-    val sweep = if (live && Motion.enabled) {
+    val sweep = if (live && !Motion.reduced) {
         val t = rememberInfiniteTransition(label = "emblem")
         t.animateFloat(0f, 360f, infiniteRepeatable(tween(9_000, easing = LinearEasing)), label = "sweep").value
     } else -1f
@@ -302,13 +302,13 @@ fun PhraseGrid(words: List<CharArray>, tag: String = "word-grid") {
                 val cols = if ((maxWidth - 8.dp) / 2 >= 132.dp * fontScale) 2 else 1
                 val rows = (words.size + cols - 1) / cols
                 // Hidden: one calm solid panel the size of the grid; no fake cells, no text, no word lengths.
-                if (!revealed) Box(Modifier.fillMaxWidth().height((48.dp * rows + 8.dp * (rows - 1)).coerceIn(232.dp, 320.dp)).clip(RoundedCornerShape(16.dp)).background(C.surface))
+                if (!revealed) Box(Modifier.fillMaxWidth().height((48.dp * rows + 8.dp * (rows - 1)).coerceIn(232.dp, 320.dp)).clip(com.lockwallet.app.ui.LwShape.md).background(C.surface))
                 else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (r in 0 until rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (col in 0 until cols) {
                             val i = col * rows + r
                             Row(
-                                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+                                Modifier.weight(1f).heightIn(min = 48.dp).clip(com.lockwallet.app.ui.LwShape.sm)
                                     .background(C.surface).padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -330,7 +330,7 @@ fun PhraseGrid(words: List<CharArray>, tag: String = "word-grid") {
                     }
                 }
                 if (!revealed) Column(
-                    Modifier.matchParentSize().clip(RoundedCornerShape(16.dp))
+                    Modifier.matchParentSize().clip(com.lockwallet.app.ui.LwShape.md)
                         .pressable { revealed = true }.testTag("reveal-words").padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {

@@ -226,7 +226,7 @@ fun ContactsScreen(c: AppController, p: Platform) {
 /** Contact row: initials avatar, name, short address (+ "Shielded" for confidential addresses), chevron. */
 @Composable
 private fun ContactRow(ct: SendPolicy.Contact, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK) { onClick() }.testTag("contact-${ct.name}")
+    Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.testTag("contact-${ct.name}")
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         TokenAvatar(nameInitials(ct.name), 40.dp)
         Spacer(Modifier.width(12.dp))

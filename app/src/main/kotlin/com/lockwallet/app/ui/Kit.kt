@@ -1,5 +1,6 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.shake
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -148,21 +149,19 @@ fun SheetHost(sheets: Sheets) {
     LaunchedEffect(open) { if (open) h(Haptic.SOFT) }
     // Without RenderEffect the backdrop is not blurred, so the scrim gets denser to keep the sheet legible.
     val scrimAlpha = if (Fx.blurSupported) 1f else 1.35f
-    val scrim by animateFloatAsState(if (open) 1f else 0f, Motion.fadeIn(Motion.MEDIUM), label = "scrim")
+    val scrim by animateFloatAsState(if (open) 1f else 0f, if (open) Motion.fadeIn(Motion.MEDIUM) else Motion.fadeOut(Motion.SHORT), label = "scrim")
     if (scrim > 0.01f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = (scrim * scrimAlpha).coerceAtMost(1f) }.background(C.scrim)
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { sheets.dismiss() })
     if (open) BackHandler { sheets.dismiss() }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        AnimatedVisibility(open,
-            enter = slideInVertically(Motion.sheet) { it / 2 } + fadeIn(Motion.fadeIn(Motion.SHORT)) + scaleIn(Motion.soft(), initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 1f)),
-            exit = slideOutVertically(Motion.sheet) { it } + fadeOut(Motion.fadeOut(Motion.SHORT))) {
+        AnimatedVisibility(open, enter = com.lockwallet.app.ui.foundation.LwMotion.sheetEnter(), exit = com.lockwallet.app.ui.foundation.LwMotion.sheetExit()) {
             val drag = remember { Animatable(0f) }
             val scope = rememberCoroutineScope()
             val density = LocalDensity.current
             val threshold = with(density) { 120.dp.toPx() }
             var armed by remember { mutableStateOf(false) }
             LaunchedEffect(open) { if (open) drag.snapTo(0f) }
-            val shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+            val shape = LwShape.sheet
             // Handle stretches with the pull; the sheet follows the finger downwards and rubber-bands upwards.
             val handleW by animateDpAsState(if (armed) 56.dp else 40.dp, Motion.bouncy(), label = "handle")
             // Drag-to-dismiss through nested scroll: pulling down at the top of the content moves the sheet (works with
@@ -214,9 +213,8 @@ data class HelpTopic(val title: String, val what: String, val why: String, val e
 @Composable
 fun HelpIcon(topic: HelpTopic, size: Dp = 20.dp, modifier: Modifier = Modifier) {
     val sheets = LocalSheets.current
-    val haptic = LocalHaptics.current
     val helpPrefix = tr("Help", "帮助", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد")
-    Box(modifier.size(size + 12.dp).clip(CircleShape).clickable(role = Role.Button) { haptic(Haptic.TICK); sheets.show { HelpBody(topic) } }
+    Box(modifier.size(size + 12.dp).clip(CircleShape).pressable(haptic = Haptic.TICK, pressScale = 0.9f) { sheets.show { HelpBody(topic) } }
         .semantics { contentDescription = "$helpPrefix: ${topic.title}" }.testTag("help"), contentAlignment = Alignment.Center) {
         Box(Modifier.size(size).clip(CircleShape).border(1.4.dp, C.dim, CircleShape), contentAlignment = Alignment.Center) {
             Text("?", color = C.dim, fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Bold, lineHeight = (size.value * 0.62f).sp)
@@ -234,7 +232,7 @@ fun ColumnScope.HelpBody(t: HelpTopic) {
     }
     HelpPart(tr("What it is", "这是什么", "यह क्या है", "Qué es", "ما هذا", "Ce que c’est", "এটি কী", "O que é", "Apa itu", "یہ کیا ہے"), t.what)
     HelpPart(tr("What it is for", "有什么作用", "यह किसलिए है", "Para qué sirve", "ما فائدته", "À quoi ça sert", "কী কাজে লাগে", "Para que serve", "Fungsinya", "کس کام آتا ہے"), t.why)
-    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().surface(LwShape.md).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Ic.SPARK, C.dim, 16.dp); Spacer(Modifier.width(6.dp))
             Label(tr("Example", "示例", "उदाहरण", "Ejemplo", "مثال", "Exemple", "উদাহরণ", "Exemplo", "Contoh", "مثال"))
@@ -274,13 +272,18 @@ private fun HelpPart(h: String, b: String) = Column(verticalArrangement = Arrang
 
 // ======================================================================= press feedback + buttons
 
-/** Spring "press" scale for any clickable surface. */
+/**
+ * The one press feedback: the surface sinks to [pressScale] and a soft ink wash covers it, both released with the
+ * chrome spring. Full-width rows pass a shallow scale (0.985) so they read as pressed without shrinking visibly.
+ * Reduced motion keeps the wash (instant feedback) and drops the scale.
+ */
 @Composable
-fun Modifier.pressable(enabled: Boolean = true, haptic: Haptic? = Haptic.PRESS, role: Role = Role.Button, onClick: () -> Unit): Modifier {
+fun Modifier.pressable(enabled: Boolean = true, haptic: Haptic? = Haptic.PRESS, role: Role = Role.Button, pressScale: Float = 0.96f, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed && enabled) 0.96f else 1f, if (pressed) Motion.snappy() else Motion.bouncy(), label = "press")
-    val wash by animateFloatAsState(if (pressed && enabled) 1f else 0f, Motion.fade(if (pressed) 90 else 260), label = "wash")
+    val down = pressed && enabled
+    val s by animateFloatAsState(if (down && !Motion.reduced) pressScale else 1f, if (down) Motion.press() else Motion.release(), label = "press")
+    val wash by animateFloatAsState(if (down) 1f else 0f, Motion.fade(if (down) 90 else 260), label = "wash")
     val glow = C.glow
     val h = LocalHaptics.current
     return this.scale(s).drawWithContent { drawContent(); if (wash > 0f) drawRect(glow, alpha = wash * 0.6f) }
@@ -328,8 +331,9 @@ fun CircleButton(ic: Ic, desc: String, modifier: Modifier = Modifier, size: Dp =
 
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, icon: Ic? = null, inverted: Boolean = false, color: Color? = null, onClick: (() -> Unit)? = null) {
-    val fg = color ?: if (inverted) C.bg else C.text
-    Row(modifier.clip(CircleShape).background(if (inverted) C.text else (color?.copy(alpha = 0.14f) ?: C.surface))
+    val fg by animateColorAsState(color ?: if (inverted) C.bg else C.text, Motion.fadeIn(Motion.SHORT), label = "chip-fg")
+    val bg by animateColorAsState(if (inverted) C.text else (color?.copy(alpha = 0.14f) ?: C.surface), Motion.fadeIn(Motion.SHORT), label = "chip-bg")
+    Row(modifier.clip(CircleShape).background(bg)
         .then(if (onClick != null) Modifier.pressable { onClick() } else Modifier).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, fg, 14.dp); Spacer(Modifier.width(5.dp)) }
@@ -370,7 +374,7 @@ fun ElasticScrollBox(
     val connection = remember(onRefresh, thresholdPx, holdPx, maxStretchPx) {
         object : NestedScrollConnection {
             private fun applyDelta(dy: Float) {
-                if (!Motion.enabled && onRefresh == null) return
+                if (Motion.reduced && onRefresh == null) return
                 scope.launch {
                     val current = offsetPx.value
                     val resistance = 0.44f / (1f + kotlin.math.abs(current) / maxStretchPx)
@@ -403,7 +407,7 @@ fun ElasticScrollBox(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput || available.y == 0f || refreshing) return Offset.Zero
-                if (available.y < 0f && !Motion.enabled) return Offset.Zero
+                if (available.y < 0f && Motion.reduced) return Offset.Zero
                 applyDelta(available.y)
                 return Offset(0f, available.y * 0.5f)
             }
@@ -416,7 +420,7 @@ fun ElasticScrollBox(
                     armed = false
                     haptic(Haptic.CONFIRM)
                     scope.launch {
-                        offsetPx.animateTo(if (Motion.enabled) holdPx else 0f, Motion.bouncy())
+                        offsetPx.animateTo(if (!Motion.reduced) holdPx else 0f, Motion.bouncy())
                         try {
                             onRefresh()
                         } finally {
@@ -435,7 +439,7 @@ fun ElasticScrollBox(
 
     Box(modifier.nestedScroll(connection)) {
         val currentOffset = offsetPx.value
-        val stretchScale = if (Motion.enabled) (1f + kotlin.math.abs(currentOffset) / 3600f).coerceAtMost(1.035f) else 1f
+        val stretchScale = if (!Motion.reduced) (1f + kotlin.math.abs(currentOffset) / 3600f).coerceAtMost(1.035f) else 1f
         val originY = if (currentOffset >= 0f) 0f else 1f
         Box(
             Modifier.fillMaxSize()
@@ -534,7 +538,7 @@ fun TopBar(title: String, onBack: (() -> Unit)?, help: HelpTopic? = null, action
 
 @Composable
 fun Card(modifier: Modifier = Modifier, padding: Dp = 18.dp, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface).padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    Column(modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 
 /** Grouped list (settings style): a small caption, then rows separated by hairlines on one flat surface. */
 @Composable
@@ -542,7 +546,7 @@ fun Group(title: String? = null, help: HelpTopic? = null, content: @Composable C
     if (title != null) Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Label(title); if (help != null) HelpIcon(help, 16.dp)
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface), content = content)
+    Column(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface), content = content)
 }
 
 @Composable
@@ -564,7 +568,7 @@ fun ListRow(title: String, icon: Ic? = null, subtitle: String? = null, value: St
             longest * 0.85f > constraints.maxWidth - fixed - valW
         }
     }
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.pressable(enabled, Haptic.TICK) { onClick() } else Modifier)
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.pressable(enabled, Haptic.TICK, pressScale = 0.985f) { onClick() } else Modifier)
         .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, if (enabled) C.text else C.dim, 22.dp); Spacer(Modifier.width(16.dp)) }
@@ -656,8 +660,8 @@ fun ToggleRow(title: String, checked: Boolean, icon: Ic? = null, subtitle: Strin
 @Composable
 fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = false, enabled: Boolean = true, help: HelpTopic? = null, tag: String? = null, onClick: () -> Unit) {
     val ring by animateColorAsState(if (selected) C.text else Color.Transparent, Motion.fade(), label = "ring")
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface).border(1.5.dp, ring, RoundedCornerShape(22.dp))
-        .pressable(enabled) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).border(1.5.dp, ring, LwShape.lg)
+        .pressable(enabled, pressScale = 0.985f) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
         val bubble by animateColorAsState(if (selected) C.text else C.surfaceHi, Motion.fade(), label = "bubble")
         Box(Modifier.size(46.dp).clip(CircleShape).background(bubble), contentAlignment = Alignment.Center) { Icon(icon, if (selected) C.bg else C.text, 24.dp) }
         Spacer(Modifier.width(16.dp))
@@ -672,8 +676,8 @@ fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = fa
 /** Notice card: icon + text (+ optional help). Monochrome; severity is in the icon and words. */
 @Composable
 fun Notice(text: String, icon: Ic = Ic.INFO, help: HelpTopic? = null, strong: Boolean = false) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (strong) C.surfaceHi else C.surface)
-        .then(if (strong) Modifier.border(1.dp, C.text.copy(alpha = 0.40f), RoundedCornerShape(18.dp)) else Modifier)
+    Row(Modifier.fillMaxWidth().clip(LwShape.md).background(if (strong) C.surfaceHi else C.surface)
+        .then(if (strong) Modifier.border(1.dp, C.text.copy(alpha = 0.40f), LwShape.md) else Modifier)
         .padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.Top) {
         Icon(icon, C.text, 20.dp, Modifier.padding(top = 1.dp)); Spacer(Modifier.width(12.dp))
         Text(text, color = C.text, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
@@ -685,8 +689,8 @@ fun ErrorText(msg: String?) {
     var last by remember { mutableStateOf(msg) }
     val h = LocalHaptics.current
     LaunchedEffect(msg) { if (msg != null) { last = msg; h(Haptic.REJECT) } }
-    AnimatedVisibility(msg != null, enter = expandVertically(Motion.snappy()) + fadeIn(Motion.fadeIn()), exit = shrinkVertically(Motion.snappy()) + fadeOut(Motion.fadeOut())) {
-        Notice(last ?: "", Ic.WARN, strong = true)
+    AnimatedVisibility(msg != null, enter = com.lockwallet.app.ui.foundation.LwMotion.reveal(), exit = com.lockwallet.app.ui.foundation.LwMotion.conceal()) {
+        Box(Modifier.shake(msg, amplitude = 6.dp)) { Notice(last ?: "", Ic.WARN, strong = true) }
     }
 }
 
@@ -700,7 +704,7 @@ fun Busy(text: String = S.WORKING) = Row(Modifier.fillMaxWidth().padding(vertica
 fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, tag: String? = null, mono: Boolean = false,
           keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, minLines: Int = 1, trailing: (@Composable () -> Unit)? = null) =
     OutlinedTextField(value, onChange, modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = minLines == 1, minLines = minLines, shape = RoundedCornerShape(20.dp),
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = minLines == 1, minLines = minLines, shape = LwShape.lg,
         textStyle = TextStyle(fontSize = 16.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, color = C.text),
         // Password keyboard type also tells IMEs not to learn/suggest (no Compose flag for IME_FLAG_NO_PERSONALIZED_LEARNING).
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
@@ -740,6 +744,8 @@ fun Modifier.shadowSoft(shape: androidx.compose.ui.graphics.Shape): Modifier {
 
 @Composable
 fun shimmerBrush(): Brush {
+    // Reduced motion: a still, evenly lit placeholder instead of a sweep.
+    if (Motion.reduced) return androidx.compose.ui.graphics.SolidColor(C.surfaceHi)
     val t = rememberInfiniteTransition(label = "shimmer")
     // Soft eased sweep with a pause between passes; wide feathered band (no hard edge).
     val x by t.animateFloat(-600f, 1600f, infiniteRepeatable(tween(1600, delayMillis = 250, easing = Motion.Emphasized), RepeatMode.Restart), label = "x")
@@ -749,7 +755,7 @@ fun shimmerBrush(): Brush {
 }
 
 @Composable
-fun Skeleton(modifier: Modifier, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(10.dp)) {
+fun Skeleton(modifier: Modifier, shape: androidx.compose.ui.graphics.Shape = LwShape.sm) {
     val b = shimmerBrush()
     Box(modifier.clip(shape).drawBehind { drawRect(b) }.testTag("skeleton"))
 }
@@ -823,7 +829,7 @@ fun WordGrid(words: List<CharArray>, tag: String = "word-grid") {
                     }
                 }
             }
-            if (!revealed) Column(Modifier.matchParentSize().clip(RoundedCornerShape(24.dp)).pressable { revealed = true }.testTag("reveal-words"),
+            if (!revealed) Column(Modifier.matchParentSize().clip(LwShape.lg).pressable { revealed = true }.testTag("reveal-words"),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Ic.EYE, size = 28.dp); Spacer(Modifier.height(8.dp))
                 Text(S.TAP_TO_REVEAL, color = C.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -849,10 +855,17 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
     require(digits in 6..12)
     val buf = remember(digits) { CharArray(digits) }
     var n by remember(digits) { mutableIntStateOf(0) }
-    val shake = remember { Animatable(0f) }
     val h = LocalHaptics.current
     DisposableEffect(buf) { onDispose { buf.fill('\u0000') } }
-    LaunchedEffect(message) { if (message != null) { h(Haptic.REJECT); for (x in listOf(18f, -16f, 12f, -8f, 4f, 0f)) shake.animateTo(x, Motion.fade(45)) } }
+    LaunchedEffect(message) { if (message != null) h(Haptic.REJECT) }
+    // Completion pulse: every dot lights up together and fades out as the entry is handed over.
+    val accept = remember { Animatable(0f) }
+    var completions by remember { mutableIntStateOf(0) }
+    LaunchedEffect(completions) {
+        if (completions > 0 && !Motion.reduced) { accept.snapTo(1f); accept.animateTo(0f, Motion.fade(Motion.LONG)) }
+    }
+    var lastMessage by remember { mutableStateOf(message) }
+    if (message != null) lastMessage = message
     // Compact keypad (v3): keys sized from the available width (never wider than 280 dp, never taller than 56 dp), so it
     // fits a 320 dp phone with large fonts and the thumb travels less. Digits react on press with a spring.
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -868,18 +881,24 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
             }
             val dotCell = minOf(16.dp, ((maxWidth - dotGap * (digits - 1)) / digits).coerceAtLeast(4.dp))
             Row(
-                Modifier.fillMaxWidth().offset { IntOffset(shake.value.roundToInt(), 0) }.padding(vertical = 4.dp),
+                Modifier.fillMaxWidth().shake(message, amplitude = 10.dp).padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(dotGap, Alignment.CenterHorizontally),
             ) {
                 repeat(digits) { i ->
-                    val sz by animateDpAsState(if (i < n) minOf(14.dp, dotCell) else minOf(10.dp, dotCell), Motion.bouncy(), label = "dot")
+                    val filled = i < n
+                    val sz by animateDpAsState(if (filled) minOf(14.dp, dotCell) else minOf(10.dp, dotCell), Motion.chrome(), label = "dot")
+                    val ink by animateColorAsState(if (filled) C.text else C.faint, Motion.fadeIn(Motion.MICRO), label = "dot-ink")
                     Box(Modifier.size(dotCell), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(sz).clip(CircleShape).background(if (i < n) C.text else C.faint))
+                        Box(Modifier.size(sz).drawBehind {
+                            val a = accept.value
+                            val r = size.minDimension / 2f
+                            drawCircle(if (a > 0f && !filled) androidx.compose.ui.graphics.lerp(ink, C.text, a) else ink, radius = if (filled) r else r * (1f + 0.4f * a))
+                        })
                     }
                 }
             }
         }
-        AnimatedVisibility(message != null) { Text(message ?: "", color = C.text, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 300.dp)) }
+        AnimatedVisibility(message != null, enter = com.lockwallet.app.ui.foundation.LwMotion.reveal(), exit = com.lockwallet.app.ui.foundation.LwMotion.conceal()) { Text(lastMessage ?: "", color = C.text, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 300.dp)) }
         val delLabel = tr("delete", "删除", "मिटाएँ", "borrar", "حذف", "effacer", "মুছুন", "apagar", "hapus", "مٹائیں")
         val bioLabel = tr("use biometrics", "使用生物识别", "बायोमेट्रिक उपयोग करें", "usar biometría", "استخدام البصمة", "utiliser la biométrie", "বায়োমেট্রিক ব্যবহার করুন", "usar biometria", "gunakan biometrik", "بائیومیٹرک استعمال کریں")
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", if (onBiometric != null) "bio" else "", "0", "del")
@@ -892,9 +911,9 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
                     for (k in row) {
                         val src = remember { MutableInteractionSource() }
                         val pressed by src.collectIsPressedAsState()
-                        val s by animateFloatAsState(if (pressed) 0.9f else 1f, Motion.bouncy(), label = "key")
+                        val s by animateFloatAsState(if (pressed && !Motion.reduced) 0.9f else 1f, if (pressed) Motion.press() else Motion.release(), label = "key")
                         val bg by animateColorAsState(if (k.isEmpty()) Color.Transparent else if (pressed) C.surfaceHi else if (k.length > 1) Color.Transparent else C.surface, Motion.fade(90), label = "keybg")
-                        Box(Modifier.weight(1f).height(56.dp).scale(s).clip(RoundedCornerShape(28.dp)).background(bg)
+                        Box(Modifier.weight(1f).height(56.dp).scale(s).clip(LwShape.xl).background(bg)
                             .clickable(src, indication = null, enabled = enabled && k.isNotEmpty()) {
                                 h(Haptic.TICK)
                                 when (k) {
@@ -902,7 +921,7 @@ fun PinPad(title: String, message: String?, enabled: Boolean = true, subtitle: S
                                     "bio" -> onBiometric?.invoke()
                                     else -> if (n < digits) {
                                         buf[n] = k[0]; n++
-                                        if (n == digits) { val copy = buf.copyOf(); buf.fill('\u0000'); n = 0; onComplete(copy) }
+                                        if (n == digits) { val copy = buf.copyOf(); buf.fill('\u0000'); n = 0; completions++; onComplete(copy) }
                                     }
                                 }
                             }.semantics { contentDescription = when (k) { "del" -> delLabel; "bio" -> bioLabel; else -> k } }

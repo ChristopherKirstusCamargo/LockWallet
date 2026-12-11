@@ -223,14 +223,14 @@ private fun PillBar(c: AppController, modifier: Modifier) {
     val end by animateDpAsState(itemW * (idx + 1), Motion.chrome(), label = "pillEnd")
     Box(modifier.width(itemW * Tab.entries.size + 10.dp).height(66.dp).shadowSoft(RoundedCornerShape(33.dp)).glass(RoundedCornerShape(33.dp), strong = true).padding(5.dp)) {
         // Selected tab: a lifted dark capsule with a hairline (no white pill); the selected icon/label go full ink.
-        Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(C.text.copy(alpha = 0.12f)).border(1.dp, C.text.copy(alpha = 0.16f), RoundedCornerShape(28.dp)))
+        Box(Modifier.offset(x = start).width((end - start).coerceAtLeast(itemW * 0.6f)).fillMaxHeight().clip(LwShape.xl).background(C.text.copy(alpha = 0.12f)).border(1.dp, C.text.copy(alpha = 0.16f), LwShape.xl))
         Row(Modifier.fillMaxSize()) {
             Tab.entries.forEach { t ->
                 val selected = t == c.tab
                 val lbl = tabLabel(t)
                 val color by animateColorAsState(if (selected) C.text else C.dim, Motion.fade(200), label = "tabc")
                 val iconScale by animateFloatAsState(if (selected) 1.06f else 1f, Motion.bouncy(), label = "tabs")
-                Column(Modifier.width(itemW).fillMaxHeight().clip(RoundedCornerShape(28.dp)).pressable(haptic = Haptic.TICK) { c.tab = t }
+                Column(Modifier.width(itemW).fillMaxHeight().clip(LwShape.xl).pressable(haptic = Haptic.TICK) { c.tab = t }
                     .semantics { contentDescription = lbl }.testTag("tab-${t.name}"),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                     Icon(TAB_ICONS[t]!!, color, 23.dp, Modifier.scale(iconScale))
@@ -243,7 +243,7 @@ private fun PillBar(c: AppController, modifier: Modifier) {
 
 @Composable
 private fun AccountRow(c: AppController, w: WalletInfo, selected: Boolean, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (selected) C.surfaceHi else Color.Transparent).pressable { onClick() }
+    Row(Modifier.fillMaxWidth().clip(LwShape.md).background(if (selected) C.surfaceHi else Color.Transparent).pressable { onClick() }
         .padding(horizontal = 12.dp, vertical = 10.dp).testTag("account-${w.name}"), verticalAlignment = Alignment.CenterVertically) {
         Avatar(w.name, 40.dp, photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision); Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -259,7 +259,7 @@ fun ColumnScope.HelpIndex() {
     Text(tr("Help", "帮助", "सहायता", "Ayuda", "مساعدة", "Aide", "সহায়তা", "Ajuda", "Bantuan", "مدد"), color = C.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
     Help.INDEX.forEach { (group, topics) ->
         Label(group)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
+        Column(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface)) {
             topics.forEachIndexed { idx, t ->
                 if (idx > 0) Divider()
                 ListRow(t.title, onClick = { sheets.show { HelpBody(t) } })
@@ -402,14 +402,14 @@ private fun TopRow(c: AppController, p: Platform, w: WalletInfo?) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Row(Modifier.clip(RoundedCornerShape(10.dp)).pressable { sheets.show { AccountSheet(c) } }.padding(vertical = 1.dp).testTag("account-selector"), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(LwShape.sm).pressable { sheets.show { AccountSheet(c) } }.padding(vertical = 1.dp).testTag("account-selector"), verticalAlignment = Alignment.CenterVertically) {
                 // A long name steps down a little (17 → 14 sp) before it is ever cut with an ellipsis.
                 androidx.compose.foundation.text.BasicText(w?.name ?: "Lock Wallet", Modifier.weight(1f, fill = false),
                     style = TextStyle(color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 17.sp, stepSize = 0.5.sp))
                 Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp)
             }
-            if (w != null) Row(Modifier.clip(RoundedCornerShape(10.dp)).pressable(haptic = Haptic.CONFIRM) { p.copyAddress(w.address.toBase58()) }.testTag("copy-address"), verticalAlignment = Alignment.CenterVertically) {
+            if (w != null) Row(Modifier.clip(LwShape.sm).pressable(haptic = Haptic.CONFIRM) { p.copyAddress(w.address.toBase58()) }.testTag("copy-address"), verticalAlignment = Alignment.CenterVertically) {
                 Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 13.5.sp, maxLines = 1)
                 Spacer(Modifier.width(5.dp)); Icon(Ic.COPY, C.dim, 13.dp)
             }
@@ -438,7 +438,7 @@ private fun ColumnScope.AccountSheet(c: AppController) {
         PillButton(tr("New", "新建", "नया", "Nueva", "جديدة", "Nouveau", "নতুন", "Nova", "Baru", "نیا"), Modifier.weight(1f), icon = Ic.PLUS) { sheets.dismiss(); c.startFlow(FlowMode.CREATE) }
         PillButton(tr("Import", "导入", "आयात", "Importar", "استيراد", "Importer", "ইমপোর্ট", "Importar", "Impor", "درآمد"), Modifier.weight(1f), icon = Ic.KEY, filled = false) { sheets.dismiss(); c.startFlow(FlowMode.RESTORE) }
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
+    Column(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface)) {
         c.chain.wallet()?.let { w ->
             ListRow(tr("Profile", "个人资料", "प्रोफ़ाइल", "Perfil", "الملف الشخصي", "Profil", "প্রোফাইল", "Perfil", "Profil", "پروفائل"), Ic.PERSON, tag = "sheet-profile") {
                 sheets.dismiss(); c.go(Screen.Detail(w.id))
@@ -523,7 +523,7 @@ private fun HomeAction(
 ) {
     Column(
         modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(LwShape.md)
             .pressable(haptic = Haptic.PRESS, onClick = onClick)
             .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag(tag),
@@ -556,7 +556,7 @@ private fun BalanceBreakdown(v: Valuation) {
     val unavail = tr("unavailable", "不可用", "अनुपलब्ध", "no disponible", "غير متاح", "indisponible", "অনুপলব্ধ", "indisponível", "tidak tersedia", "غیر دستیاب")
     // Position card (Phantom style): label left, value right, one line each. Values shrink a little before they would
     // ever be cut, and the card works from 320 dp at 200 % font up to tablets.
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).padding(horizontal = 16.dp, vertical = 6.dp).testTag("balance-breakdown")) {
+    Column(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).padding(horizontal = 16.dp, vertical = 6.dp).testTag("balance-breakdown")) {
         @Composable
         fun line(label: String, value: String, tag: String, color: Color = C.text) =
             Row(Modifier.fillMaxWidth().heightIn(min = 38.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -580,7 +580,7 @@ private fun BalanceBreakdown(v: Valuation) {
 
 @Composable
 private fun BackupCard(c: AppController, w: WalletInfo) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).border(1.dp, C.text.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+    Row(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).border(1.dp, C.text.copy(alpha = 0.35f), LwShape.lg)
         .pressable { c.exportResult = null; c.go(Screen.Authorize(AuthPurpose.ExportLwrp(w.id))) }.padding(16.dp).testTag("backup-card"),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).surface(CircleShape, hi = true).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) { Icon(Ic.SHIELD, C.text, 21.dp) }
@@ -693,7 +693,7 @@ private fun Assets(c: AppController) {
 fun AssetRow(logo: @Composable () -> Unit, name: String, sub: String, right: String, change: BigDecimal?, tag: String? = null, onClick: () -> Unit) =
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val rightMax = maxWidth * 0.55f
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(vertical = 10.dp)
+        Row(Modifier.fillMaxWidth().clip(LwShape.md).pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.padding(vertical = 10.dp)
             .then(if (tag != null) Modifier.testTag(tag) else Modifier), verticalAlignment = Alignment.CenterVertically) {
             logo(); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -756,7 +756,7 @@ fun ActivityList(c: AppController, p: Platform) {
 private fun ActivityRow(a: Activity, onClick: () -> Unit) {
     val incoming = a.amount?.startsWith("+") == true
     val dateFmt = remember(I18n.lang) { SimpleDateFormat("dd MMM, HH:mm", I18n.lang.locale) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable(haptic = Haptic.TICK) { onClick() }.padding(vertical = 10.dp),
+    Row(Modifier.fillMaxWidth().clip(LwShape.md).pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).clip(CircleShape).background(C.surface).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
             Icon(when { a.failed -> Ic.X_CIRCLE; incoming -> Ic.ARROW_DOWN; a.amount?.startsWith("−") == true || a.amount?.startsWith("-") == true -> Ic.ARROW_UP; else -> Ic.BOLT }, size = 18.dp)
@@ -778,5 +778,5 @@ private fun QuarantinedList(c: AppController) {
         Label(tr("Quarantined", "已隔离", "क्वारंटीन में", "En cuarentena", "في الحجر", "En quarantaine", "কোয়ারেন্টাইনে", "Em quarentena", "Karantina", "قرنطینہ میں"))
         HelpIcon(Help.QUARANTINE, 14.dp)
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) { q.forEach { w -> ListRow(w.name, Ic.WARN, shortAddress(w.address.toBase58())) { c.go(Screen.Detail(w.id)) } } }
+    Column(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface)) { q.forEach { w -> ListRow(w.name, Ic.WARN, shortAddress(w.address.toBase58())) { c.go(Screen.Detail(w.id)) } } }
 }

@@ -118,11 +118,11 @@ private fun QrTile(address: String, side: Dp) {
     val matrix = remember(address) {
         QRCodeWriter().encode(address, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))
     }
-    val appear = remember(address) { Animatable(if (Motion.enabled) 0f else 1f) }
+    val appear = remember(address) { Animatable(if (Motion.reduced) 1f else 0f) }
     LaunchedEffect(address) { appear.animateTo(1f, LwMotion.settle()) }
     Box(
         Modifier.size(side).graphicsLayer { val s = 0.96f + 0.04f * appear.value; scaleX = s; scaleY = s; alpha = appear.value }
-            .clip(RoundedCornerShape(28.dp)).background(Color.White).padding(side * 0.06f),
+            .clip(LwShape.xl).background(Color.White).padding(side * 0.06f),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize().testTag("qr")) {

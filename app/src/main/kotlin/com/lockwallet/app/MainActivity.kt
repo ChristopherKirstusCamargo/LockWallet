@@ -95,6 +95,7 @@ open class MainActivity : FragmentActivity() {
         com.lockwallet.app.ui.I18n.syncFromContext(this, prefs.languageTag)
         com.lockwallet.app.ui.C.dark = prefs.dark
         com.lockwallet.app.ui.Motion.enabled = prefs.animations
+        com.lockwallet.app.ui.Motion.systemOff = !android.animation.ValueAnimator.areAnimatorsEnabled()
         val price = priceOverride ?: PriceService.default { android.os.SystemClock.elapsedRealtime() }
         val rpc = rpcOverride.let { f -> if (f != null) f() else com.lockwallet.data.rpc.HttpsRpcTransport() }
         val caps = DeviceSecurityCapabilityManager(this, provider)
@@ -260,6 +261,7 @@ open class MainActivity : FragmentActivity() {
     }
 
     override fun onResume() {
+        com.lockwallet.app.ui.Motion.systemOff = !android.animation.ValueAnimator.areAnimatorsEnabled()
         super.onResume()
         if (::controller.isInitialized) {
             com.lockwallet.app.ui.I18n.syncFromContext(this, controller.prefs.languageTag)

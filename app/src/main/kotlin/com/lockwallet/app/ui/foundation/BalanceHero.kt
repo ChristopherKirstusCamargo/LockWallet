@@ -182,7 +182,7 @@ fun BalanceHero(
 
     val box = when (container) {
         HeroContainer.Baseline -> Modifier
-        HeroContainer.Card -> Modifier.clip(RoundedCornerShape(24.dp)).background(C.glass).border(1.dp, C.glassBorder, RoundedCornerShape(24.dp)).padding(18.dp)
+        HeroContainer.Card -> Modifier.clip(com.lockwallet.app.ui.LwShape.lg).background(C.glass).border(1.dp, C.glassBorder, com.lockwallet.app.ui.LwShape.lg).padding(18.dp)
     }
     Column(modifier.fillMaxWidth().then(box).testTag("balance-hero")) {
         // 1 · caption + unit switch
@@ -200,7 +200,7 @@ fun BalanceHero(
         val density = LocalDensity.current
         val lineH = with(density) { (HeroMetrics.NumberMax.toPx() * 1.16f).toDp() }
         Box(
-            Modifier.fillMaxWidth().height(lineH).clip(RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().height(lineH).clip(com.lockwallet.app.ui.LwShape.sm)
                 .pointerInput(Unit) {
                     var lastUp = 0L
                     var lastToggledUnit = false
@@ -251,7 +251,7 @@ fun BalanceHero(
             }
             AnimatedContent(mode, transitionSpec = { LwMotion.mode() }, contentAlignment = Alignment.CenterStart, label = "heroMode") { m ->
                 when (m) {
-                    0 -> Skeleton(Modifier.fillMaxWidth(0.62f).height(lineH * 0.78f), RoundedCornerShape(12.dp))
+                    0 -> Skeleton(Modifier.fillMaxWidth(0.62f).height(lineH * 0.78f), com.lockwallet.app.ui.LwShape.sm)
                     1 -> {
                         // Masked balance keeps the weight of a real number: six solid discs sized to the digit x-height,
                         // not a row of tiny text bullets that collapses the hierarchy.

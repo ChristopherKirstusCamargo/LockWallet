@@ -71,7 +71,7 @@ fun SettingsTab(c: AppController, p: Platform) {
     }
 
     c.chain.wallet()?.let { w ->
-        Row(Modifier.fillMaxWidth().surface().pressable { c.go(Screen.Detail(w.id)) }.padding(16.dp).testTag("profile-card"),
+        Row(Modifier.fillMaxWidth().surface().pressable(pressScale = 0.985f) { c.go(Screen.Detail(w.id)) }.padding(16.dp).testTag("profile-card"),
             verticalAlignment = Alignment.CenterVertically) {
             Avatar(w.name, 52.dp, Modifier, photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision)
             Spacer(Modifier.width(14.dp))
@@ -307,7 +307,7 @@ fun ColumnScope.LanguageSheet(c: AppController) {
         val autoSelected = c.languageTag == null
         Row(
             Modifier.fillMaxWidth()
-                .pressable(haptic = Haptic.TICK) { c.setLanguagePref(null, ctx); sheets.dismiss() }
+                .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { c.setLanguagePref(null, ctx); sheets.dismiss() }
                 .testTag("lang-auto")
                 .heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +327,7 @@ fun ColumnScope.LanguageSheet(c: AppController) {
             val selected = c.languageTag == lang.tag
             Row(
                 Modifier.fillMaxWidth()
-                    .pressable(haptic = Haptic.TICK) { c.setLanguagePref(lang.tag, ctx); sheets.dismiss() }
+                    .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { c.setLanguagePref(lang.tag, ctx); sheets.dismiss() }
                     .testTag("lang-${lang.tag}")
                     .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -384,7 +384,7 @@ fun ColumnScope.CurrencySheet(c: AppController) {
         Fiat.entries.forEachIndexed { i, f ->
             if (i > 0) Divider()
             val selected = f == c.fiat
-            Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK) { c.setFiatPref(f); sheets.dismiss() }.testTag("fiat-${f.name}")
+            Row(Modifier.fillMaxWidth().pressable(haptic = Haptic.TICK, pressScale = 0.985f) { c.setFiatPref(f); sheets.dismiss() }.testTag("fiat-${f.name}")
                 .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CurrencyBadge(f, selected)
                 Spacer(Modifier.width(14.dp))
@@ -775,7 +775,7 @@ private fun ColumnScope.UpdateSheet(c: AppController) {
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(46.dp).surface(CircleShape).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
-            val spinning = phase.isRunningInBackground && Motion.enabled
+            val spinning = phase.isRunningInBackground && !Motion.reduced
             Icon(
                 when (phase) {
                     is AppUpdater.Phase.Installed, is AppUpdater.Phase.UpToDate -> Ic.CHECK

@@ -52,7 +52,7 @@ fun FeeSelector(c: AppController, to: String) {
     val budgets = c.chain.sendFeeBudgets
     // Same card anatomy as the amount and recipient cards above it: label inside, 24 dp corners, 16 dp padding.
     Column(
-        Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).padding(16.dp).testTag("fee-selector"),
+        Modifier.fillMaxWidth().surface(LwShape.lg).padding(16.dp).testTag("fee-selector"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
             Label(tr("Network fee", "网络费", "नेटवर्क शुल्क", "Comisión de red", "رسوم الشبكة", "Frais réseau", "নেটওয়ার্ক ফি", "Taxa de rede", "Biaya jaringan", "نیٹ ورک فیس"))

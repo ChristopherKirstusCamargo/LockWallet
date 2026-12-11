@@ -94,7 +94,7 @@ fun Welcome(c: AppController) {
             if (side >= 96.dp) Emblem(Ic.LOCK, side, live = true)
         }
         // Staggered entrance: title, tagline, then the actions settle in (no bounce).
-        val enter = remember { List(3) { Animatable(if (Motion.enabled) 0f else 1f) } }
+        val enter = remember { List(3) { Animatable(if (Motion.reduced) 1f else 0f) } }
         LaunchedEffect(Unit) { enter.forEachIndexed { i, a -> launch { delay(80L + i * 70L); a.animateTo(1f, LwMotion.settle()) } } }
         fun Modifier.rise(i: Int) = graphicsLayer { val v = enter[i].value; alpha = v; translationY = (1f - v) * 18.dp.toPx() }
         androidx.compose.foundation.text.BasicText(
@@ -381,7 +381,7 @@ fun NameWallet(c: AppController) {
 
 @Composable
 private fun PinLengthOption(length: Int, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = LwShape.md
     val bg by androidx.compose.animation.animateColorAsState(if (selected) C.text else C.surface, LwMotion.content(), label = "pinLenBg")
     val fg by androidx.compose.animation.animateColorAsState(if (selected) C.bg else C.text, LwMotion.content(), label = "pinLenFg")
     val sub by androidx.compose.animation.animateColorAsState(if (selected) C.bg.copy(alpha = 0.66f) else C.dim, LwMotion.content(), label = "pinLenSub")

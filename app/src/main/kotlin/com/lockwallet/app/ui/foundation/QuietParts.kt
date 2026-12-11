@@ -112,7 +112,7 @@ class Stat(val label: String, val value: String, val help: HelpTopic? = null)
  */
 @Composable
 fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) =
-    Column(modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp)).background(C.surface)) {
+    Column(modifier.fillMaxWidth().clip(com.lockwallet.app.ui.LwShape.lg).background(C.surface)) {
         stats.chunked(2).forEachIndexed { i, row ->
             if (i > 0) Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(C.hairline))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {

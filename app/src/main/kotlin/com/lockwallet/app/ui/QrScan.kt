@@ -44,7 +44,7 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
     val boundProvider = androidx.compose.runtime.remember { java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>(null) }
     val executor = androidx.compose.runtime.remember { Executors.newSingleThreadExecutor() }
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-      androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp))) {
+      androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(300.dp).clip(LwShape.xl)) {
         AndroidView(factory = { c ->
             val view = PreviewView(c)
             val future = ProcessCameraProvider.getInstance(c)

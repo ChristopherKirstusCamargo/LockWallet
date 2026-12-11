@@ -580,7 +580,7 @@ fun LightningSendScreen(c: AppController) {
                 Row(
                     Modifier.fillMaxWidth()
                         .background(if (sel) C.glassStrong else Color.Transparent)
-                        .pressable(haptic = Haptic.TICK) { selectedAddress = entry.address; c.error = null }
+                        .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { selectedAddress = entry.address; c.error = null }
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("lightning-dest-${entry.address}"),
                     verticalAlignment = Alignment.CenterVertically,

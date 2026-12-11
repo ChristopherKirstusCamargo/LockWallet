@@ -97,7 +97,7 @@ private fun CloudAccountSection(c: AppController) {
     }
     val photo = remember(f.avatar) { decodeAccountPhoto(f.avatar) }
     val name = account.displayName ?: providerName(account.provider)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.surface).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (photo != null) Image(photo, null, Modifier.size(44.dp).clip(CircleShape).border(1.dp, C.hairline, CircleShape), contentScale = ContentScale.Crop)
         else Avatar(name, 44.dp)
         Spacer(Modifier.width(14.dp))
