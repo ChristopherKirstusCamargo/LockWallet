@@ -32,17 +32,33 @@ Client IDs are public identifiers, not secrets. The build accepts only `[A-Za-z0
    ./gradlew :app:assembleRelease -Plockwallet.githubClientId=<client-id>
    ```
 
-## Google Drive (transport ready, sign-in pending)
+## Google Drive (recommended)
 
-The `:data:backup` Google Drive adapter (`appDataFolder`, a hidden folder only this app can see) is implemented and tested against a local HTTP server. The native Android sign-in through Google Play services is **not wired in this version**. That library adds an exported `RevocationBoundService` to the merged manifest, which the release manifest check rejects. Adding it cleanly needs a reviewed `tools:node="remove"` override and pinned checksums in `gradle/verification-metadata.xml`. Until that is done, Google Drive appears in the app as not yet available.
+Google Drive uses the native Android authorization from Google Play services (`AuthorizationClient`): the system account picker and consent sheet open over the app, with no browser and no embedded web view. The app requests the single scope `https://www.googleapis.com/auth/drive.appdata` (`appDataFolder`, a hidden folder only this app can see). It never requests offline access, an ID token or a server auth code, and the short-lived access token stays in memory only.
 
-When it is wired, the free setup will be:
+`play-services-auth` also merges an exported `RevocationBoundService` for the legacy Google Sign-In API, which the app does not use. The app manifest removes it with a reviewed `tools:node="remove"` override, so the release manifest check still sees the launcher activity as the only exported component and no extra permissions. Every Play services artifact is pinned by SHA-256 in `gradle/verification-metadata.xml`.
+
+Free setup:
 
 1. Create a project in the [Google Cloud console](https://console.cloud.google.com/) and stay on the free **Standard Tier**. **Never link a Cloud Billing account to this project.** Without billing, nothing can be charged.
 2. Enable the **Google Drive API**.
-3. Configure the OAuth consent screen with the single scope `https://www.googleapis.com/auth/drive.appdata`.
-4. Create an **Android** OAuth client with the package name `com.lockwallet.app` and the SHA-256 fingerprint of the certificate that signs your APK (release and debug keys are different clients).
-5. Quotas: under Google's Workspace API changes announced for the Standard Tier, projects keep the default free quota and cannot request more. Per the announcement, requests for additional quota closed on 2026-11-24 and the limits are enforced from **2027-04-01**. A personal wallet backup uses a handful of requests per backup, far below those limits. Check the current Google documentation before relying on any specific number.
+3. Configure the OAuth consent screen (**External**) with the single scope `https://www.googleapis.com/auth/drive.appdata`. While the app is in testing mode, add your own Google account under **Test users**.
+4. Create an **Android** OAuth client with the package name `com.lockwallet.app` and the **SHA-1** fingerprint of the certificate that signs your APK (release and debug keys are different clients). You can read it with `apksigner verify --print-certs LockWallet.apk`.
+5. Build with:
+   ```bash
+   ./gradlew :app:assembleRelease -Plockwallet.googleClientId=<android-client-id>
+   ```
+   Google identifies the app by package name + signing certificate, so the client ID is not sent by the app. The build property only marks a build whose Android client was registered: without it, Google Drive is shown as not available instead of offering a sign-in that cannot succeed. The same `[A-Za-z0-9._-]{0,100}` validation applies.
+6. Quotas: under Google's Workspace API changes announced for the Standard Tier, projects keep the default free quota and cannot request more. Per the announcement, requests for additional quota closed on 2026-11-24 and the limits are enforced from **2027-04-01**. A personal wallet backup uses a handful of requests per backup, far below those limits. Check the current Google documentation before relying on any specific number.
+
+## Continue with a cloud account (first screen)
+
+Below **Create a wallet** and **Add an existing wallet**, the first screen shows one pill with the Google and GitHub marks. After signing in, the account decides the path:
+
+- **A Lock Wallet backup exists in the account:** the restore opens directly. The backup password decrypts the package on the device, the recovered address is shown for confirmation, then the wallet is named and protected with the device PIN and biometrics.
+- **No backup in the account:** a new 12-word wallet is generated on the device. The user chooses the backup password (8 generated words by default, or an own password that passes the same strength policy), names the wallet and creates the PIN. Only after the wallet is sealed in the local vault is the encrypted package uploaded, read back and checked byte for byte. The recovery phrase stays available in **Settings → Security**.
+
+Locking the app or leaving it at any step drops the access token, the pending package and the unsealed wallet. Providers without a client ID in the build are explained with a short message instead of starting a sign-in.
 
 ## Apple iCloud: excluded
 
