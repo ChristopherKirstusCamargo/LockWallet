@@ -20,7 +20,7 @@ bs58 = "0.5"
 # Solana crates split the graph and the pinned SDK does not compile against them.
 solana-address = { version = "=2.7.0", features = ["atomic", "borsh", "bytemuck", "copy", "decode", "wincode"] }
 solana-hash = "=4.6.0"
-solana-message = "=4.6.0"
+solana-message = "=5.0.0"
 solana-pubkey = { version = "=4.3.0", features = ["curve25519"] }
 solana-transaction = { version = "=4.3.0", features = ["serde", "wincode"] }
 solana-rpc-client = "=4.3.2"
