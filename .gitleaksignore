@@ -11,3 +11,6 @@ fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:20
 fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:27
 fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:38
 fixtures/vectors/lockwallet-spec-23-1.json:generic-api-key:49
+
+# Synthetic Base58 private-key fixture used to test that pasted secrets are rejected (historical commit, test only)
+181aa0098acff93bfe2e7e1eed323464fb5263b7:app/src/test/kotlin/com/lockwallet/app/security/PasteAddressTest.kt:generic-api-key:24

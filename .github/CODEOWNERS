@@ -1,0 +1,11 @@
+# LW-14: changes to CI, build verification, the dependency lock files, release tooling and custody code need review
+# by the repository owner.
+*                                   @ChristopherKirstusCamargo
+/.github/                           @ChristopherKirstusCamargo
+/gradle/                            @ChristopherKirstusCamargo
+/gradle/wrapper/                    @ChristopherKirstusCamargo
+/gradle/verification-metadata.xml   @ChristopherKirstusCamargo
+/native/privacy-ring/Cargo.lock     @ChristopherKirstusCamargo
+/tools/                             @ChristopherKirstusCamargo
+/custody/                           @ChristopherKirstusCamargo
+/app/build.gradle.kts               @ChristopherKirstusCamargo
