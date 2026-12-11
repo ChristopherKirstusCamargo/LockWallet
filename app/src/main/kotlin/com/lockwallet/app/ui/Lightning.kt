@@ -102,21 +102,21 @@ private fun LightningFeeSelectorAndBreakdown(
 
         Column(
             Modifier.fillMaxWidth().padding(top = 4.dp).testTag("lightning-fee-breakdown"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            DetailLine(
+            StackedLine(
                 tr("Estimated fee (${selectedMultiplier.label})", "预估网络费 (${selectedMultiplier.label})", "अनुमानित शुल्क (${selectedMultiplier.label})", "Comisión estimada (${selectedMultiplier.label})", "الرسوم المقدرة (${selectedMultiplier.label})", "Frais estimés (${selectedMultiplier.label})", "আনুমানিক ফি (${selectedMultiplier.label})", "Taxa estimada (${selectedMultiplier.label})", "Perkiraan biaya (${selectedMultiplier.label})", "متوقع فیس (${selectedMultiplier.label})"),
                 "${Fmt.sol(totalFee)} SOL" + (totalFeeFiat?.let { " · $it" } ?: ""),
             )
-            DetailLine(
+            StackedLine(
                 tr("Base signature fee", "基础签名费", "आधार हस्ताक्षर शुल्क", "Comisión base de firma", "رسوم التوقيع الأساسية", "Frais de base", "বেস স্বাক্ষর ফি", "Taxa base da assinatura", "Biaya dasar tanda tangan", "بنیادی دستخطی فیس"),
                 "${Fmt.sol(baseLamports)} SOL",
             )
-            DetailLine(
+            StackedLine(
                 tr("Priority (${selectedMultiplier.label})", "优先费 (${selectedMultiplier.label})", "प्राथमिकता (${selectedMultiplier.label})", "Prioridad (${selectedMultiplier.label})", "الأولوية (${selectedMultiplier.label})", "Priorité (${selectedMultiplier.label})", "অগ্রাধিকার (${selectedMultiplier.label})", "Prioridade (${selectedMultiplier.label})", "Prioritas (${selectedMultiplier.label})", "ترجیح (${selectedMultiplier.label})"),
                 "${Fmt.sol(prioLamports)} SOL",
             )
-            DetailLine(
+            StackedLine(
                 tr("Impact vs 2x", "相比 2x 差额", "2x से अंतर", "Impacto frente a 2x", "الفرق مقابل 2x", "Écart vs 2x", "2x-এর তুলনায় পার্থক্য", "Impacto vs 2x", "Selisih vs 2x", "2x سے فرق"),
                 if (selectedMultiplier == LightningMultiplier.X2 || deltaVs2x == 0L) {
                     tr("Baseline (2x)", "基准档 (2x)", "आधार स्तर (2x)", "Base Relámpago (2x)", "المستوى الأساسي (2x)", "Référence (2x)", "ভিত্তি (2x)", "Base Relâmpago (2x)", "Dasar (2x)", "بنیادی سطح (2x)")
@@ -129,7 +129,7 @@ private fun LightningFeeSelectorAndBreakdown(
                 val grandFiat = valuation.price?.let { pr ->
                     valuation.fiat?.let { fi -> formatFiat(Amounts.toDecimal(grandTotal, 9).multiply(pr), fi) }
                 }
-                DetailLine(
+                StackedLine(
                     tr("Estimated total", "预计总支出", "कुल अनुमानित लागत", "Total estimado", "الإجمالي المقدر", "Total estimé", "মোট আনুমানিক খরচ", "Total estimado", "Perkiraan total", "متوقع کل"),
                     "${Fmt.sol(grandTotal)} SOL" + (grandFiat?.let { " · $it" } ?: ""),
                 )
@@ -143,6 +143,10 @@ private fun LightningFeeSelectorAndBreakdown(
         }
     }
 }
+
+/** Fee breakdown row: always label over value, flush with the selector above it. */
+@Composable
+private fun StackedLine(k: String, v: String) = DetailLine(k, v, stacked = true, inset = false)
 
 // ======================================================================= Envio Relâmpago — Settings
 
@@ -431,7 +435,7 @@ fun LightningSendScreen(c: AppController) {
                 Busy(tr("Preparing and validating transfer…", "正在准备并验证转账…", "ट्रांसफ़र तैयार और सत्यापित हो रहा है…", "Preparando y validando transferencia…", "جارٍ تحضير المعاملة والتحقق منها…", "Préparation et validation du transfert…", "ট্রান্সফার প্রস্তুত ও যাচাই হচ্ছে…", "Preparando e validando transferência…", "Menyiapkan dan memvalidasi transfer…", "منتقلی تیار اور تصدیق ہو رہی ہے…"))
             } else if (addresses.isEmpty()) {
                 Primary(
-                    tr("Configure trusted addresses", "配置可信地址", "विश्वसनीय पते सेट करें", "Configurar direcciones confiables", "إعداد العناوين الموثوقة", "Configurer des adresses de confiance", "বিশ্বস্ত ঠিকানা সেট করুন", "Configurar endereços confiáveis", "Atur alamat tepercaya", "قابلِ اعتماد ایڈریس ترتیب دیں"),
+                    tr("Set up addresses", "设置地址", "पते सेट करें", "Configurar destinos", "إعداد العناوين", "Configurer les adresses", "ঠিকানা সেট করুন", "Configurar destinos", "Atur alamat", "ایڈریس ترتیب دیں"),
                     icon = Ic.SETTINGS,
                     tag = "lightning-go-settings",
                 ) {
@@ -441,7 +445,17 @@ fun LightningSendScreen(c: AppController) {
                 val confirmTxt = if (bioReady) {
                     tr("Confirm with biometrics", "通过生物识别确认发送", "बायोमेट्रिक से पुष्टि करें", "Confirmar con biometría", "تأكيد بالبصمة الحيوية", "Confirmer par biométrie", "বায়োমেট্রিকে নিশ্চিত করুন", "Confirmar com biometria", "Konfirmasi dengan biometrik", "بائیومیٹرک سے تصدیق کریں")
                 } else {
-                    tr("Confirm with PIN (max 0.5 SOL)", "使用 PIN 确认（上限 0.5 SOL）", "PIN से पुष्टि करें (अधिकतम 0.5 SOL)", "Confirmar con PIN (máx. 0,5 SOL)", "تأكيد برمز PIN (الحد 0.5 SOL)", "Confirmer avec PIN (max 0,5 SOL)", "PIN দিয়ে নিশ্চিত করুন (সর্বোচ্চ 0.5 SOL)", "Confirmar com PIN (máx. 0,5 SOL)", "Konfirmasi dengan PIN (maks 0,5 SOL)", "PIN سے تصدیق کریں (زیادہ سے زیادہ 0.5 SOL)")
+                    tr("Confirm with PIN", "使用 PIN 确认", "PIN से पुष्टि करें", "Confirmar con PIN", "تأكيد برمز PIN", "Confirmer avec PIN", "PIN দিয়ে নিশ্চিত করুন", "Confirmar com PIN", "Konfirmasi dengan PIN", "PIN سے تصدیق کریں")
+                }
+                if (!bioReady) {
+                    Text(
+                        tr("Without biometrics: up to 0.5 SOL per transfer.", "未启用生物识别：每笔最多 0.5 SOL。", "बायोमेट्रिक के बिना: प्रति ट्रांसफ़र अधिकतम 0.5 SOL।", "Sin biometría: hasta 0,5 SOL por envío.", "بدون القياسات الحيوية: حتى 0.5 SOL لكل تحويل.", "Sans biométrie : jusqu’à 0,5 SOL par envoi.", "বায়োমেট্রিক ছাড়া: প্রতি ট্রান্সফারে সর্বোচ্চ 0.5 SOL।", "Sem biometria: até 0,5 SOL por envio.", "Tanpa biometrik: maks 0,5 SOL per transfer.", "بایومیٹرک کے بغیر: فی ٹرانسفر زیادہ سے زیادہ 0.5 SOL۔"),
+                        color = C.dim,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("lightning-pin-limit"),
+                    )
                 }
                 Primary(
                     confirmTxt,
