@@ -9,7 +9,7 @@ coincurve==21.0.0
 ecdsa==0.19.2
 ed25519-blake2b-fork==1.4.2
 idna==3.20
-jsonalias==0.1.1
+jsonalias==0.1.2
 mnemonic==0.21
 py-sr25519-bindings==0.2.4
 pycparser==3.12
