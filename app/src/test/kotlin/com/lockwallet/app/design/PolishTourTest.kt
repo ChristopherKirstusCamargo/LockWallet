@@ -206,7 +206,7 @@ abstract class PolishTourBase(private val label: String, private val huge: Boole
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle()
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
         await(c); settle()
-        onUi { c.submitName("Christopher Kirstus"); c.go(Screen.PinCreate) }; settle()
+        onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle()
         onUi { c.setNewPin(pin.toCharArray()) }; settle()
         onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
         onUi { c.home() }; settle(6)

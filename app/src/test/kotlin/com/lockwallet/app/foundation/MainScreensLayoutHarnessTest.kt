@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
@@ -191,7 +192,7 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         onUi { c.startFlow(FlowMode.RESTORE) }; settle(4)
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
         await(c); settle(4)
-        onUi { c.submitName("Christopher Kirstus"); c.go(Screen.PinCreate) }; settle(4); shot("01-pin-create")
+        onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle(4); shot("01-pin-create")
         onUi { c.setNewPin(pin.toCharArray()) }; settle(4)
         onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
         onUi { c.home() }; settle(6)
@@ -211,10 +212,12 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         }
         onUi { c.tab = Tab.HOME; c.go(Screen.Receive) }; settle(); shot("30-receive")
         onUi { c.go(Screen.Send()) }; settle(); shot("31-send")
+        runCatching { rule.onNodeWithTag("fee-cap").performScrollTo() }; settle(4); shot("31b-send-fee")
         onUi { c.chain.reviewSol(trusted1, if (lang.usesCommaDecimal) "0,25" else "0.25", max = false) }; await(c); settle(); shot("32-review")
         onUi { c.go(Screen.Authorize(AuthPurpose.Sign(c.chain.wallet()!!.id))) }; settle(); shot("33-authorize")
         onUi { c.chain.cancelReview() }; settle(4)
         onUi { c.go(Screen.LightningSend) }; settle(); shot("35-lightning")
+        runCatching { rule.onNodeWithTag("lightning-fee-breakdown", useUnmergedTree = true).performScrollTo() }; settle(4); shot("35b-lightning-bottom")
         onUi { c.go(Screen.StakeNew) }; settle(); shot("36-stake-new")
         onUi { c.go(Screen.Contacts) }; settle(); shot("38-contacts")
         onUi { c.go(Screen.SecurityCenter) }; settle(); shot("39-security-center")

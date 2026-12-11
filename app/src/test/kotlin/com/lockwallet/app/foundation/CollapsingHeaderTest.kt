@@ -76,10 +76,10 @@ class CollapsingHeaderTest(private val widthDp: Int, private val fontScale: Floa
                         CollapsingHeaderScaffold(
                             state = state,
                             header = { p ->
-                                ProfileHeader(p, name = "Christopher Kirstus Camargo", handle = "7xKX…gAsU",
+                                ProfileHeader(p, name = "Maximiliano Ribeiro Carvalho", handle = "7xKX…gAsU",
                                     avatar = { Box(Modifier.size(72.dp).clip(CircleShape).background(C.dim)) })
                             },
-                            bar = { p -> CollapsingBar(p, title = "Christopher Kirstus Camargo", subtitle = "R$ 1.234,56") },
+                            bar = { p -> CollapsingBar(p, title = "Maximiliano Ribeiro Carvalho", subtitle = "R$ 1.234,56") },
                         ) {
                             LazyColumn(Modifier.fillMaxWidth().testTag("list")) {
                                 items(40) { i -> Text("Linha $i", Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp), color = C.text) }

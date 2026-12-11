@@ -166,7 +166,7 @@ class OnboardingScreensLayoutHarnessTest(private val widthDp: Int, private val h
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle()
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
         await(c); settle(); shot("07-name")
-        onUi { c.submitName("Christopher Kirstus"); c.go(Screen.PinCreate) }; settle(); shot("08-pin-create"); scrolled("08b-pin-create-scrolled")
+        onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle(); shot("08-pin-create"); scrolled("08b-pin-create-scrolled")
         onUi { c.setNewPin(pin.toCharArray()) }; settle(); shot("09-bio"); scrolled("09b-bio-scrolled")
         onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
         onUi { c.home() }; settle(6)

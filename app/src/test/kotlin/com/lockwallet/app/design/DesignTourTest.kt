@@ -211,7 +211,7 @@ abstract class DesignTourBase(private val label: String, private val huge: Boole
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle(); shot("06-restore-input")
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
         await(c); settle(); shot("07-name")
-        onUi { c.submitName("Christopher Kirstus"); c.go(Screen.PinCreate) }; settle(); shot("08-pin-create")
+        onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle(); shot("08-pin-create")
         onUi { c.setNewPin(pin.toCharArray()) }; settle(); shot("09-bio")
         onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
         onUi { c.home() }; settle(6)

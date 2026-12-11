@@ -159,7 +159,7 @@ class FoundationShotsTest(private val label: String, private val w: Int, private
         CollapsingHeaderScaffold(
             state = state,
             header = { p ->
-                ProfileHeader(p, name = "Christopher Kirstus", handle = "7xKX…gAsU · Principal",
+                ProfileHeader(p, name = "Maximiliano Ribeiro", handle = "7xKX…gAsU · Principal",
                     banner = { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3A3A3F), Color(0xFF0B0B0C))))) },
                     avatar = { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFEDEDED), Color(0xFF8A8A8A))))) },
                     actions = {
@@ -167,7 +167,7 @@ class FoundationShotsTest(private val label: String, private val w: Int, private
                             modifier = Modifier.clip(CircleShape).border(1.dp, C.glassBorder, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp))
                     })
             },
-            bar = { p -> CollapsingBar(p, title = "Christopher Kirstus", subtitle = (hero.value as? HeroValue.Shown)?.text,
+            bar = { p -> CollapsingBar(p, title = "Maximiliano Ribeiro", subtitle = (hero.value as? HeroValue.Shown)?.text,
                 navigation = { BarIconButton({}, "Voltar") { Icon(Ic.BACK, Color.White, 18.dp) } },
                 actions = { BarIconButton({}, "Mais") { Icon(Ic.SETTINGS, Color.White, 18.dp) } }) },
         ) {
