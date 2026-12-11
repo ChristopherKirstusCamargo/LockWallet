@@ -4,7 +4,7 @@
 # Update policy: docs/adr/0013-cadeia-de-fornecimento-e-dependencias.md
 
 [versions]
-agp = "8.13.2"
+agp = "9.5.3"
 kotlin = "2.2.20"
 # Crypto implementation (spec 6.4): Bouncy Castle lightweight API, no JCA provider lookup.
 bouncycastle = "1.87"
