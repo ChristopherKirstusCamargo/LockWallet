@@ -1451,6 +1451,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     /** Live health of the curated block (ADR 0022); computed off the main thread together with the list. */
     var curated by mutableStateOf<List<CuratedView>>(emptyList())
+    /** Network staking yield before commission (see [Curated.networkApy]); null = unknown, never estimated offline. */
+    var networkApy by mutableStateOf<Double?>(null)
         private set
 
     /** Validator list, re-read when older than [VALIDATORS_TTL_MS] so commission/delinquency on screen stay live. */
@@ -1464,6 +1466,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 all.sortedWith(compareBy<ValidatorInfo> { it.delinquent }.thenByDescending { it.activatedStake }) to Curated.evaluate(all)
             }
             curated = cv
+            // Best effort: the list stays usable if the yield inputs are unavailable (shown as "—").
+            networkApy = try {
+                net { Curated.networkApy(reader.inflationRate().validatorPpb / 1e9, reader.supply(), v) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { networkApy }
             Loadable.Ready(v, System.currentTimeMillis())
         } catch (e: RpcException) { Loadable.Failed(S.rpc(e), cur.valueOrNull()) }
     }

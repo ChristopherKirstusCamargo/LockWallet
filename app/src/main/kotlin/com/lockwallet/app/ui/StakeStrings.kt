@@ -28,6 +28,7 @@ object SK {
     fun staked(v: String) = tr("$v SOL staked", "已质押 $v SOL", "$v SOL स्टेक में", "$v SOL en stake", "$v SOL مخزّنة", "$v SOL en staking", "$v SOL স্টেকে", "$v SOL em stake", "$v SOL di-stake", "$v SOL اسٹیک میں")
     val CONCENTRATED get() = tr("concentrated", "集中度高", "केंद्रित", "concentrado", "مركّز", "concentré", "কেন্দ্রীভূত", "concentrado", "terkonsentrasi", "مرتکز")
     val COMMISSION_UP get() = tr("commission raised", "佣金已上调", "कमीशन बढ़ा", "comisión aumentada", "ارتفعت العمولة", "commission en hausse", "কমিশন বেড়েছে", "comissão subiu", "komisi naik", "کمیشن بڑھ گیا")
+    val APY_EST get() = tr("est. APY", "预估年化", "अनुमानित APY", "APY est.", "العائد السنوي المقدّر", "APY est.", "আনুমানিক APY", "APY est.", "APY est.", "تخمینی APY")
     val RETURN get() = tr("return", "收益", "रिटर्न", "rendimiento", "العائد", "rendement", "রিটার্ন", "retorno", "imbal hasil", "منافع")
     fun commissionStake(pct: String, sol: String) = tr("commission $pct% · $sol SOL", "佣金 $pct% · $sol SOL", "कमीशन $pct% · $sol SOL", "comisión $pct% · $sol SOL", "العمولة $pct% · $sol SOL", "commission $pct % · $sol SOL", "কমিশন $pct% · $sol SOL", "comissão $pct% · $sol SOL", "komisi $pct% · $sol SOL", "کمیشن $pct% · $sol SOL")
     val VOTE_ACCOUNT_LC get() = tr("vote account ", "投票账户 ", "वोट अकाउंट ", "cuenta de voto ", "حساب التصويت ", "compte de vote ", "ভোট অ্যাকাউন্ট ", "conta de voto ", "akun vote ", "ووٹ اکاؤنٹ ")

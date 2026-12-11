@@ -65,7 +65,6 @@ import com.lockwallet.app.RestoreKind
 import com.lockwallet.app.Screen
 import com.lockwallet.custody.local.keystore.AuthMode
 import com.lockwallet.custody.local.BiometricAvailability
-import com.lockwallet.custody.local.material.MnemonicPhraseInput
 import com.lockwallet.app.ui.foundation.Emblem
 import com.lockwallet.app.ui.foundation.FlatGroup
 import com.lockwallet.app.ui.foundation.LwMotion
@@ -264,12 +263,15 @@ private fun ThirdPartyImeNotice() {
  * Text input for restore. Compose TextField state is a String (platform limitation, ADR 0012): it is cleared
  * as soon as the value is handed to custody as a CharArray. Password keyboard ⇒ no suggestions/learning.
  * "Colar" reads the clipboard once and then wipes it (other apps/keyboards cannot read the phrase again).
+ * The phrase field keeps a TextFieldValue so a tapped BIP-39 suggestion leaves the cursor after the word.
  */
 @Composable
 fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
-    var text by remember { mutableStateOf("") }
+    var raw by remember { mutableStateOf("") }
+    var phrase by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue()) }
     var file by remember { mutableStateOf<ByteArray?>(null) }
-    DisposableEffect(Unit) { onDispose { text = ""; file?.fill(0) } }
+    DisposableEffect(Unit) { onDispose { raw = ""; phrase = androidx.compose.ui.text.input.TextFieldValue(); file?.fill(0) } }
+    val text = if (kind == RestoreKind.PHRASE) phrase.text else raw
     val (title, sub, help) = when (kind) {
         RestoreKind.PHRASE -> Triple(OS.IN_PHRASE_TITLE, OS.IN_PHRASE_SUB, Help.PHRASE)
         RestoreKind.LWRP -> Triple(OS.RECOVERY_PACKAGE, OS.IN_LWRP_SUB, Help.LWRP)
@@ -282,33 +284,17 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         RestoreKind.KEYPAIR_JSON -> file != null
         RestoreKind.LWRP -> file != null && text.isNotEmpty()
     }
-    val suggestions = remember(text, kind) {
-        if (kind == RestoreKind.PHRASE) MnemonicPhraseInput.suggestions(text) else emptyList()
+    val suggestions = remember(phrase, kind) {
+        if (kind == RestoreKind.PHRASE) PhraseEditor.suggestions(phrase) else emptyList()
     }
     StepScaffold(title, sub, onBack = { c.go(Screen.RestoreMethod) }, help = help, imeAware = true, bottom = {
         // Fixed bottom slot + IME insets: suggestions remain visible directly above the open keyboard.
-        if (kind == RestoreKind.PHRASE && suggestions.isNotEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().testTag("mnemonic-suggestions"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(OS.BIP39_SUGGEST, color = C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    suggestions.forEach { word ->
-                        Chip(word, Modifier.testTag("mnemonic-suggestion-$word"), onClick = {
-                            text = MnemonicPhraseInput.complete(text, word)
-                        })
-                    }
-                }
-            }
+        if (kind == RestoreKind.PHRASE) {
+            SuggestionBar(suggestions, PhraseEditor.typedPrefix(phrase)) { word -> phrase = PhraseEditor.select(phrase, word) }
         }
         ErrorText(c.error)
         if (c.busy) Busy() else Primary(S.CONTINUE, enabled = valid, tag = "restore-continue") {
-            val chars = text.toCharArray(); text = ""
+            val chars = text.toCharArray(); raw = ""; phrase = androidx.compose.ui.text.input.TextFieldValue()
             when (kind) {
                 RestoreKind.PHRASE, RestoreKind.PRIVATE_KEY -> c.submitRestore(kind, chars)
                 RestoreKind.KEYPAIR_JSON -> { val f = file!!; c.submitRestore(kind, CharArray(f.size) { (f[it].toInt() and 0xff).toChar() }); chars.fill('\u0000') }
@@ -321,10 +307,10 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         val pasteChip = @Composable {
             Chip(OS.PASTE, Modifier.padding(end = 8.dp).testTag("paste"), icon = Ic.PASTE) {
                 p.pasteSecret()?.let { pasted ->
-                    text = when (kind) {
-                        RestoreKind.PHRASE -> MnemonicPhraseInput.normalize(pasted).take(400)
-                        RestoreKind.PRIVATE_KEY -> pasted.trim().filterNot(Char::isWhitespace).take(100)
-                        else -> pasted.trim().take(300)
+                    when (kind) {
+                        RestoreKind.PHRASE -> phrase = PhraseEditor.pasted(pasted)
+                        RestoreKind.PRIVATE_KEY -> raw = pasted.trim().filterNot(Char::isWhitespace).take(100)
+                        else -> raw = pasted.trim().take(300)
                     }
                 }
             }
@@ -332,29 +318,120 @@ fun RestoreInput(c: AppController, p: Platform, kind: RestoreKind) {
         when (kind) {
             RestoreKind.PHRASE -> {
                 Box {
-                    Field(text, { text = MnemonicPhraseInput.normalize(it).take(400) }, tr("Recovery phrase", "恢复助记词", "रिकवरी वाक्यांश", "Frase de recuperación", "عبارة الاسترداد", "Phrase de récupération", "রিকভারি ফ্রেজ", "Frase de recuperação", "Frasa pemulihan", "ریکوری فریز"), Modifier.height(190.dp), tag = "phrase-input", secret = true, minLines = 5)
+                    Field(phrase, { phrase = PhraseEditor.onEdit(it) }, tr("Recovery phrase", "恢复助记词", "रिकवरी वाक्यांश", "Frase de recuperación", "عبارة الاسترداد", "Phrase de récupération", "রিকভারি ফ্রেজ", "Frase de recuperação", "Frasa pemulihan", "ریکوری فریز"), Modifier.height(190.dp), tag = "phrase-input", secret = true, minLines = 5)
                     Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 12.dp)) { pasteChip() }
                 }
-                val n = text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
-                // Word counter + the accepted lengths; the matched length lights up.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (n == 1) OS.ONE_WORD else OS.words(n), color = if (valid) C.text else C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    if (valid) { Spacer(Modifier.width(6.dp)); Icon(Ic.CHECK, C.up, 14.dp) }
-                    Spacer(Modifier.weight(1f))
-                    Text("12 · 15 · 18 · 21 · 24", color = C.dim, fontSize = 12.sp, maxLines = 1)
-                }
+                PhraseProgress(PhraseEditor.wordCount(text), valid)
                 Notice(S.BIP39_PASSPHRASE_UNSUPPORTED, Ic.WARN, strong = true)
             }
-            RestoreKind.PRIVATE_KEY -> Field(text, { text = it.trim().take(100) }, S.PRIVKEY_INPUT, secret = true, mono = true, trailing = { pasteChip() })
+            RestoreKind.PRIVATE_KEY -> Field(raw, { raw = it.trim().take(100) }, S.PRIVKEY_INPUT, secret = true, mono = true, trailing = { pasteChip() })
             RestoreKind.KEYPAIR_JSON, RestoreKind.LWRP -> {
                 FlatGroup {
                     ListRow(if (file == null) S.PICK_FILE else OS.FILE_PICKED, Ic.FILE, subtitle = file?.let { OS.bytes(it.size) }) {
                         p.openDocument { b -> file?.fill(0); file = b; if (b == null) c.error = S.BAD_FILE }
                     }
                 }
-                if (kind == RestoreKind.LWRP) Field(text, { text = it.take(300) }, S.LWRP_PASSWORD, secret = true)
+                if (kind == RestoreKind.LWRP) Field(raw, { raw = it.take(300) }, S.LWRP_PASSWORD, secret = true)
             }
         }
+    }
+}
+
+/**
+ * Live word count against the accepted BIP-39 lengths: a hairline track fills toward the next valid length,
+ * the reached length turns solid and gains a check. Numbers use tabular figures so nothing shifts while typing.
+ */
+@Composable
+private fun PhraseProgress(n: Int, valid: Boolean) {
+    val target = PhraseEditor.targetLength(n)
+    val fraction by androidx.compose.animation.core.animateFloatAsState(
+        (n.toFloat() / target).coerceIn(0f, 1f), com.lockwallet.app.ui.foundation.LwMotion.content(), label = "phraseProgress",
+    )
+    val accent by androidx.compose.animation.animateColorAsState(if (valid) C.text else C.dim, com.lockwallet.app.ui.foundation.LwMotion.content(), label = "phraseAccent")
+    Column(Modifier.fillMaxWidth().testTag("phrase-progress"), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$n / $target", color = accent, fontSize = Type.label, fontWeight = FontWeight.SemiBold,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), maxLines = 1,
+            )
+            androidx.compose.animation.AnimatedVisibility(valid, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.6f), exit = androidx.compose.animation.fadeOut()) {
+                Row { Spacer(Modifier.width(6.dp)); Icon(Ic.CHECK, C.text, 14.dp) }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PhraseEditor.VALID_LENGTHS.forEach { len ->
+                    val reached = n == len
+                    val next = !valid && len == target
+                    Text(
+                        "$len", maxLines = 1, fontSize = Type.small,
+                        color = when { reached -> C.text; next -> C.text.copy(alpha = 0.72f); else -> C.faint },
+                        fontWeight = if (reached || next) FontWeight.SemiBold else FontWeight.Normal,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape).background(C.hairline)) {
+            Box(Modifier.fillMaxWidth(fraction).height(2.dp).clip(CircleShape).background(accent))
+        }
+    }
+}
+
+/**
+ * BIP-39 suggestions pinned right above the keyboard: hairline pills sized for a thumb, the letters already typed
+ * drawn dim and the completion solid. A single remaining match is shown inverted as the obvious pick.
+ */
+@Composable
+private fun SuggestionBar(suggestions: List<String>, typed: String, onPick: (String) -> Unit) {
+    // Keep the last list while the bar folds away so the exit animation never shows an empty strip.
+    var shown by remember { mutableStateOf(suggestions) }
+    var shownPrefix by remember { mutableStateOf(typed) }
+    if (suggestions.isNotEmpty()) { shown = suggestions; shownPrefix = typed }
+    DisposableEffect(Unit) { onDispose { shown = emptyList(); shownPrefix = "" } }
+    val scroll = rememberScrollState()
+    LaunchedEffect(shownPrefix) { scroll.scrollTo(0) }
+    androidx.compose.animation.AnimatedVisibility(
+        suggestions.isNotEmpty(),
+        enter = com.lockwallet.app.ui.foundation.LwMotion.reveal(),
+        exit = com.lockwallet.app.ui.foundation.LwMotion.conceal(),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().testTag("mnemonic-suggestions"),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            Text(OS.BIP39_SUGGEST, color = C.dim, fontSize = Type.small, fontWeight = FontWeight.Medium, maxLines = 1)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(scroll),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val single = shown.size == 1
+                shown.forEach { word -> SuggestionPill(word, shownPrefix, single) { onPick(word) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionPill(word: String, typed: String, emphasized: Boolean, onClick: () -> Unit) {
+    val fg = if (emphasized) C.bg else C.text
+    val label = androidx.compose.ui.text.buildAnnotatedString {
+        val cut = if (word.startsWith(typed)) typed.length else 0
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = fg.copy(alpha = 0.5f), fontWeight = FontWeight.Normal))
+        append(word.substring(0, cut)); pop()
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = fg, fontWeight = FontWeight.SemiBold))
+        append(word.substring(cut)); pop()
+    }
+    Box(
+        Modifier.heightIn(min = 40.dp).clip(CircleShape)
+            .background(if (emphasized) C.text else C.surface)
+            .border(1.dp, if (emphasized) C.text else C.glassBorder, CircleShape)
+            .pressable(haptic = Haptic.TICK) { onClick() }
+            .testTag("mnemonic-suggestion-$word")
+            .padding(horizontal = Space.l, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = Type.bodySmall, letterSpacing = 0.2.sp, maxLines = 1)
     }
 }
 

@@ -713,6 +713,21 @@ fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Mo
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.text, unfocusedBorderColor = C.glassBorder, focusedLabelColor = C.text,
             unfocusedLabelColor = C.dim, cursorColor = C.text, focusedContainerColor = C.surface, unfocusedContainerColor = C.surface))
 
+/**
+ * [Field] driven by a TextFieldValue, so the caller owns the cursor (needed when the app edits the text, e.g. a
+ * tapped suggestion). Same look and the same strict keyboard flags: password keyboard, no autocorrect/learning.
+ */
+@Composable
+fun Field(value: androidx.compose.ui.text.input.TextFieldValue, onChange: (androidx.compose.ui.text.input.TextFieldValue) -> Unit,
+          label: String, modifier: Modifier = Modifier, tag: String? = null, secret: Boolean = false, minLines: Int = 1) =
+    OutlinedTextField(value, onChange, modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = minLines == 1, minLines = minLines, shape = LwShape.lg,
+        textStyle = TextStyle(fontSize = 17.sp, lineHeight = 26.sp, color = C.text),
+        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false),
+        visualTransformation = if (secret && minLines == 1) PasswordVisualTransformation() else VisualTransformation.None,
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.text, unfocusedBorderColor = C.glassBorder, focusedLabelColor = C.text,
+            unfocusedLabelColor = C.dim, cursorColor = C.text, focusedContainerColor = C.surface, unfocusedContainerColor = C.surface))
+
 // ======================================================================= fitting text + soft shadow
 
 /** One-line label that shrinks (down to 70 %) instead of clipping or wrapping — tabs, tiles, segments at large fonts. */

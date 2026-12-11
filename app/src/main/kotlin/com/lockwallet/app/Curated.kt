@@ -46,6 +46,37 @@ object Curated {
 
     fun find(vote: String): CuratedValidator? = LIST.firstOrNull { it.vote == vote }
 
+    /**
+     * Network staking yield before commission, from live on-chain data only: the validator inflation rate
+     * (getInflationRate) × total supply (getSupply) ÷ total active stake (getVoteAccounts). Excludes MEV and
+     * compounding. Null when any input is missing or implausible — the UI then shows "—", never a made-up figure.
+     */
+    fun networkApy(validatorInflation: Double?, totalSupplyLamports: Long?, live: List<ValidatorInfo>): Double? {
+        if (validatorInflation == null || totalSupplyLamports == null) return null
+        if (!validatorInflation.isFinite() || validatorInflation <= 0.0 || validatorInflation > 0.2 || totalSupplyLamports <= 0L) return null
+        val staked = live.sumOf { it.activatedStake.coerceAtLeast(0L).toDouble() }
+        if (staked <= 0.0 || staked > totalSupplyLamports.toDouble()) return null
+        val apy = validatorInflation * totalSupplyLamports.toDouble() / staked
+        return apy.takeIf { it.isFinite() && it > 0.0 && it < 0.5 }
+    }
+
+    /** Estimated net APY for a delegator of [v]: network yield × the share kept after commission and performance. */
+    fun apy(network: Double?, v: CuratedView): Double? {
+        if (network == null) return null
+        val keep = v.returnIndex ?: v.effectiveBps?.let { 1.0 - it / 10_000.0 } ?: v.live?.let { 1.0 - effectiveBps(it) / 10_000.0 } ?: return null
+        return (network * keep.coerceIn(0.0, 1.0)).takeIf { it.isFinite() }
+    }
+
+    /** Estimated net APY for any validator from its on-chain commission only (advanced list). */
+    fun apy(network: Double?, v: ValidatorInfo): Double? =
+        network?.let { (it * (1.0 - effectiveBps(v) / 10_000.0).coerceIn(0.0, 1.0)).takeIf { a -> a.isFinite() } }
+
+    /** Simple view: the best [n] pickable curated validators, highest estimated net yield first (ties: lower commission). */
+    fun top(views: List<CuratedView>, network: Double?, n: Int = 5): List<CuratedView> =
+        views.filter { it.selectable }
+            .sortedWith(compareByDescending<CuratedView> { apy(network, it) ?: it.returnIndex ?: -1.0 }.thenBy { it.effectiveBps ?: Int.MAX_VALUE })
+            .take(n)
+
     /** Smallest set of the largest validators that together hold more than 1/3 of active stake. */
     fun superminority(live: List<ValidatorInfo>): Set<SolanaPublicKey> {
         // Doubles, not Longs: a hostile RPC sending absurd stakes must not overflow into a wrong (or empty) answer.

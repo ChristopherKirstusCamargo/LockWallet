@@ -38,6 +38,8 @@ internal val CALLS: List<Pair<String, (RpcClient) -> Any?>> = listOf(
     "getTokenAccountsByOwner" to { c -> c.getTokenAccountsByOwner(KEY, ProgramIds.SPL_TOKEN_LEGACY) },
     "getStakeAccountsByWithdrawer" to { c -> c.getStakeAccountsByWithdrawer(ProgramIds.STAKE, KEY) },
     "getVoteAccounts" to { c -> c.getVoteAccounts() },
+    "getInflationRate" to { c -> c.getInflationRate().also { assertTrue(it.validatorPpb in 0L..1_000_000_000L) } },
+    "getSupply" to { c -> c.getSupply().also { assertTrue(it >= 0) } },
     "getEpochInfo" to { c -> c.getEpochInfo().also { assertTrue(it.blockHeight >= 0 && it.absoluteSlot >= 0) } },
     "getInflationReward" to { c -> c.getInflationReward(listOf(KEY), 10).also { assertTrue(it.size == 1) } },
 )

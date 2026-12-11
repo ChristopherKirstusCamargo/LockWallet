@@ -463,6 +463,8 @@ data class ValidatorInfo(val vote: SolanaPublicKey, val node: SolanaPublicKey, v
     /** On-chain inflation-reward commission in basis points (newer nodes); null if not reported. */
     val commissionBps: Int? = null)
 data class EpochInfo(val epoch: Long, val slotIndex: Long, val slotsInEpoch: Long, val absoluteSlot: Long, val blockHeight: Long)
+/** [validatorPpb]: annual inflation paid to validators and their delegators, in parts per billion of total supply. */
+data class InflationRate(val validatorPpb: Long, val epoch: Long)
 data class InflationReward(val epoch: Long, val amount: Long, val postBalance: Long, val commission: Int?)
 
 /** Typed JSON-RPC client for one endpoint. Blocking: call off the main thread. */
@@ -661,6 +663,18 @@ class RpcClient(val url: String, private val transport: RpcTransport) {
                 commission, J.longSat(o["activatedStake"]), J.long(o["lastVote"]), delinquent, credits, bps)
         }
         return list("current", false) + list("delinquent", true)
+    }
+
+    /** Current annual inflation rates (fractions of total supply); only the validator share is used. */
+    fun getInflationRate(): InflationRate {
+        val o = J.obj(call("getInflationRate"))
+        return InflationRate(J.fractionPpb(o["validator"]), J.long(o["epoch"]))
+    }
+
+    /** Total SOL supply in lamports (the non-circulating account list is never requested). */
+    fun getSupply(): Long {
+        val v = J.obj(value(call("getSupply", """[{"commitment":"confirmed","excludeNonCirculatingAccountsList":true}]""")))
+        return J.long(v["total"])
     }
 
     fun getEpochInfo(): EpochInfo {

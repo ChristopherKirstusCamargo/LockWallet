@@ -199,8 +199,16 @@ fun StakeNew(c: AppController) {
         when {
             curated.isNotEmpty() -> {
                 val visible = curated.filterNot { it.hidden }
+                val apy = c.chain.networkApy
+                // Simple view: the five best picks, name and estimated yield only. Advanced: every curated entry in detail.
+                val rows = if (advanced) visible.sortedByDescending { Curated.apy(apy, it) ?: it.returnIndex ?: -1.0 } else Curated.top(visible, apy)
                 Column(Modifier.fillMaxWidth().surface().padding(vertical = 6.dp, horizontal = 4.dp).animateContentSize(Motion.soft()).testTag("curated-block")) {
-                    visible.forEachIndexed { i, v -> key(v.entry.vote) { CuratedRow(v, i, picked == v.entry.vote) { picked = v.entry.vote } } }
+                    rows.forEachIndexed { i, v ->
+                        key(v.entry.vote) {
+                            if (advanced) CuratedRow(v, Curated.apy(apy, v), i, picked == v.entry.vote) { picked = v.entry.vote }
+                            else SimpleValidatorRow(v, Curated.apy(apy, v), i, picked == v.entry.vote) { picked = v.entry.vote }
+                        }
+                    }
                     if (visible.isEmpty()) QuietEmpty(Ic.SHIELD, S.curatedHidden(curated.size), S.CURATED_ALL_HIDDEN_WHY, Modifier.testTag("curated-empty"))
                 }
                 val hidden = curated.count { it.hidden }
@@ -211,7 +219,12 @@ fun StakeNew(c: AppController) {
         }
         Secondary(if (advanced) SK.CLOSE_ADVANCED else SK.ADVANCED, icon = if (advanced) Ic.CLOSE else Ic.SETTINGS, tag = "advanced") {
             advanced = !advanced
-            if (!advanced) { filter = ""; if (picked != null && Curated.find(picked!!) == null) picked = null }
+            if (!advanced) {
+                filter = ""
+                // Back to the simple view: a pick that is no longer on screen is dropped, never kept invisibly.
+                val p0 = picked
+                if (p0 != null && Curated.top(curated.filterNot { it.hidden }, c.chain.networkApy).none { it.entry.vote == p0 }) picked = null
+            }
         }
         AnimatedVisibility(advanced, enter = LwMotion.reveal(), exit = LwMotion.conceal()) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -224,7 +237,7 @@ fun StakeNew(c: AppController) {
                         val shown = vs.value.filter { filter.isEmpty() || it.vote.toBase58().startsWith(filter) || it.node.toBase58().startsWith(filter) }.take(40)
                         Row(verticalAlignment = Alignment.CenterVertically) { Body(SK.ALL_VALIDATORS, modifier = Modifier.weight(1f)); HelpIcon(Help.VALIDATOR, 14.dp) }
                         Column(Modifier.fillMaxWidth().surface().padding(vertical = 6.dp, horizontal = 4.dp)) {
-                            shown.forEach { v -> ValidatorRow(v, picked == v.vote.toBase58()) { picked = v.vote.toBase58() } }
+                            shown.forEach { v -> ValidatorRow(v, Curated.apy(c.chain.networkApy, v), picked == v.vote.toBase58()) { picked = v.vote.toBase58() } }
                         }
                     }
                     is Loadable.Failed -> ErrorText(vs.message)
@@ -236,7 +249,7 @@ fun StakeNew(c: AppController) {
 }
 
 @Composable
-private fun CuratedRow(v: CuratedView, index: Int, selected: Boolean, onClick: () -> Unit) {
+private fun CuratedRow(v: CuratedView, apy: Double?, index: Int, selected: Boolean, onClick: () -> Unit) {
     // Staggered rise-in (draw-phase only: graphicsLayer reads the animated value, no recomposition per frame).
     // Reduced motion: rows are simply there (no delay, no rise).
     val enter = remember { Animatable(if (Motion.reduced) 1f else 0f) }
@@ -266,13 +279,49 @@ private fun CuratedRow(v: CuratedView, index: Int, selected: Boolean, onClick: (
             }
         }
         if (v.selectable) Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp).testTag("curated-return")) {
-            Text(v.returnIndex?.let { Fmt.pct1(it) } ?: "—", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(SK.RETURN, color = C.dim, fontSize = 11.sp, maxLines = 1)
+            if (apy != null) {
+                Text(Fmt.pct1(apy), color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+                Text(SK.APY_EST, color = C.dim, fontSize = 11.sp, maxLines = 1)
+            } else {
+                Text(v.returnIndex?.let { Fmt.pct1(it) } ?: "—", color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(SK.RETURN, color = C.dim, fontSize = 11.sp, maxLines = 1)
+            }
         }
         AnimatedVisibility(selected, enter = LwMotion.popIn(), exit = LwMotion.popOut()) { Icon(Ic.CHECK, size = 18.dp, modifier = Modifier.padding(start = 8.dp)) }
     }
 }
 
+
+/**
+ * Simple view row: initials, validator name and the estimated net APY, large and right-aligned. No addresses,
+ * commission or stake figures here; those live in the advanced view.
+ */
+@Composable
+private fun SimpleValidatorRow(v: CuratedView, apy: Double?, index: Int, selected: Boolean, onClick: () -> Unit) {
+    val enter = remember { Animatable(if (Motion.reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { if (enter.value < 1f) { delay(Motion.stagger(index, 40L, max = 8)); enter.animateTo(1f, Motion.gentle()) } }
+    val ring by animateColorAsState(if (selected) C.text else Color.Transparent, Motion.soft(), label = "simpleRing")
+    val fill by animateColorAsState(if (selected) C.glassStrong else Color.Transparent, Motion.soft(), label = "simpleFill")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .graphicsLayer { val e = enter.value; alpha = e; translationY = (1f - e) * 14.dp.toPx() }
+            .clip(LwShape.md).background(fill).border(1.5.dp, ring, LwShape.md)
+            .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp).testTag("curated"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TokenAvatar(nameInitials(v.entry.name), 40.dp)
+        Spacer(Modifier.width(14.dp))
+        Text(v.entry.name, Modifier.weight(1f), color = C.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp).testTag("curated-apy")) {
+            Text(apy?.let { Fmt.pct1(it) } ?: "—", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"))
+            Text(SK.APY_EST, color = C.dim, fontSize = 11.sp, maxLines = 1)
+        }
+        AnimatedVisibility(selected, enter = LwMotion.popIn(), exit = LwMotion.popOut()) { Icon(Ic.CHECK, size = 18.dp, modifier = Modifier.padding(start = 10.dp)) }
+    }
+}
 
 /** Avatar initials from a display name: first letters of the first two words, or the first two letters of one word. */
 internal fun nameInitials(name: String): String {
@@ -285,7 +334,7 @@ internal fun nameInitials(name: String): String {
 }
 
 @Composable
-private fun ValidatorRow(v: ValidatorInfo, selected: Boolean, onClick: () -> Unit) {
+private fun ValidatorRow(v: ValidatorInfo, apy: Double?, selected: Boolean, onClick: () -> Unit) {
     val ring = if (selected) C.text else Color.Transparent
     Row(Modifier.fillMaxWidth().clip(LwShape.md).background(if (selected) C.glass else Color.Transparent).border(1.5.dp, ring, LwShape.md)
         .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("validator"), verticalAlignment = Alignment.CenterVertically) {
@@ -298,6 +347,10 @@ private fun ValidatorRow(v: ValidatorInfo, selected: Boolean, onClick: () -> Uni
             Text(SK.VOTE_ACCOUNT_LC + TxText.short(v.vote), color = C.dim, fontSize = 12.sp, maxLines = 1, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
         }
         if (v.delinquent) Chip(SK.DELINQUENT, icon = Ic.WARN)
+        else if (apy != null) Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
+            Text(Fmt.pct1(apy), color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text(SK.APY_EST, color = C.dim, fontSize = 11.sp, maxLines = 1)
+        }
         if (selected) Icon(Ic.CHECK, size = 18.dp)
     }
 }

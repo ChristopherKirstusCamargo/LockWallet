@@ -585,7 +585,19 @@ class AppController(
     /** RF-01 (audit 5.9.0): going home must not carry the pending export secrets (password + LWRP bytes). */
     fun home() { discardDraft(); closeOpened(); clearExport(); cloud.disconnect(); dropCloudPreview(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
 
+    /**
+     * Where the next successful view unlock returns to. Holds a navigation target only (wallet id, token account,
+     * stake address or settings section — all public), never a secret, session or draft. Captured by [lockNow] from
+     * the allow-list in [resumableAfterLock]; anything sensitive or transient is never remembered and the unlock
+     * lands on Home exactly as before. It is validated against the live wallet list on unlock and cleared on use.
+     */
+    private var resumeAfterUnlock: Screen? = null
+    /** Test seam: the remembered navigation target, if any. */
+    internal val pendingResumeScreen: Screen? get() = resumeAfterUnlock
+
     fun lockNow() {
+        // Remember only while a session was open: a repeated lock (onPause + onStop) must not erase the target.
+        if (unlocked) resumeAfterUnlock = resumableAfterLock(screen)
         lifecycleEpoch++
         lightningSettingsAuthorized = false
         discardDraft(); closeOpened(); clearExport(); discardPendingProfilePhoto()
@@ -609,6 +621,8 @@ class AppController(
         manualLockFailClosed = true
         bioReady = false
         lockNow()
+        // An explicit emergency lock is a fresh start: the next unlock always lands on Home.
+        resumeAfterUnlock = null
         scope.launch {
             try {
                 kotlinx.coroutines.withTimeoutOrNull(3_000L) {
@@ -1158,6 +1172,25 @@ class AppController(
         else go(Screen.Authorize(AuthPurpose.SetBioWindow(hours)))
     }
 
+    /**
+     * Re-checks a remembered screen against the state that exists right now. Anything tied to a wallet, token or
+     * stake account that is gone (deleted, switched, not loaded) falls back to Home instead of an empty screen.
+     */
+    private fun validResumeTarget(target: Screen?): Screen? {
+        if (target == null || target == Screen.Home) return target
+        if (wallets.isEmpty()) return null
+        return when (target) {
+            is Screen.Detail -> target.takeIf { t -> wallets.any { it.id == t.walletId } }
+            is Screen.Token -> target.takeIf { chain.holding(it.account) != null }
+            is Screen.StakeAccount -> target.takeIf { chain.stake(it.address) != null }
+            is Screen.Send -> target.takeIf { t ->
+                chain.wallet() != null && (t.tokenAccount == null || chain.holding(t.tokenAccount)?.sendable == true)
+            }?.also { scanOnOpen = false }
+            Screen.Receive, Screen.StakeNew -> target.takeIf { chain.wallet() != null }
+            else -> target
+        }
+    }
+
     /** Explicit emergency action: persist PIN-only biometric lockdown until the next correct PIN. */
     fun lockdown() = lockAndRequirePin()
 
@@ -1169,6 +1202,9 @@ class AppController(
 
     private suspend fun onUnlocked(s: UnlockedWallet, purpose: AuthPurpose?) {
         if (s.viaPin) manualLockFailClosed = false
+        // Consumed by every successful unlock, whatever its purpose, so a stale target can never be replayed later.
+        val resume = resumeAfterUnlock
+        resumeAfterUnlock = null
         unlocked = true
         when (purpose) {
             is AuthPurpose.SetBioWindow -> {
@@ -1185,7 +1221,7 @@ class AppController(
                 val returnWallet = profilePhotoReturnWalletId
                 profilePhotoReturnWalletId = null
                 if (returnWallet != null && wallets.any { it.id == returnWallet }) go(Screen.Detail(returnWallet))
-                else go(Screen.Home)
+                else go(validResumeTarget(resume) ?: Screen.Home)
             }
             AuthPurpose.SealDraft -> { val v = s.pinVerification(); s.close(); sealWithVerification(v) }
             is AuthPurpose.RevealPhrase -> { closeOpened(); opened = OpenedSession(s); go(Screen.Reveal(purpose.walletId)) }
@@ -1385,4 +1421,21 @@ class AppController(
         @androidx.annotation.VisibleForTesting
         @Volatile internal var authPromptMaxMs = AUTH_PROMPT_MAX_MS
     }
+}
+
+/**
+ * Screens that may be returned to after leaving the app and unlocking again. Deliberately exhaustive: every new
+ * screen must be classified here. Only screens that hold no secret, no open session and no authorization are
+ * allowed; they are re-rendered from scratch (empty forms) after unlock. Phrase, export, review, signing,
+ * privacy, onboarding and authorization screens always fall back to Home. The Lightning settings section is
+ * excluded because its PIN + biometric authorization is wiped on lock and must be granted again explicitly.
+ */
+internal fun resumableAfterLock(s: Screen): Screen? = when (s) {
+    Screen.Home, Screen.Receive, Screen.SecurityCenter, Screen.Network, Screen.Contacts, Screen.StakeNew -> s
+    is Screen.Detail, is Screen.Token, is Screen.StakeAccount, is Screen.Send -> s
+    is Screen.Settings -> if (s.section == SettingsSection.LIGHTNING) null else s
+    Screen.Lock, Screen.Length, Screen.Warning, Screen.ShowPhrase, Screen.Quiz, Screen.RestoreMethod,
+    Screen.CloudRestore, Screen.CloudOnboard, is Screen.RestoreInput, Screen.Name, Screen.PinCreate,
+    Screen.BioChoice, is Screen.Authorize, is Screen.Reveal, is Screen.Export, Screen.LightningSend,
+    Screen.Review, Screen.Privacy, is Screen.TxStatus -> null
 }

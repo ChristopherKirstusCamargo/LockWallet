@@ -78,6 +78,8 @@ class ChainReader(private val net: NetworkManager) {
     }
     fun epoch(): EpochInfo = net.withFallback { it.getEpochInfo() }
     fun validators(): List<ValidatorInfo> = net.withFallback { it.getVoteAccounts() }
+    fun inflationRate(): InflationRate = net.withFallback { it.getInflationRate() }
+    fun supply(): Long = net.withFallback { it.getSupply() }
     fun minimumDelegation(): Long = net.withFallback { it.getStakeMinimumDelegation() }
     fun history(owner: SolanaPublicKey, limit: Int = 20): List<SignatureInfo> = net.withFallback { it.getSignaturesForAddress(owner, limit) }
     fun detail(sig: String): TransactionDetail? = net.withFallback { it.getTransaction(sig) }

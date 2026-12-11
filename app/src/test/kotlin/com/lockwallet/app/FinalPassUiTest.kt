@@ -209,8 +209,12 @@ class FinalPassUiTest {
         rule.runOnUiThread { c.go(Screen.StakeNew) }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("curated").fetchSemanticsNodes().isNotEmpty() }
         rule.mainClock.advanceTimeBy(1_500)
-        for (v in Curated.LIST) rule.onAllNodesWithText(com.lockwallet.app.ui.nameInitials(v.name)).fetchSemanticsNodes().isNotEmpty().let { assertTrue(v.name, it) }
+        // 5.XVIII simple view: the five best picks; the advanced view lists every curated validator.
+        assertEquals(5, rule.onAllNodesWithTag("curated").fetchSemanticsNodes().size)
         shot("stake-new-dark")
+        rule.onNodeWithTag("advanced").performScrollTo().performClick(); rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
+        for (v in Curated.LIST) rule.onAllNodesWithText(com.lockwallet.app.ui.nameInitials(v.name)).fetchSemanticsNodes().isNotEmpty().let { assertTrue(v.name, it) }
     }
 
     @Test fun everyMainScreenRendersInBothThemes() {

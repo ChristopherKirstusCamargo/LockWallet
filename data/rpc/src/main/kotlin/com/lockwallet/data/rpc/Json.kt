@@ -122,6 +122,18 @@ internal object J {
         return t.toLongOrNull() ?: Long.MAX_VALUE
     }
     fun longOrNull(v: Any?): Long? = if (v == null) null else long(v)
+    /**
+     * Non-negative decimal fraction in 0..1 (e.g. an inflation rate) as exact parts per billion (no binary floating
+     * point in this module); anything else is MALFORMED.
+     */
+    fun fractionPpb(v: Any?): Long {
+        val t = (v as? MiniJson.Num)?.text ?: bad("number")
+        if (t.length > 32 || !FRACTION.matches(t)) bad("fraction")
+        val d = try { java.math.BigDecimal(t) } catch (_: NumberFormatException) { bad("fraction") }
+        if (d.signum() < 0 || d > java.math.BigDecimal.ONE) bad("fraction range")
+        return d.movePointRight(9).setScale(0, java.math.RoundingMode.DOWN).longValueExact()
+    }
+    private val FRACTION = Regex("[0-9]+(\\.[0-9]+)?([eE][-+]?[0-9]{1,3})?")
     fun bad(what: String): Nothing = throw RpcException(RpcException.Kind.MALFORMED, "malformed response: $what")
 }
 

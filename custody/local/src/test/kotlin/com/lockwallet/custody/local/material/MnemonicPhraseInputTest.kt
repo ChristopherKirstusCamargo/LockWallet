@@ -64,4 +64,61 @@ class MnemonicPhraseInputTest {
         assertTrue(matches.size <= 8)
         assertFalse(matches.any { it !in Bip39Wordlist.words })
     }
+
+    // ---- 5.XVIII: cursor-aware completion (the cursor never lands in the middle of the chosen word)
+
+    @Test fun tappingASuggestionPutsTheCursorAfterTheWordAndSpace() {
+        // "fast" is not a BIP-39 word; "fas" completes to "fashion".
+        val e = MnemonicPhraseInput.completeAt("fas", 3, "fashion")
+        assertEquals("fashion ", e.text)
+        assertEquals(8, e.cursor)
+        val f = MnemonicPhraseInput.completeAt("neither LONELY fla", 18, "flavor")
+        assertEquals("neither lonely flavor ", f.text)
+        assertEquals(f.text.length, f.cursor)
+    }
+
+    @Test fun midTextCompletionReplacesOnlyTheActiveWordAndStepsOverTheSeparator() {
+        // Cursor right after "fa" inside "abandon fa zoo".
+        val e = MnemonicPhraseInput.completeAt("abandon fa zoo", 10, "fault")
+        assertEquals(listOf("fault"), MnemonicPhraseInput.suggestionsAt("abandon fau zoo", 11).filter { it == "fault" })
+        assertEquals("abandon fault zoo", e.text)
+        assertEquals("abandon fault ".length, e.cursor)
+        // Cursor in the middle of a word: the whole word is replaced, not just the letters before the cursor.
+        val g = MnemonicPhraseInput.completeAt("abandon fasxx zoo", 11, "fashion")
+        assertEquals("abandon fashion zoo", g.text)
+        assertEquals("abandon fashion ".length, g.cursor)
+    }
+
+    @Test fun suggestionsFollowTheCursorNotJustTheLastWord() {
+        assertTrue(MnemonicPhraseInput.suggestionsAt("abandon fla zoo", 11).contains("flavor"))
+        assertTrue(MnemonicPhraseInput.suggestionsAt("abandon fla zoo", 13).isEmpty())
+        assertTrue(MnemonicPhraseInput.suggestionsAt("abandon fla ", 12).isEmpty())
+        assertTrue(MnemonicPhraseInput.suggestionsAt("fl", 2).isEmpty())
+    }
+
+    @Test fun twelfthWordKeepsASeparatorAndTwentyFourthEndsThePhrase() {
+        val eleven = List(11) { "abandon" }.joinToString(" ") + " "
+        val twelve = MnemonicPhraseInput.completeAt(eleven + "abo", eleven.length + 3, "about")
+        assertEquals(eleven + "about ", twelve.text)
+        assertEquals(twelve.text.length, twelve.cursor)
+        val twentyThree = List(23) { "abandon" }.joinToString(" ") + " "
+        val last = MnemonicPhraseInput.completeAt(twentyThree + "art", twentyThree.length + 3, "art")
+        assertEquals(twentyThree + "art", last.text)
+        assertEquals(last.text.length, last.cursor)
+    }
+
+    @Test fun normalisingKeepsTheCursorOnTheSameLogicalPosition() {
+        val e = MnemonicPhraseInput.normalizeEdit("  Neither   LONELY fla", 12)
+        assertEquals("neither lonely fla", e.text)
+        assertEquals("neither ".length, e.cursor)
+        val f = MnemonicPhraseInput.normalizeEdit("abc", 99)
+        assertEquals(3, f.cursor)
+        assertFalse("never prints the phrase", f.toString().contains("abc"))
+    }
+
+    @Test fun cursorCompletionRejectsForeignWordsAndEmptyPrefixes() {
+        assertThrows(IllegalArgumentException::class.java) { MnemonicPhraseInput.completeAt("fla", 3, "bonjour") }
+        assertThrows(IllegalArgumentException::class.java) { MnemonicPhraseInput.completeAt("fla", 3, "abandon") }
+        assertThrows(IllegalArgumentException::class.java) { MnemonicPhraseInput.completeAt("fla ", 4, "flavor") }
+    }
 }

@@ -170,7 +170,8 @@ class AppFlowTest {
         c.lockNow()
         assertEquals(Screen.Lock, c.screen)
         c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
-        assertEquals(Screen.Home, c.screen)
+        // 5.XVIII: the wallet detail the user was on (public, no secret) is restored after unlock.
+        assertEquals(Screen.Detail(id), c.screen)
         // Second wallet: PIN verification (prompt 1) + seal (prompt 2).
         prompts = 0
         createWallet(c, 12)
@@ -238,7 +239,7 @@ class AppFlowTest {
 
     @Test fun wrongPinCountdownAndBiometricCancel() {
         val c = controller()
-        createWallet(c)
+        val id = createWallet(c)
         c.lockNow()
         repeat(4) { c.submitPin(pin("000001"), null); c.await() }
         assertNotNull(c.lockMessage)
@@ -253,7 +254,7 @@ class AppFlowTest {
         assertEquals(Screen.Lock, c.screen)
         biometricOk = true
         c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
-        assertEquals(Screen.Home, c.screen)
+        assertEquals(Screen.Detail(id), c.screen)
     }
 
     @Test fun restoreByPhraseSelectsOnePrimaryAccountAndPreparesExport() {

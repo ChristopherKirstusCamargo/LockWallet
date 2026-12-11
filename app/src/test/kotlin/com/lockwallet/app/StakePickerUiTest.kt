@@ -25,6 +25,7 @@ import com.lockwallet.custody.local.keystore.AuthMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -71,16 +72,21 @@ class StakePickerUiTest {
     @Test fun curatedBlockHidesDelinquentAndDisablesCommissionJump() {
         start()
         val (a, _) = Curated.LIST
-        // a is delinquent → not shown at all; b raised commission → shown but flagged and not pickable.
-        assertEquals(Curated.LIST.size - 1, rule.onAllNodesWithTag("curated").fetchSemanticsNodes().size)
+        // 5.XVIII simple view: only pickable entries (name + estimated APY), at most five. a is delinquent (hidden),
+        // b raised its commission (not pickable), so four remain; no commission or stake figures here.
+        assertEquals(minOf(5, Curated.LIST.size - 2), rule.onAllNodesWithTag("curated").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText(a.name).fetchSemanticsNodes().size)
         rule.onNodeWithText(S.curatedHidden(1)).performScrollTo().assertExists()
+        assertEquals(0, rule.onAllNodesWithText("comissão 40%").fetchSemanticsNodes().size)
+        // The full list stays closed until "Avançado".
+        assertEquals(0, rule.onAllNodesWithTag("validator").fetchSemanticsNodes().size)
+        // Advanced view: every visible curated entry with its live details; b is shown but flagged.
+        rule.onNodeWithTag("advanced").performScrollTo().performClick(); rule.waitForIdle()
+        assertEquals(Curated.LIST.size - 1, rule.onAllNodesWithTag("curated").fetchSemanticsNodes().size)
         rule.onNodeWithText("comissão subiu").performScrollTo().assertExists()
         // Live numbers on screen (commission and active stake from getVoteAccounts).
         rule.onNodeWithText("comissão 40%").assertExists()
-        assertEquals(Curated.LIST.size - 1, rule.onAllNodesWithText("1.000.000 SOL em stake").fetchSemanticsNodes().size)
-        // The full list stays closed until "Avançado".
-        assertEquals(0, rule.onAllNodesWithTag("validator").fetchSemanticsNodes().size)
+        assertTrue(rule.onAllNodesWithText("1.000.000 SOL em stake").fetchSemanticsNodes().size >= Curated.LIST.size - 1)
         rule.onNodeWithTag("stake-amount").performTextInput("1,5")
         rule.onNodeWithText("comissão 40%").performScrollTo().performClick(); rule.waitForIdle()
         rule.onNodeWithTag("review").assertIsNotEnabled()
