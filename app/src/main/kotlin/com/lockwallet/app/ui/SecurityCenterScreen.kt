@@ -191,8 +191,8 @@ private fun CheckRow(title: String, detail: String, status: CheckStatus) {
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            WordSafeText(title, TextStyle(color = C.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp))
-            Text(detail, color = C.dim, fontSize = 13.5.sp, lineHeight = 18.sp)
+            WordSafeText(title, TextStyle(color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp))
+            Text(detail, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
     }
 }

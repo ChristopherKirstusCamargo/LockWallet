@@ -1,5 +1,6 @@
 package com.lockwallet.app.ui
 
+import com.lockwallet.app.ui.foundation.appear
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -289,23 +290,25 @@ private fun HomeTab(c: AppController, p: Platform) {
         return
     }
     BalanceHeader(c)
+    // Quick actions settle in one after another when Home appears (still under reduced motion).
+    val actionsIn = List(4) { i -> com.lockwallet.app.ui.foundation.rememberAppear(Unit, 60L + Motion.stagger(i, 30L)) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
         HomeAction(
             tr("Send", "发送", "भेजें", "Enviar", "إرسال", "Envoyer", "পাঠান", "Enviar", "Kirim", "بھیجیں"),
-            Ic.SEND, "home-send", Modifier.weight(1f),
+            Ic.SEND, "home-send", Modifier.weight(1f).appear(actionsIn[0], rise = 8.dp, scaleFrom = 0.94f),
         ) { c.error = null; c.go(Screen.Send()) }
         HomeAction(
             tr("Receive", "收款", "प्राप्त करें", "Recibir", "استلام", "Recevoir", "গ্রহণ", "Receber", "Terima", "وصول"),
-            Ic.RECEIVE, "home-receive", Modifier.weight(1f),
+            Ic.RECEIVE, "home-receive", Modifier.weight(1f).appear(actionsIn[1], rise = 8.dp, scaleFrom = 0.94f),
         ) { c.go(Screen.Receive) }
         HomeAction(
             tr("Stake", "质押", "स्टेक", "Stake", "رهن", "Stake", "স্টেক", "Stake", "Stake", "اسٹیک"),
-            Ic.STAKE, "home-stake", Modifier.weight(1f),
+            Ic.STAKE, "home-stake", Modifier.weight(1f).appear(actionsIn[2], rise = 8.dp, scaleFrom = 0.94f),
         ) { c.error = null; c.go(Screen.StakeNew) }
         HomeAction(
             // One word like its neighbours, so the four labels share one baseline (the screen title keeps the full name).
             tr("Lightning", "闪电", "त्वरित", "Relámpago", "سريع", "Éclair", "লাইটনিং", "Relâmpago", "Kilat", "لائٹننگ"),
-            Ic.BOLT, "home-lightning", Modifier.weight(1f),
+            Ic.BOLT, "home-lightning", Modifier.weight(1f).appear(actionsIn[3], rise = 8.dp, scaleFrom = 0.94f),
         ) { c.error = null; c.go(Screen.LightningSend) }
     }
     if (c.needsBackup(w)) BackupCard(c, w)
@@ -410,7 +413,7 @@ private fun TopRow(c: AppController, p: Platform, w: WalletInfo?) {
                 Spacer(Modifier.width(4.dp)); Icon(Ic.CHEVRON_DOWN, C.dim, 16.dp)
             }
             if (w != null) Row(Modifier.clip(LwShape.sm).pressable(haptic = Haptic.CONFIRM) { p.copyAddress(w.address.toBase58()) }.testTag("copy-address"), verticalAlignment = Alignment.CenterVertically) {
-                Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 13.5.sp, maxLines = 1)
+                Text("@" + shortAddress(w.address.toBase58()), color = C.dim, fontSize = 13.sp, maxLines = 1)
                 Spacer(Modifier.width(5.dp)); Icon(Ic.COPY, C.dim, 13.dp)
             }
         }
@@ -538,7 +541,7 @@ private fun HomeAction(
             Icon(ic, if (accented) C.bg else C.text, 23.dp)
         }
         // Words never split ("Light/ning"): a word wider than the column shrinks the label; two words may wrap.
-        WordSafeText(label, TextStyle(color = C.text, fontSize = 12.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+        WordSafeText(label, TextStyle(color = C.text, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
             Modifier.fillMaxWidth(), maxLines = 2)
     }
 }
@@ -656,7 +659,7 @@ fun ChipTabs(options: List<String>, selected: Int, modifier: Modifier = Modifier
                     .then(if (i == selected) Modifier else Modifier.border(1.dp, C.hairline, CircleShape))
                     .onGloballyPositioned { lc -> val px = lc.positionInParent().x.toInt(); val e = px to lc.size.width; if (bounds.getOrNull(i) != e && i < bounds.size) bounds[i] = e }
                     .pressable(haptic = Haptic.TICK) { onSelect(i) }.padding(horizontal = 16.dp, vertical = 6.dp).testTag("seg-$tag"), contentAlignment = Alignment.Center) {
-                    Text(o, color = col, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(o, color = col, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }
@@ -748,7 +751,10 @@ fun ActivityList(c: AppController, p: Platform) {
         return
     }
     Column(Modifier.fillMaxWidth()) {
-        items.take(15).forEach { a -> ActivityRow(a) { if (a.local != null) c.go(Screen.TxStatus(a.signature)) else a.url?.let(p.openUrl) } }
+        items.take(15).forEachIndexed { i, a ->
+            val rowIn = com.lockwallet.app.ui.foundation.rememberAppear(a.signature, Motion.stagger(i, 28L))
+            Box(Modifier.appear(rowIn, rise = 6.dp)) { ActivityRow(a) { if (a.local != null) c.go(Screen.TxStatus(a.signature)) else a.url?.let(p.openUrl) } }
+        }
     }
 }
 

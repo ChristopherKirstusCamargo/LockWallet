@@ -1,5 +1,9 @@
 package com.lockwallet.app.ui
 
+import androidx.compose.animation.animateContentSize
+import com.lockwallet.app.ui.foundation.appear
+import com.lockwallet.app.ui.foundation.rememberAppear
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +105,7 @@ private fun LightningFeeSelectorAndBreakdown(
         } else null
 
         Column(
-            Modifier.fillMaxWidth().padding(top = 4.dp).testTag("lightning-fee-breakdown"),
+            Modifier.fillMaxWidth().animateContentSize(Motion.content()).padding(top = 4.dp).testTag("lightning-fee-breakdown"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StackedLine(
@@ -511,7 +515,8 @@ fun LightningSendScreen(c: AppController) {
         }
 
         if (addresses.isEmpty()) {
-            Card(padding = 20.dp) {
+            val emptyIn = rememberAppear()
+            Card(Modifier.appear(emptyIn), padding = 20.dp) {
                 Column(
                     Modifier.fillMaxWidth().testTag("lightning-empty"),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -577,19 +582,25 @@ fun LightningSendScreen(c: AppController) {
             addresses.forEachIndexed { idx, entry ->
                 if (idx > 0) Divider()
                 val sel = entry.address == selectedAddress
+                val rowBg by animateColorAsState(if (sel) C.glassStrong else Color.Transparent, Motion.fadeIn(Motion.SHORT), label = "dest-bg")
+                val bubble by animateColorAsState(if (sel) C.text else C.glass, Motion.fadeIn(Motion.SHORT), label = "dest-bubble")
+                val appear = rememberAppear(Unit, Motion.stagger(idx))
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(if (sel) C.glassStrong else Color.Transparent)
+                        .appear(appear, rise = 6.dp)
+                        .background(rowBg)
                         .pressable(haptic = Haptic.TICK, pressScale = 0.985f) { selectedAddress = entry.address; c.error = null }
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("lightning-dest-${entry.address}"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        Modifier.size(36.dp).clip(CircleShape).background(if (sel) C.text else C.glass),
+                        Modifier.size(36.dp).clip(CircleShape).background(bubble),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(if (sel) Ic.CHECK else Ic.PERSON, if (sel) C.bg else C.text, 18.dp)
+                        // Glyph swap pops in place; one icon node at rest.
+                        val pop = rememberAppear(sel)
+                        Box(Modifier.appear(pop, rise = 0.dp, scaleFrom = 0.6f)) { Icon(if (sel) Ic.CHECK else Ic.PERSON, if (sel) C.bg else C.text, 18.dp) }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -602,7 +613,8 @@ fun LightningSendScreen(c: AppController) {
 
         // Full 44-character destination verification card prior to biometric prompt (LW-RT-01 / §4.2).
         selectedEntry?.let { entry ->
-            Card(Modifier.testTag("lightning-verify-card"), padding = 14.dp) {
+            val shown = rememberAppear(entry.address)
+            Card(Modifier.appear(shown, rise = 8.dp).testTag("lightning-verify-card"), padding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Ic.SHIELD, C.text, 18.dp)
                     Label(tr("Verified destination · ${entry.label}", "核验目标地址 · ${entry.label}", "सत्यापित पता · ${entry.label}", "Destino verificado · ${entry.label}", "الوجهة الموثقة · ${entry.label}", "Destination vérifiée · ${entry.label}", "যাচাইকৃত গন্তব্য · ${entry.label}", "Destino verificado · ${entry.label}", "Tujuan terverifikasi · ${entry.label}", "تصدیق شدہ منزل · ${entry.label}"))

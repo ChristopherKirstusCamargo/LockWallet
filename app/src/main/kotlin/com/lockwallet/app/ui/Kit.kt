@@ -578,7 +578,7 @@ fun ListRow(title: String, icon: Ic? = null, subtitle: String? = null, value: St
                 if (help != null) HelpIcon(help, 16.dp)
             }
             if (stacked) Text(value!!, color = C.dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 13.5.sp, lineHeight = 18.sp)
+            if (subtitle != null) Text(subtitle, color = C.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         // The title has priority: a long value shortens with an ellipsis instead of squeezing the title mid-word.
         if (value != null && !stacked) Text(value, style = valueStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -658,9 +658,9 @@ fun ToggleRow(title: String, checked: Boolean, icon: Ic? = null, subtitle: Strin
 
 /** Large selectable card: icon bubble, title, subtitle; selected = inverted ring. */
 @Composable
-fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = false, enabled: Boolean = true, help: HelpTopic? = null, tag: String? = null, onClick: () -> Unit) {
+fun ChoiceCard(title: String, subtitle: String, icon: Ic, selected: Boolean = false, enabled: Boolean = true, help: HelpTopic? = null, tag: String? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val ring by animateColorAsState(if (selected) C.text else Color.Transparent, Motion.fade(), label = "ring")
-    Row(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).border(1.5.dp, ring, LwShape.lg)
+    Row(modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).border(1.5.dp, ring, LwShape.lg)
         .pressable(enabled, pressScale = 0.985f) { onClick() }.then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
         val bubble by animateColorAsState(if (selected) C.text else C.surfaceHi, Motion.fade(), label = "bubble")
         Box(Modifier.size(46.dp).clip(CircleShape).background(bubble), contentAlignment = Alignment.Center) { Icon(icon, if (selected) C.bg else C.text, 24.dp) }
