@@ -109,6 +109,12 @@ open class MainActivity : FragmentActivity() {
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
                 pendingPermission?.complete(ok); pendingPermission = null
             }
+            controller.browserRunner = { url ->
+                require(url.startsWith("https://"))
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+                    .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             controller.permissionRunner = { perm ->
                 if (ContextCompat.checkSelfPermission(this, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) true else {
                     val d = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -233,7 +239,17 @@ open class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        // Exported launcher activity accepts no external data, extras, or installer callbacks (R1).
+        // Exported launcher activity accepts no external data, extras, or installer callbacks (R1). The only
+        // exception is the OneDrive sign-in return, honoured solely while that sign-in is pending and its PKCE
+        // state matches (checked in CloudBackupFlow / MicrosoftOAuth); anything else is dropped.
+        val data = intent.data
+        if (intent.action == android.content.Intent.ACTION_VIEW && data != null && data.scheme == "lockwallet" &&
+            data.host == "oauth" && data.path == "/onedrive" && ::controller.isInitialized
+        ) {
+            val uri = data.toString()
+            if (uri.length <= 4096) controller.cloud.onRedirect(uri)
+        }
+        setIntent(android.content.Intent())
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -423,11 +439,12 @@ internal fun sensitiveScreen(s: Screen): Boolean =
     s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy ||
         s == Screen.LightningSend || (s is Screen.Settings && s.section == SettingsSection.LIGHTNING) ||
         s is Screen.Reveal || s is Screen.Export || phraseOrSecretScreen(s) ||
-        s == Screen.PinCreate || s is Screen.Send || s == Screen.StakeNew || s == Screen.Contacts
+        s == Screen.PinCreate || s is Screen.Send || s == Screen.StakeNew || s == Screen.Contacts || s == Screen.CloudRestore
 
 /** Screens that show or accept a recovery phrase or private key (LW-03 accessibility shield, LW-11 overlay guard). */
 internal fun phraseOrSecretScreen(s: Screen): Boolean =
-    s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput || s is Screen.Export
+    s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput || s is Screen.Export ||
+        s == Screen.CloudRestore
 
 internal fun readAndClearClipboard(ctx: android.content.Context, max: Int): String? {
     val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return null

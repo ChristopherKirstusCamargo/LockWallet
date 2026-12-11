@@ -625,8 +625,13 @@ fun Export(c: AppController, p: Platform) {
     var own by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
+    var cloud by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { generated?.fill('\u0000'); pw = ""; pw2 = "" } }
     Screen(S.EXPORT_TITLE, onBack = { c.home() }, help = Help.LWRP, imeAware = true) {
+        if (cloud) {
+            CloudExport(c, s) { cloud = false }
+            return@Screen
+        }
         val result = c.exportResult
         if (result != null) {
             Notice(result, if (result == S.EXPORT_VERIFIED) Ic.CHECK else Ic.X_CIRCLE, strong = result != S.EXPORT_VERIFIED)
@@ -638,6 +643,7 @@ fun Export(c: AppController, p: Platform) {
             if (g == null) {
                 ChoiceCard(S.EXPORT_GENERATE, tr("8 random English words — strong and easy to write down", "8 个随机单词——高强度且易于手抄", "8 यादृच्छिक शब्द — मजबूत और लिखने में आसान", "8 palabras aleatorias — fuerte y fácil de anotar", "8 كلمات عشوائية — قوية وسهلة التدوين", "8 mots aléatoires — robuste et simple à noter", "৮টি এলোমেলো শব্দ — শক্তিশালী ও সহজে লেখার মতো", "8 palavras aleatórias — forte e fácil de anotar", "8 kata acak — kuat dan mudah dicatat", "8 بے ترتیب الفاظ — مضبوط اور لکھنے میں آسان"), Ic.SPARK) { generated = RecoveryPasswords.generate() }
                 ChoiceCard(S.EXPORT_OWN, tr("Minimum 20 UTF-8 bytes", "至少 20 个 UTF-8 字节", "न्यूनतम 20 UTF-8 बाइट्स", "Mínimo de 20 bytes en UTF-8", "20 بايت UTF-8 على الأقل", "Minimum de 20 octets UTF-8", "ন্যূনতম ২০ UTF-8 বাইট", "Mínimo de 20 bytes em UTF-8", "Minimal 20 byte UTF-8", "کم از کم 20 UTF-8 بائٹس"), Ic.KEY) { own = true }
+                ChoiceCard(CS.DEST_CLOUD, CS.OPTIONAL, Ic.GLOBE, tag = "export-cloud") { cloud = true }
             } else {
                 val gw = remember(g) { secretWords(g) }
                 DisposableEffect(gw) { onDispose { gw.forEach { it.fill('\u0000') } } }

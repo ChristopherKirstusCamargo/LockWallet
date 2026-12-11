@@ -29,6 +29,16 @@ android {
         }
         minSdk = 31
         targetSdk = 36
+        // Optional cloud backup (ADR 0026): public OAuth client ids only (never a secret). Blank = registration
+        // pending; the app then shows the provider as not configured instead of attempting a sign-in.
+        val clientIdPattern = Regex("^[A-Za-z0-9._-]{0,100}$")
+        fun clientId(key: String): String {
+            val v = providers.gradleProperty(key).orElse("").get().trim()
+            if (!clientIdPattern.matches(v)) throw GradleException("$key must be a public OAuth client id")
+            return v
+        }
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${clientId("lockwallet.onedriveClientId")}\"")
+        buildConfigField("String", "GITHUB_CLIENT_ID", "\"${clientId("lockwallet.githubClientId")}\"")
         versionCode = 35
         versionName = "5.XIV"
     }
@@ -126,6 +136,7 @@ dependencies {
     implementation(project(":custody:local"))
     implementation(project(":data:rpc"))
     implementation(project(":data:price"))
+    implementation(project(":data:backup"))
     implementation(project(":core:solana"))
 
     implementation(libs.androidx.core.ktx)

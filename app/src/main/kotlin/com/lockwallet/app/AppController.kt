@@ -111,6 +111,7 @@ sealed interface Screen {
     data object ShowPhrase : Screen
     data object Quiz : Screen
     data object RestoreMethod : Screen
+    data object CloudRestore : Screen
     data class RestoreInput(val kind: RestoreKind) : Screen
     data object Name : Screen
     data object PinCreate : Screen
@@ -176,6 +177,14 @@ class AppController(
     var permissionRunner: (suspend (String) -> Boolean)? = null
 
     val chain = ChainModel(this, prefs, transport, dataDir)
+
+    /** Optional encrypted cloud backup (ADR 0026). Session-only: dropped on lock and on going home. */
+    val cloud = CloudBackupFlow(this, BuildConfig.ONEDRIVE_CLIENT_ID, BuildConfig.GITHUB_CLIENT_ID)
+    /** Opens an https sign-in page in the external browser. Installed by MainActivity. */
+    var browserRunner: ((String) -> Unit)? = null
+    /** A cloud package opened in custody, waiting for the user to confirm its address. */
+    var cloudPreview by mutableStateOf<com.lockwallet.custody.local.CloudRecoveryPreview?>(null)
+        private set
 
     /** Length is persisted with the vault and read from the registry; six is the legacy default. */
     val pinLength: Int get() = runCatching { provider.pinLength() }.getOrDefault(6)
@@ -563,12 +572,13 @@ class AppController(
     }
 
     /** RF-01 (audit 5.9.0): going home must not carry the pending export secrets (password + LWRP bytes). */
-    fun home() { discardDraft(); closeOpened(); clearExport(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
+    fun home() { discardDraft(); closeOpened(); clearExport(); cloud.disconnect(); dropCloudPreview(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
 
     fun lockNow() {
         lifecycleEpoch++
         lightningSettingsAuthorized = false
         discardDraft(); closeOpened(); clearExport(); discardPendingProfilePhoto()
+        cloud.disconnect(); dropCloudPreview()
         chain.onLock()
         unlocked = false
         bioAutoPrompted = false
@@ -838,6 +848,43 @@ class AppController(
 
     /** Assigns an explicitly selected derived address to a draft; the restore UI uses only the default account. */
     fun chooseAccount(a: DiscoveredAccount) { draft?.account = a; go(Screen.Name) }
+
+    /** Sign-in page in the external browser; the session survives off-screen only within the LW-02 ceiling. */
+    internal fun openCloudSignIn(url: String) {
+        val run = browserRunner ?: run { cloud.message = com.lockwallet.app.ui.CS.NOT_CONFIGURED; return }
+        externalPicker = true
+        try { run(url) } catch (e: android.content.ActivityNotFoundException) {
+            externalPicker = false
+            cloud.cancelAuthorization()
+            error = com.lockwallet.app.ui.CS.NO_BROWSER
+        }
+    }
+
+    internal fun acceptCloudRecovery(p: com.lockwallet.custody.local.CloudRecoveryPreview) {
+        dropCloudPreview()
+        if (p.alreadyInVault) { p.material.close(); error = com.lockwallet.app.ui.CS.ALREADY; return }
+        cloudPreview = p
+    }
+
+    /** The user checked the recovered address: continue the regular restore (name, PIN, biometrics, sealed). */
+    fun confirmCloudRecovery() {
+        val p = cloudPreview ?: return
+        val d = draft ?: run { dropCloudPreview(); return }
+        cloudPreview = null
+        d.material?.close()
+        d.material = p.material
+        d.account = p.material.suggested
+        cloud.disconnect()
+        go(Screen.Name)
+    }
+
+    fun dropCloudPreview() { cloudPreview?.material?.close(); cloudPreview = null }
+
+    /** Encrypts the opened wallet for the cloud; the password is wiped by the flow. */
+    fun cloudBackup(password: CharArray) {
+        val s = opened?.session ?: run { password.fill('\u0000'); return }
+        cloud.backup(s, password)
+    }
 
     fun submitLwrp(file: ByteArray, password: CharArray) = launchOp {
         val d = draft ?: return@launchOp

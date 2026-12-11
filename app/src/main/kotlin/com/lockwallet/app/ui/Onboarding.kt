@@ -206,13 +206,15 @@ fun Quiz(c: AppController) {
 @Composable
 fun RestoreMethod(c: AppController) = StepScaffold(
     S.RESTORE_TITLE,
-    tr("Everything stays on this device.", "所有内容只保存在此设备上。", "सब कुछ इसी डिवाइस पर रहता है।", "Todo queda en este dispositivo.", "يبقى كل شيء على هذا الجهاز.", "Tout reste sur cet appareil.", "সবকিছু এই ডিভাইসেই থাকে।", "Tudo fica só neste aparelho.", "Semuanya tetap di perangkat ini.", "سب کچھ اسی ڈیوائس پر رہتا ہے۔"),
+    tr("Your phrase and keys are opened only on this device.", "你的助记词和密钥只在此设备上打开。", "आपका वाक्यांश और कुंजियाँ केवल इसी डिवाइस पर खोली जाती हैं।", "Tu frase y tus claves se abren solo en este dispositivo.", "تُفتح عبارتك ومفاتيحك على هذا الجهاز فقط.", "Votre phrase et vos clés ne sont ouvertes que sur cet appareil.", "আপনার বাক্যাংশ ও কী শুধু এই ডিভাইসেই খোলা হয়।", "Sua frase e suas chaves são abertas só neste aparelho.", "Frasa dan kunci Anda hanya dibuka di perangkat ini.", "آپ کا فقرہ اور کلیدیں صرف اسی ڈیوائس پر کھولی جاتی ہیں۔"),
     onBack = { c.discardDraft(); c.home() }, help = Help.RESTORE_PRIVACY,
 ) {
     FlatGroup {
         OptionRow(S.R_PHRASE, "Palavras em inglês, na ordem", Ic.FILE, tag = "r-phrase") { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }
         RowHairline()
         OptionRow(S.R_LWRP, "Arquivo de backup da Lock Wallet + senha", Ic.SHIELD, tag = "r-lwrp") { c.go(Screen.RestoreInput(RestoreKind.LWRP)) }
+        RowHairline()
+        OptionRow(CS.RESTORE_TITLE, CS.RESTORE_SUB, Ic.GLOBE, tag = "r-cloud") { c.go(Screen.CloudRestore) }
         RowHairline()
         OptionRow(S.R_PRIVKEY, "Uma única conta, sem frase", Ic.KEY, tag = "r-privkey") { c.go(Screen.RestoreInput(RestoreKind.PRIVATE_KEY)) }
         RowHairline()
