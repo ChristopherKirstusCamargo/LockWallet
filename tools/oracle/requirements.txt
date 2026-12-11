@@ -1,6 +1,6 @@
 # Independent test oracles (NOT shipped in the app). Full exact pin set (pip freeze, 2026-11-19).
 bip_utils==2.12.3
-bitarray==3.12.4
+bitarray==3.12.5
 cbor2==6.3.0
 certifi==2026.10.23
 cffi==2.1.1
