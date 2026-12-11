@@ -103,6 +103,17 @@ class Prefs(context: Context, private val records: SealedRecords? = null) {
         set(v) { require(v in IDLE_LOCK_OPTIONS); sp.edit().putInt("idleLock", v).apply() }
 
     /** Large amounts (≥ 1 million) in compact notation ("R$ 1,25 bi"); off ⇒ always the full value. */
+    /** Fee choice for traditional transactions; a damaged value falls back to the default (Standard, no ceiling). */
+    var feePreference: com.lockwallet.data.rpc.FeePreference
+        get() {
+            val tier = com.lockwallet.data.rpc.FeeTier.entries.firstOrNull { it.name == sp.getString("feeTier", null) }
+                ?: com.lockwallet.data.rpc.FeeTier.STANDARD
+            val cap = sp.getLong("feeCap", 0L).takeIf {
+                it in com.lockwallet.data.rpc.FeePreference.MIN_TOTAL_LAMPORTS..com.lockwallet.data.rpc.FeePreference.MAX_TOTAL_LAMPORTS
+            }
+            return com.lockwallet.data.rpc.FeePreference(tier, cap)
+        }
+        set(v) { sp.edit().putString("feeTier", v.tier.name).putLong("feeCap", v.maxTotalLamports ?: 0L).apply() }
     var compactAmounts: Boolean
         get() = sp.getBoolean("compactAmounts", true)
         set(v) { sp.edit().putBoolean("compactAmounts", v).apply() }

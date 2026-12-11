@@ -121,6 +121,7 @@ fun SendSol(c: AppController, p: Platform) {
         )
         AddressField(to, { to = it; if (c.error != null) c.error = null }, "send-to", c, p) { scanning = true }
         if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
+        FeeSelector(c, to)
         PrivacyDisclosureCard()
     }
 }
@@ -481,8 +482,8 @@ fun Review(c: AppController) {
 private fun Modifier.androidxRotate(deg: Float) = this.rotate(deg)
 
 @Composable
-fun DetailLine(k: String, v: String, help: HelpTopic? = null) =
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+fun DetailLine(k: String, v: String, help: HelpTopic? = null, stacked: Boolean = false, inset: Boolean = true) =
+    BoxWithConstraints(Modifier.fillMaxWidth().then(if (inset) Modifier.padding(horizontal = 16.dp, vertical = 12.dp) else Modifier)) {
         // Side by side when key and value both fit at full size; otherwise the value moves under the key at full
         // size, instead of both shrinking into an unreadable 9 sp line. Values never split across lines.
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
@@ -494,7 +495,8 @@ fun DetailLine(k: String, v: String, help: HelpTopic? = null) =
                 measurer.measure(v, valStyle, maxLines = 1, softWrap = false).size.width
         }
         val extra = with(density) { ((if (help != null) 28.dp else 0.dp) + 16.dp).roundToPx() }
-        if (need + extra <= constraints.maxWidth) {
+        // [stacked] keeps every row of a block in the same layout, so labels and values share one left edge.
+        if (!stacked && need + extra <= constraints.maxWidth) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(k, style = keyStyle, maxLines = 1, softWrap = false)
                 if (help != null) HelpIcon(help, 14.dp)

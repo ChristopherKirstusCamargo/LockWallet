@@ -32,6 +32,7 @@ import com.lockwallet.data.rpc.RpcTransport
 import com.lockwallet.data.rpc.TransactionDetail
 import com.lockwallet.data.rpc.TxCoordinator
 import com.lockwallet.data.rpc.withAutoBudget
+import com.lockwallet.data.rpc.withCap
 import com.lockwallet.data.rpc.TxIntent
 import com.lockwallet.data.rpc.TxJournal
 import com.lockwallet.data.rpc.TxKind
@@ -833,6 +834,26 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         prepare(intent, info) { doReviewSol(toText, amountText, max) }
     }
 
+    /** Current fee choice for traditional transactions (Minimum / Standard / Fast + optional ceiling). */
+    fun feePreference(): com.lockwallet.data.rpc.FeePreference = prefs.feePreference
+
+    fun setFeePreference(p: com.lockwallet.data.rpc.FeePreference) { prefs.feePreference = p; coordinator.feePreference = p; feeVersion++ }
+
+    var feeVersion by mutableStateOf(0)
+        private set
+
+    /** Estimated traditional-send budgets for every tier (SOL transfer), refreshed by the Send screen. */
+    var sendFeeBudgets by mutableStateOf<Map<com.lockwallet.data.rpc.FeeTier, com.lockwallet.data.rpc.ComputeBudget>>(emptyMap())
+        private set
+
+    suspend fun refreshSendFeeBudgets(toText: String?) {
+        val w = wallet() ?: return
+        val to = toText?.trim()?.let { SolanaPublicKey.fromBase58OrNull(it) }
+        sendFeeBudgets = runCatching {
+            net { coordinator.budgetsForAll(com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS, listOfNotNull(w.address, to), prefs.feePreference.maxTotalLamports) }
+        }.getOrDefault(emptyMap())
+    }
+
     private fun buildSol(w: WalletInfo, to: SolanaPublicKey, amountText: String, max: Boolean, destNowMs: Long? = null): Pair<TxIntent, ReviewInfo> {
         val me = w.address
         val balRead = reader.balanceVerified(me)
@@ -842,7 +863,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val dest = destRead.value
         if (dest?.executable == true) throw UserError(S.DEST_EXECUTABLE)
         // Fixed compute budget so the exact fee (base + priority) is known before the amount ("send max").
-        val budget = coordinator.budgetFor(com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS, listOf(me, to))
+        val budget = coordinator.budgetFor(com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS, listOf(me, to), prefs.feePreference)
         val fee = budget.totalFeeLamports
         val amount = if (max) bal - fee else UserAmount.sol(amountText)
         // Subtraction form: a huge typed amount can never overflow past the balance check.
@@ -871,7 +892,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (dest == null) warnings += S.DEST_NEW
         val isNew = isNewDestination(to.toBase58(), destNowMs)
         val intent = TxIntent(TxKind.SEND_SOL, me, "${Fmt.sol(amount)} SOL → ${to.toBase58().take(4)}…${to.toBase58().takeLast(4)}", to.toBase58(), amount, 9, null,
-            listOf(SystemIx.transfer(me, to, amount)), autoBudget = true, budget = budget)
+            listOf(SystemIx.transfer(me, to, amount)), autoBudget = true, budget = budget, feeCapLamports = fee)
         val info = ReviewInfo("Enviar SOL", contactLine(to.toBase58()) + listOf(
             "Valor" to "${Fmt.sol(amount)} SOL" + if (max) " (máximo: saldo final 0)" else "",
             "Saldo depois" to "${Fmt.solGrouped(remaining)} SOL",
@@ -891,7 +912,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     internal suspend fun prepare(intent: TxIntent, info: ReviewInfo, again: suspend () -> Unit) {
         prepared?.let { coordinator.cancel(it) }
         enforcePolicy(intent)
-        val p = net { coordinator.prepare(if (intent.autoBudget) intent else intent.withAutoBudget()) }
+        coordinator.feePreference = feePreference()
+        val capped = if (intent.feeCapLamports != null) intent else intent.withCap(coordinator.feePreference.maxTotalLamports)
+        val p = net { coordinator.prepare(if (capped.autoBudget) capped else capped.withAutoBudget()) }
         prepared = p; review = info
         retry = again
         c.go(Screen.Review)
@@ -1130,6 +1153,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 listOf(SystemIx.transfer(me, to, amount)),
                 autoBudget = true,
                 budget = b,
+                feeCapLamports = b.totalFeeLamports,
             ) to b
         }
         lightningEstimatedBudget = budget
