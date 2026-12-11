@@ -59,6 +59,12 @@ class CloudBackupFlow(
     private var token: AccessToken? = null
     private var pkce: PkceSession? = null
     private var poller: Job? = null
+    /**
+     * Bumped by [disconnect] (and so by every new [connect], lock and going home). A sign-in result that arrives
+     * for an older epoch is wiped instead of adopted: a token must never outlive a lock nor reach another provider.
+     */
+    internal var epoch = 0L
+        private set
 
     fun available(p: CloudProviderId): Boolean = when (p) {
         // Google needs the Play services AuthorizationClient, not bundled in this build (ADR 0026, pending).
@@ -92,6 +98,7 @@ class CloudBackupFlow(
 
     private fun startGitHub() {
         poller?.cancel()
+        val e = epoch
         poller = c.scope.launch {
             try {
                 val flow = GitHubDeviceFlow(githubClientId)
@@ -104,7 +111,7 @@ class CloudBackupFlow(
                     when (val r = c.io { flow.poll(code) }) {
                         DevicePoll.Pending -> Unit
                         is DevicePoll.SlowDown -> interval = r.intervalMs
-                        is DevicePoll.Authorized -> { deviceCode = null; onToken(r.token); return@launch }
+                        is DevicePoll.Authorized -> { deviceCode = null; onToken(r.token, e); return@launch }
                     }
                 }
             } catch (e: OAuthException) {
@@ -118,28 +125,36 @@ class CloudBackupFlow(
         val s = pkce ?: return
         if (provider != CloudProviderId.MICROSOFT_ONEDRIVE || state != CloudState.AUTHORIZING) return
         pkce = null
+        val e = epoch
         c.scope.launch {
             try {
                 val ms = MicrosoftOAuth(onedriveClientId, REDIRECT_ONEDRIVE)
                 val code = ms.codeFromRedirect(uri, s)
-                onToken(c.io { ms.exchange(code, s) })
+                onToken(c.io { ms.exchange(code, s) }, e)
             } catch (e: OAuthException) {
                 fail(oauthMessage(e.error))
             }
         }
     }
 
-    private suspend fun onToken(t: AccessToken) {
+    /** Adopts [t] only if the sign-in that produced it ([started]) is still the current one; otherwise wipes it. */
+    internal suspend fun onToken(t: AccessToken, started: Long) {
+        if (started != epoch || state != CloudState.AUTHORIZING) { t.close(); return }
         token?.close(); token = t
         try {
             val st = storage()
             val acct = c.io { st.account(t) }
+            if (started != epoch) return // disconnected meanwhile: disconnect() already wiped the token
             account = acct
-            avatar = acct.avatarBytes() ?: c.io { AvatarFetcher().fetch(acct.avatarUrl) }
-            backups = c.io { st.list(t) }
+            val photo = acct.avatarBytes() ?: c.io { AvatarFetcher().fetch(acct.avatarUrl) }
+            if (started != epoch) return
+            avatar = photo
+            val listed = c.io { st.list(t) }
+            if (started != epoch) return
+            backups = listed
             state = CloudState.CONNECTED
         } catch (e: CloudBackupException) {
-            fail(errorMessage(e.error))
+            if (started == epoch) fail(errorMessage(e.error))
         }
     }
 
@@ -179,11 +194,12 @@ class CloudBackupFlow(
     /** Downloads [b] (bounded), opens it in custody and hands the in-memory result to the restore draft. */
     fun restore(b: RemoteBackup, password: CharArray) = c.launchOp {
         val t = token ?: run { password.fill('\u0000'); message = CS.ERR_AUTH; return@launchOp }
+        val draftAtStart = c.draft
         try {
             val blob = try { c.io { CloudBackupCoordinator(storage()).download(t, b) } } catch (e: CloudBackupException) {
                 message = errorMessage(e.error); return@launchOp
             }
-            c.acceptCloudRecovery(c.io { c.provider.openCloudRecovery(blob.bytes(), password) })
+            c.acceptCloudRecovery(c.io { c.provider.openCloudRecovery(blob.bytes(), password) }, draftAtStart)
         } finally {
             password.fill('\u0000')
         }
@@ -226,6 +242,7 @@ class CloudBackupFlow(
 
     /** Drops the token, account, photo and any pending sign-in (memory only; nothing to erase on disk). */
     fun disconnect() {
+        epoch++
         poller?.cancel(); poller = null
         token?.close(); token = null
         pkce = null; deviceCode = null

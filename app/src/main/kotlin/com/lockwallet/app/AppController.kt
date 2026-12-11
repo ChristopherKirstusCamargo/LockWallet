@@ -860,7 +860,12 @@ class AppController(
         }
     }
 
-    internal fun acceptCloudRecovery(p: com.lockwallet.custody.local.CloudRecoveryPreview) {
+    /**
+     * [startedWith] is the restore draft the download began under. If it is gone (lock, going home) or replaced, the
+     * decrypted material is wiped at once instead of being parked in [cloudPreview] after the session ended.
+     */
+    internal fun acceptCloudRecovery(p: com.lockwallet.custody.local.CloudRecoveryPreview, startedWith: Draft?) {
+        if (startedWith == null || draft !== startedWith) { p.close(); return }
         dropCloudPreview()
         if (p.alreadyInVault) { p.material.close(); error = com.lockwallet.app.ui.CS.ALREADY; return }
         cloudPreview = p
