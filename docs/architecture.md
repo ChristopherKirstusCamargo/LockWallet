@@ -1,4 +1,56 @@
-# Arquitetura
+# Architecture
+
+> This page opens with an English overview. The detailed module notes below it are in Brazilian Portuguese.
+
+## Overview
+
+Lock Wallet is a multi-module Kotlin/Android project with a small Rust bridge. Dependencies flow in one direction, and the build fails if the layering is violated.
+
+```mermaid
+flowchart LR
+  app[":app<br/>Compose UI, session, send policy"] --> custody[":custody:local<br/>vault, PIN, Keystore, journal"]
+  app --> rpc[":data:rpc<br/>RPC coordinator"]
+  app --> price[":data:price<br/>public SOL quote"]
+  app --> solana[":core:solana<br/>codec, analyzer, state machine"]
+  custody --> crypto[":core:crypto<br/>BIP-39, SLIP-0010, Argon2id, AES-GCM"]
+  custody --> solana
+  custody --> ring["native/privacy-ring<br/>Rust, JNI"]
+  rpc --> solana
+```
+
+| Module | Responsibility |
+|---|---|
+| `:core:crypto` (JVM) | BIP-39 (English wordlist pinned by SHA-256), SLIP-0010, `SecretBytes`, Argon2id, AES-GCM, `.lwrp` backups |
+| `:core:solana` (JVM) | Base58, public keys, transaction codec, allowlist analyzer, transaction state machine |
+| `:custody:local` (Android) | LWLE envelope, Keystore/StrongBox key, PIN with progressive back-off, biometric view unlock, transaction journal, confidential-balance bridge |
+| `:data:rpc` (JVM) | RPC coordinator: genesis-hash check, multiple endpoints, expiry only with dual evidence |
+| `:data:price` (JVM) | SOL quote (Coinbase, then Kraken) with fresh / stale / unavailable states |
+| `native/privacy-ring` (Rust) | Confidential-balance (Default Ring) operations with approval bound to the exact message bytes |
+| `:app` | Compose UI, `AppController` (navigation and session), `ChainModel`, send protections (`policy/SendPolicy`) |
+
+`:app` cannot see `:core:crypto`; `verifyModuleBoundaries` enforces this.
+
+## Cryptography and custody
+
+- **Vault envelope (LWLE v2).** Argon2id (64 MiB, t=3, p=1) with its parameters authenticated in the header; an HKDF-SHA-256 key per write so each AES-256-GCM key encrypts exactly one message; a reserved `kek_gen` field for future key-encryption-key rotation; a non-exportable Android Keystore key wrapping the result. Upgrades from the previous format are two-phase and reversible. See [ADR 0024](adr/0024-envelope-lwle-v2-e-atualizacao.md).
+- **Sealed app data.** Spending protections, contacts and recipient history are stored under a non-exportable Keystore AES-256-GCM key, and reads fail closed. See [ADR 0025](adr/0025-dados-do-app-selados.md).
+- **Wallet standards.** BIP-39 phrases and SLIP-0010 Ed25519 derivation (`m/44'/501'/n'/0'`), so funds are never tied to this app. See [ADR 0003](adr/0003-bip39-slip10.md).
+- **Signing.** Transactions go through a closed allowlist analyzer; the reviewed hash is the signed hash ([ADR 0006](adr/0006-parser-allowlist.md)).
+
+## Continuous integration guards
+
+`./gradlew ciCheck` runs module-boundary and forbidden-API guards (no logging, no floating-point money, no test-network endpoints, no Android or network code in the core modules), JVM and Robolectric tests, `assembleDebug`, release manifest inspection (aapt2) and release lint. [`ci.yml`](../.github/workflows/ci.yml) also runs the Rust tests. No workflow signs or publishes anything.
+
+## Related documents
+
+- [ADR index](adr/README.md): every significant design decision, with context and consequences.
+- [Threat model](threat-model.md): adversaries, defenses, tests and residual risk.
+- [Verification methodology](verification/methodology.md): deterministic fuzz and property campaign.
+- [Release checklist](RELEASE-CHECKLIST.md): signing and provenance procedure.
+
+---
+
+# Arquitetura (detalhe em português)
 
 ```
 :app ──► :custody:local ──► :core:crypto

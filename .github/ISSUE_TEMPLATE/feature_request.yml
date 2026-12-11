@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lock Wallet is intentionally narrow: Solana mainnet, no embedded dApp browser, no swaps or bridges, no telemetry. Please read the [scope ADR](https://github.com/ChristopherKirstusCamargo/LockWallet/blob/main/docs/adr/0005-escopo-mvp.md) and [architecture](https://github.com/ChristopherKirstusCamargo/LockWallet/blob/main/docs/architecture.md) before proposing changes.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and privacy impact
+      description: Does this add network destinations, signing paths, permissions or stored data?

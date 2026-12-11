@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="Lock Wallet — self-custody Solana wallet for Android">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="0%" r="75%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="320" fill="#000000"/>
+  <rect width="1280" height="320" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="1279" height="319" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+  <g transform="translate(640 92)" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <circle r="40" stroke-opacity="0.35" stroke-width="2"/>
+    <rect x="-15" y="-4" width="30" height="24" rx="5" fill="#ffffff" stroke="none"/>
+    <path d="M-9 -4 V-12 a9 9 0 0 1 18 0 V-4"/>
+  </g>
+  <text x="640" y="196" text-anchor="middle" fill="#ffffff" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="56" font-weight="600" letter-spacing="14">LOCK WALLET</text>
+  <text x="640" y="238" text-anchor="middle" fill="#ffffff" fill-opacity="0.62" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" letter-spacing="5">SELF-CUSTODY SOLANA WALLET FOR ANDROID</text>
+  <line x1="560" y1="268" x2="720" y2="268" stroke="#ffffff" stroke-opacity="0.25"/>
+</svg>

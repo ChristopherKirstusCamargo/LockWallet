@@ -21,7 +21,7 @@ Nos comandos abaixo, `$BT` representa `$ANDROID_HOME/build-tools/36.0.0`.
 - [ ] Garantir `cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib` e `./gradlew --no-daemon ciCheck` verdes no GitHub Actions (`ci.yml`).
 - [ ] Gerar o SBOM CycloneDX 1.5 (`LockWallet-<versão>.cdx.json`) via `tools/sbom.py` durante o `ci.yml`.
 - [ ] Executar a campanha determinística de 100.000 amostras (`verification-campaign.yml` com `require_full=true`) e consolidar `docs/verification/final-report.json` e `docs/verification/verification-curve.svg`.
-- [ ] Confirmar alinhamento entre `README.md`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md` e a descrição do repositório no GitHub.
+- [ ] Confirmar alinhamento entre `README.md`, `README.pt-BR.md`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md` e a descrição do repositório no GitHub.
 
 ## 2. Chave de assinatura offline persistente
 

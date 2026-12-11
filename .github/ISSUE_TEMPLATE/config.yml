@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/ChristopherKirstusCamargo/LockWallet/security/advisories/new
+    about: Do not open a public issue for security problems. Use GitHub private vulnerability reporting.
+  - name: Documentation
+    url: https://github.com/ChristopherKirstusCamargo/LockWallet/blob/main/docs/architecture.md
+    about: Architecture, ADRs and the threat model.

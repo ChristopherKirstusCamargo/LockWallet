@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security vulnerabilities must not be reported here.** Use the private channel in [SECURITY.md](https://github.com/ChristopherKirstusCamargo/LockWallet/blob/main/SECURITY.md).
+        Never paste a recovery phrase, private key, PIN or backup file in an issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Release tag or APK SHA-256 (for example v5.12.0).
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Pixel 8, Android 15"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Onboarding / restore
+        - Send / receive
+        - Stake
+        - Lightning Send
+        - Confidential balance
+        - Lock / PIN / biometrics
+        - Settings
+        - Updater
+        - Display / layout / language
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or additional context
+      description: Remove anything sensitive (addresses you want to keep private, balances) before attaching.
