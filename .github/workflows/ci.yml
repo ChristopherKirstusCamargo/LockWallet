@@ -136,7 +136,18 @@ jobs:
         run: cargo install cargo-audit --version 0.23.0 --locked
 
       - name: Audit Cargo.lock
-        run: cargo audit --file native/privacy-ring/Cargo.lock
+        # Run inside native/privacy-ring so cargo-audit reads native/privacy-ring/.cargo/audit.toml, which holds the
+        # only ignore: RUSTSEC-2026-0620. Every other advisory still fails this job.
+        #
+        # RUSTSEC-2026-0620 (curve25519-dalek, AVX-512 backend bug, x86_64 only) is ignored because
+        # curve25519-dalek 4.1.3 is required by ed25519-dalek 2.2.0 and by the pinned Solana crates (all `^4`); the
+        # patched >= 5.1.0 cannot be resolved with them. It does not affect the app, its users, or anyone building it
+        # locally or in CI: in 4.x the affected backend only exists on nightly Rust, while this project pins stable Rust
+        # 1.98.1 in rust-toolchain.toml with no AVX-512 override. Even if it were compiled in, the advisory only makes
+        # a valid signature appear invalid; it does not leak keys or allow forgery.
+        # Remove the ignore once the upstream crates support curve25519-dalek >= 5.1.0.
+        working-directory: native/privacy-ring
+        run: cargo audit --file Cargo.lock
 
   # LW-P1 / LW-P5 / LW-21: the unsigned APK that is later signed offline is built in its own clean job.
   # No unit tests run here (Robolectric resolves android-all at test time, outside verification-metadata.xml),

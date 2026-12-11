@@ -1,0 +1,19 @@
+# cargo-audit configuration for the privacy-ring bridge. Every advisory other than the one below stays enforced.
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0620 (curve25519-dalek, AVX-512 scalar multiplication bug, x86_64 only).
+    #
+    # Why it is ignored: curve25519-dalek 4.1.3 is required by ed25519-dalek 2.2.0 (pinned exactly) and by the pinned
+    # Solana crates (solana-address 2.7.0, solana-curve25519 4.0.1), all of which depend on `^4`. The patched release
+    # (>= 5.1.0) cannot be resolved with them.
+    #
+    # Why it does not affect LockWallet, its users, or anyone building it: in the 4.x series the AVX-512 backend can
+    # only be compiled with nightly Rust. This project pins stable Rust 1.98.1 in rust-toolchain.toml and sets no
+    # RUSTFLAGS, target-cpu or backend cfg that could select it, and the app ships only aarch64 and x86_64 Android
+    # libraries built that way. Even where the backend were compiled in, the advisory describes incorrect results that
+    # at worst make a valid signature appear invalid; it is not a key-leak or signature-forgery issue.
+    #
+    # When to remove: as soon as the upstream crates (ed25519-dalek and the pinned Solana crates) support
+    # curve25519-dalek >= 5.1.0 and the dependency set is updated.
+    "RUSTSEC-2026-0620",
+]
