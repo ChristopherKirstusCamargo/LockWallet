@@ -1,6 +1,6 @@
 # Optional cloud backup: free OAuth setup for maintainers
 
-This guide is for anyone building their own Lock Wallet APK who wants the optional encrypted cloud backup ([ADR 0026](adr/0026-backup-em-nuvem-opcional.md)) to work. Every registration below is free (R$ 0,00 / US$ 0.00). None of them needs a server, and none of them produces a secret that goes into the APK.
+This guide is for anyone building their own Lock Wallet APK who wants the optional encrypted cloud backup ([ADR 0026](adr/0026-backup-em-nuvem-opcional.md)) to work. Every registration below is free (US$ 0.00). None of them needs a server, and none of them produces a secret that goes into the APK.
 
 If you skip this guide, nothing breaks: an APK built without client IDs shows each provider as "not available in this version yet" and never starts a sign-in. Backups to a local file keep working exactly as before.
 

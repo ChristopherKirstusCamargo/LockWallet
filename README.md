@@ -159,7 +159,7 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
 | [`SECURITY.md`](SECURITY.md) | Disclosure policy, supported versions, known limits |
 
-Much of the in-depth documentation (ADRs, threat model, changelog) is written in Brazilian Portuguese. [`README.pt-BR.md`](README.pt-BR.md) is the full Portuguese README.
+This README, the changelog and the release notes are written in English. Much of the in-depth documentation (ADRs and threat model) is still written in Brazilian Portuguese. [`README.pt-BR.md`](README.pt-BR.md) is the full Portuguese README.
 
 ## License
 
