@@ -1,14 +1,14 @@
-# ADR 0019 — Network Manager, cliente RPC e coordenador de transações
+# ADR 0019 — Network Manager, RPC client and transaction coordinator
 
-Status: aceito (2026-11-19).
+Status: accepted (2026-11-19).
 
-## Decisão
-- `:data:rpc`: JSON-RPC 2.0 só HTTPS, sem redirecionamento, respostas limitadas em bytes, JSON estrito (profundidade 32, inteiros exatos — nada de ponto flutuante). Nenhum segredo sai do aparelho: só endereços públicos e transações já assinadas.
-- Redes: Devnet e Testnet (presets públicos da Solana Labs). **Mainnet visível e bloqueada** (`Cluster.locked`, `NetworkConfig` recusa construir; guarda de CI proíbe URLs mainnet no código). Toda URL (preset ou personalizada) é conferida por `getGenesisHash` (cache 10 min); genesis de outra rede ⇒ recusa; genesis da mainnet ⇒ "bloqueada".
-- RPC secundário opcional: usado só em falha de transporte e para reconciliar (nunca para "escolher" a resposta mais conveniente).
-- Coordenador (`TxCoordinator`): construída → analisada → taxa (`getFeeForMessage`, obrigatória) → simulada (`simulateTransaction`, obrigatória; falha/indisponível ⇒ bloqueio) → autorizada (PIN/biometria) → **SIGNED gravado em disco (journal atômico) antes do 1º envio** → enviada → confirmada/finalizada/falhou/expirada.
-- Erro de `sendTransaction` (mesmo preflight) ⇒ UNKNOWN, nunca FAILED: um RPC hostil não pode induzir reenvio. Rebroadcast só dos MESMOS bytes enquanto `blockHeight ≤ lastValidBlockHeight`. EXPIRED só com evidência (altura > lvbh, status nulo com histórico, secundário sem divergência). Enquanto houver tx não resolvida da carteira, nova tx ⇒ BUSY (sem envio em dobro).
-- Blockhash vencido entre revisão e PIN ⇒ nada é assinado; "Revisar de novo" monta uma tx nova e mostra de novo.
+## Decision
+- `:data:rpc`: JSON-RPC 2.0 over HTTPS only, no redirects, byte-limited responses, strict JSON (depth 32, exact integers — no floating point). No secret ever leaves the device: only public addresses and already-signed transactions.
+- Networks: Devnet and Testnet (Solana Labs public presets). **Mainnet visible but locked** (`Cluster.locked`, `NetworkConfig` refuses to build it; a CI guard forbids mainnet URLs in the code). Every URL (preset or custom) is checked with `getGenesisHash` (10 min cache); a genesis from another network ⇒ refused; the mainnet genesis ⇒ "locked".
+- Optional secondary RPC: used only on transport failure and for reconciliation (never to "pick" the most convenient answer).
+- Coordinator (`TxCoordinator`): built → analyzed → fee (`getFeeForMessage`, mandatory) → simulated (`simulateTransaction`, mandatory; failure/unavailable ⇒ block) → authorized (PIN/biometrics) → **SIGNED written to disk (atomic journal) before the first send** → sent → confirmed/finalized/failed/expired.
+- A `sendTransaction` error (even preflight) ⇒ UNKNOWN, never FAILED: a hostile RPC cannot induce a resend. Rebroadcast only of the SAME bytes while `blockHeight ≤ lastValidBlockHeight`. EXPIRED only with evidence (height > lvbh, null status with history, secondary without divergence). While the wallet has an unresolved tx, a new tx ⇒ BUSY (no double send).
+- Blockhash expired between the review and the PIN ⇒ nothing is signed; "Review again" builds a new tx and shows it again.
 
-## Consequências
-Sem backend próprio, sem telemetria. O operador do RPC vê IP e endereços públicos (dito na tela Rede).
+## Consequences
+No in-house backend, no telemetry. The RPC operator sees the IP address and public addresses (stated on the Network screen).

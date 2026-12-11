@@ -1,29 +1,29 @@
-# ADR 0007 — Sem telemetria/backend/updater; distribuição, assinatura e licença
+# ADR 0007 — No telemetry, backend or updater; distribution, signing and license
 
-- **Status:** Aceito; licença decidida: Apache-2.0 (proprietário, 2026-11-19)
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted; license decided: Apache-2.0 (owner, 2026-11-19)
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
-Spec §16; v2.1 §9 (comparar MIT × Apache-2.0, não publicar sem aprovação).
+## Context
+Spec §16; v2.1 §9 (compare MIT × Apache-2.0, do not publish without approval).
 
-## Decisão
-Sem Firebase/analytics/crash reporting/backend/updater. `dependenciesInfo` desligado no APK. Release assinado pelo projeto, com SHA-256 do APK, certificado, SBOM e changelog publicados. **Licença: Apache-2.0 (decidida pelo proprietário em 2026-11-19)** (concessão explícita de patentes, NOTICE; compatível com Bouncy Castle (MIT-like), AndroidX (Apache-2.0), Kotlin (Apache-2.0)). `LICENSE` (texto integral) e `NOTICE` na raiz do repositório.
+## Decision
+No Firebase/analytics/crash reporting/backend/updater. `dependenciesInfo` is disabled in the APK. Releases are signed by the project, with the APK SHA-256, certificate, SBOM and changelog published. **License: Apache-2.0 (decided by the owner on 2026-11-19)** (explicit patent grant, NOTICE; compatible with Bouncy Castle (MIT-like), AndroidX (Apache-2.0), Kotlin (Apache-2.0)). `LICENSE` (full text) and `NOTICE` live at the repository root.
 
-## Alternativas rejeitadas
-MIT (sem cláusula de patentes); GPL (atrito com distribuição em lojas).
+## Rejected alternatives
+MIT (no patent clause); GPL (friction with app-store distribution).
 
-## Consequências
-Sem dados de uso; diagnóstico depende de relatos voluntários.
+## Consequences
+No usage data; diagnostics depend on voluntary reports.
 
-## Risco residual
-Play Store pode re-assinar; canal próprio obrigatório.
+## Residual risk
+The Play Store may re-sign the app; a first-party distribution channel is mandatory.
 
-## Evidência
+## Evidence
 Spec §16.
 
-## Teste
-`verifyReleaseApk`; ausência de SDKs de telemetria no grafo (verification-metadata).
+## Test
+`verifyReleaseApk`; absence of telemetry SDKs in the dependency graph (verification-metadata).
 
-## Condição para reabrir
-Mudança de modelo de distribuição.
+## Condition for reopening
+A change in the distribution model.

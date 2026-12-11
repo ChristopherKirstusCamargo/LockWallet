@@ -1,29 +1,29 @@
-# ADR 0008 — Threat model e adversários
+# ADR 0008 — Threat model and adversaries
 
-- **Status:** Aceito — ver `docs/threat-model.md`
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted — see `docs/threat-model.md`
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
-Spec §3, v2.2 §9/SEC-03 e revisões externas.
+## Context
+Spec §3, v2.2 §9/SEC-03 and external reviews.
 
-## Decisão
-Matriz viva em `docs/threat-model.md`, atualizada antes de cada gate que adiciona superfície (RPC, staking, saldo confidencial).
+## Decision
+A living matrix in `docs/threat-model.md`, updated before each gate that adds attack surface (RPC, staking, confidential balance).
 
-## Alternativas rejeitadas
-Lista de controles sem adversário.
+## Rejected alternatives
+A list of controls without adversaries.
 
-## Consequências
-Cada controle tem teste e dono (gate).
+## Consequences
+Every control has a test and an owner (gate).
 
-## Risco residual
-Ver matriz.
+## Residual risk
+See the matrix.
 
-## Evidência
+## Evidence
 Spec §3; v2.2 §9.
 
-## Teste
-Revisão por gate.
+## Test
+Review at each gate.
 
-## Condição para reabrir
-Nova superfície.
+## Condition for reopening
+New attack surface.

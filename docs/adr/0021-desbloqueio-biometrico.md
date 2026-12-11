@@ -1,54 +1,54 @@
-# ADR 0021 — Desbloqueio por biometria (alternativa ao PIN)
+# ADR 0021 — Biometric unlock (alternative to the PIN)
 
-- Estado: aceito (3.0.0)
-- Contexto: requisito de produto — desbloquear com a digital em vez de digitar o PIN, sem abrir mão da segurança.
+- Status: accepted (3.0.0)
+- Context: product requirement — unlock with a fingerprint instead of typing the PIN, without giving up security.
 
-## Decisão
+## Decision
 
-1. **Chave dedicada no Keystore**: par RSA (3072 bits; 2048 em StrongBox), `PURPOSE_DECRYPT`, OAEP-SHA-256,
-   `setUserAuthenticationRequired(true)` + `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)` (autenticação
-   **por uso**, só biometria forte, sem credencial do aparelho), `setInvalidatedByBiometricEnrollment(true)`,
-   `setUnlockedDeviceRequired(true)` quando há bloqueio de tela. Alias novo e aleatório a cada ativação; nunca
-   sobrescrito nem recriado em silêncio.
-2. **Registro por carteira** (`bio/<id>.lwbio`): chave AES-256 aleatória cifrada com a chave **pública** (sem prompt,
-   por isso pode ser escrito logo após um desbloqueio por PIN) e o material cifrado com AES-GCM; AAD liga o registro à
-   carteira, ao alias atual e ao hash do cabeçalho do envelope LWLE (trocar PIN ⇒ registro velho é descartado).
-   Parser estrito de tamanho exato; qualquer erro ⇒ registro ignorado e apagado, PIN continua funcionando.
-3. **Um único prompt**: `BiometricPrompt` com `CryptoObject(Cipher RSA)`; a chave privada só decifra a chave AES depois
-   da biometria. O material aberto é conferido re-derivando a chave pública (igual ao caminho do PIN).
-4. **Política** (estado `bio/state.lwbs`, autenticado com HMAC-SHA256 de uma chave Keystore companheira — editar o
-   arquivo desliga o recurso, nunca o estende): biometria só substitui o PIN se
-   - mesmo boot que o último PIN correto (reiniciar ⇒ PIN), relógio monotônico não voltou;
-   - no máximo **72 h** desde o último PIN (mesma regra do Android para “autenticação forte”);
-   - nenhum erro de PIN pendente e nenhum bloqueio por tentativas.
-5. **Escopo atual (revisado em 21/11/2026)**: biometria serve somente para desbloquear a visualização do app.
-   **Toda assinatura** (envio, stake e saldo confidencial), além de ver frase, exportar LWRP, adicionar
-   conta, criar/selar carteira e ativar a própria biometria, exige PIN. A regra é imposta na custódia:
-   sessões biométricas são recusadas por `signApproved` e pela assinatura do saldo confidencial, além de
-   `words/exportLwrp/toPending/pinVerification`; não depende apenas da UI.
-6. **Falhas nunca apagam nada**: cancelar, biometria errada, chave invalidada ⇒ volta ao teclado do PIN; não conta
-   como tentativa de PIN. Invalidação (nova digital cadastrada, bloqueio de tela removido) ⇒ recurso desligado com
-   aviso; o PIN funciona.
-7. **Padrão desligado**; atualização da 2.0.0 chega desligada (nenhum registro existe). Ligar exige o PIN agora.
+1. **Dedicated Keystore key**: an RSA key pair (3072 bits; 2048 on StrongBox), `PURPOSE_DECRYPT`, OAEP-SHA-256,
+   `setUserAuthenticationRequired(true)` + `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)` (authentication
+   **per use**, strong biometrics only, no device credential), `setInvalidatedByBiometricEnrollment(true)`,
+   `setUnlockedDeviceRequired(true)` when a screen lock exists. A new random alias on every activation; never
+   silently overwritten or recreated.
+2. **Per-wallet record** (`bio/<id>.lwbio`): a random AES-256 key encrypted with the **public** key (no prompt,
+   which is why it can be written right after a PIN unlock) and the material encrypted with AES-GCM; the AAD binds the record to
+   the wallet, the current alias and the hash of the LWLE envelope header (changing the PIN ⇒ the old record is discarded).
+   A strict exact-size parser; any error ⇒ the record is ignored and deleted, and the PIN keeps working.
+3. **A single prompt**: `BiometricPrompt` with `CryptoObject(Cipher RSA)`; the private key only decrypts the AES key after
+   the biometric check. The opened material is verified by re-deriving the public key (same as the PIN path).
+4. **Policy** (state `bio/state.lwbs`, authenticated with HMAC-SHA256 under a companion Keystore key — editing the
+   file disables the feature, never extends it): biometrics only replace the PIN if
+   - it is the same boot as the last correct PIN (reboot ⇒ PIN) and the monotonic clock has not gone backwards;
+   - at most **72 h** have passed since the last PIN (the same rule Android uses for “strong authentication”);
+   - there is no pending PIN failure and no attempt lockout.
+5. **Current scope (revised on 2026-11-21)**: biometrics only unlock viewing the app.
+   **Every signature** (send, stake and confidential balance), as well as viewing the phrase, exporting LWRP, adding
+   an account, creating/sealing a wallet and enabling biometrics itself, requires the PIN. The rule is enforced in custody:
+   biometric sessions are refused by `signApproved` and by confidential-balance signing, as well as by
+   `words/exportLwrp/toPending/pinVerification`; it does not depend on the UI alone.
+6. **Failures never delete anything**: cancel, wrong biometric, invalidated key ⇒ back to the PIN keypad; this does not count
+   as a PIN attempt. Invalidation (new fingerprint enrolled, screen lock removed) ⇒ the feature is turned off with a
+   notice; the PIN keeps working.
+7. **Off by default**; the update from 2.0.0 arrives disabled (no record exists). Turning it on requires the PIN at that moment.
 
-## Troca (trade-off)
+## Trade-off
 
-- O material passa a existir também cifrado sob uma segunda chave (biométrica). Um atacante precisa da biometria do
-  usuário **ou** de comprometer o TEE/StrongBox — o mesmo nível que já protege o KEK. Em troca o PIN é digitado menos
-  vezes para consultar a carteira.
-- Biometria é “algo que você é”: pode ser forçada (coação, usuário dormindo). No comportamento atual, essa autorização
-  abre somente a visualização; não assina transações. A janela padrão é 24 h (configurável, ver adendo), “Bloquear
-  agora” exige PIN até o próximo PIN correto e toda assinatura continua PIN-only. Ainda assim, a coação pode expor
-  saldos e dados exibidos; quem considera isso inaceitável deve manter a biometria desligada.
-- Alternativa rejeitada: envolver a chave do PIN com uma chave AES biométrica — no modo PIN+biometria exigiria dois
-  prompts; e chave com `AUTH_DEVICE_CREDENTIAL` permitiria o PIN do aparelho no lugar do da carteira.
+- The material now also exists encrypted under a second (biometric) key. An attacker needs the user's biometrics
+  **or** a compromise of the TEE/StrongBox — the same level that already protects the KEK. In exchange, the PIN is typed less
+  often just to view the wallet.
+- Biometrics are “something you are”: they can be coerced (duress, a sleeping user). In the current behavior, this authorization
+  only opens the view; it does not sign transactions. The default window is 24 h (configurable, see the addendum), “Lock
+  now” requires the PIN until the next correct PIN, and every signature remains PIN-only. Even so, coercion can expose
+  balances and displayed data; anyone who finds that unacceptable should keep biometrics turned off.
+- Rejected alternative: wrapping the PIN key with a biometric AES key — in PIN+biometric mode it would require two
+  prompts; and a key with `AUTH_DEVICE_CREDENTIAL` would allow the device PIN in place of the wallet PIN.
 
-## Adendo (versão final) — prazo configurável e “Bloquear agora”
+## Addendum (final version) — configurable window and “Lock now”
 
-- Prazo máximo sem PIN agora configurável: **1, 4, 24 (padrão) ou 72 h**. Encurtar é imediato; **aumentar exige o
-  PIN** (imposto na custódia: `setWindow(viaPin=false)` mais longo ⇒ `SecurityException`).
-- **“Bloquear agora”** (Ajustes) grava `lockdown=true` no estado da política e bloqueia o app; a biometria fica
-  recusada (`PIN_LOCKDOWN`) até o próximo PIN correto.
-- Estado v2 (36 bytes de corpo: + prazo + flag), selado pelo mesmo HMAC Keystore; editado ⇒ biometria desligada;
-  estado v1 (sem prazo) é lido com o padrão de 24 h.
-- Contador de boot indisponível (−1) ⇒ `PIN_AFTER_RESTART` sempre (antes, só a checagem de uptime).
+- The maximum time without a PIN is now configurable: **1, 4, 24 (default) or 72 h**. Shortening takes effect immediately; **lengthening requires the
+  PIN** (enforced in custody: a longer `setWindow(viaPin=false)` ⇒ `SecurityException`).
+- **“Lock now”** (Settings) writes `lockdown=true` to the policy state and locks the app; biometrics are
+  refused (`PIN_LOCKDOWN`) until the next correct PIN.
+- State v2 (36-byte body: + window + flag), sealed by the same Keystore HMAC; edited ⇒ biometrics disabled;
+  state v1 (no window) is read with the 24 h default.
+- Boot counter unavailable (−1) ⇒ always `PIN_AFTER_RESTART` (previously only the uptime check applied).

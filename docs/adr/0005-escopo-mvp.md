@@ -1,29 +1,29 @@
-# ADR 0005 — Escopo, fases e ordem de entrega
+# ADR 0005 — Scope, phases and delivery order
 
-- **Status:** Aceito (atualizado com o prompt 1.2)
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted (updated with prompt 1.2)
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
-Spec §2 e §18 (MVP Devnet A–E; staking F; auditoria I). O proprietário quer o produto completo numa entrega única (carteira, envio, staking nativo).
+## Context
+Spec §2 and §18 (Devnet MVP A–E; staking F; audit I). The owner wants the complete product in a single delivery (wallet, sending, native staking).
 
-## Decisão
-Uma entrega final, construída por gates internos na ordem A→I; cada gate só avança com testes verdes. Mainnet permanece desligada em todo build até auditoria externa (requisito inegociável §2.3). Ver `docs/scope-debate.md`.
+## Decision
+A single final delivery, built through internal gates in order A→I; each gate only advances with green tests. Mainnet stays disabled in every build until an external audit (non-negotiable requirement §2.3). See `docs/scope-debate.md`.
 
-## Alternativas rejeitadas
-Pular gates para ganhar tempo; habilitar mainnet antes de auditoria.
+## Rejected alternatives
+Skipping gates to save time; enabling mainnet before an audit.
 
-## Consequências
-A entrega é maior e chega de uma vez; funções de fases posteriores herdam parser/custódia já testados.
+## Consequences
+The delivery is larger and arrives all at once; later-phase features inherit an already tested parser and custody layer.
 
-## Risco residual
-Funções de fases posteriores não têm auditoria até a fase I.
+## Residual risk
+Later-phase features are not audited until phase I.
 
-## Evidência
-Requisito de produto, 2026-11-19; spec §18.
+## Evidence
+Product requirement, 2026-11-19; spec §18.
 
-## Teste
-Guarda `verifyForbiddenApis` impede endpoint mainnet no código.
+## Test
+The `verifyForbiddenApis` guard prevents a mainnet endpoint in the code.
 
-## Condição para reabrir
-Decisão formal do proprietário após auditoria.
+## Condition for reopening
+A formal decision by the owner after the audit.

@@ -1,29 +1,29 @@
-# ADR 0014 — Gate 0 e endurecimento de plataforma
+# ADR 0014 — Gate 0 and platform hardening
 
-- **Status:** Aceito
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
+## Context
 Spec §2.1 (targetSdk via Gate 0), §4.1, §16; v2.2 §8.3–8.4.
 
-## Decisão
-minSdk 31; **targetSdk 36 / compileSdk 36** (Play exige API 36 para apps novos e updates desde 31/08/2026; API 37 já existe mas exige AGP 9 e comportamento ainda não testado). Manifest: `allowBackup=false` **e** `dataExtractionRules` excluindo todos os domínios de cloud-backup e device-transfer (Android documenta que `allowBackup=false` não impede D2D em alguns OEMs); `usesCleartextTraffic=false`; NSC só com CAs do sistema (sem CAs do usuário, inclusive debug); nenhuma permissão na Fase A (INTERNET entra com `:data:rpc`); só a activity launcher exportada (receiver do profileinstaller removido); R8 remove `android.util.Log`. applicationId `com.lockwallet.devnet` (mainnet seria outro app id por decisão formal).
+## Decision
+minSdk 31; **targetSdk 36 / compileSdk 36** (Play has required API 36 for new apps and updates since 2026-08-31; API 37 already exists but requires AGP 9 and its behavior is still untested). Manifest: `allowBackup=false` **and** `dataExtractionRules` excluding every cloud-backup and device-transfer domain (Android documents that `allowBackup=false` does not stop D2D transfer on some OEMs); `usesCleartextTraffic=false`; NSC with system CAs only (no user CAs, not even in debug); no permissions in Phase A (INTERNET arrives with `:data:rpc`); only the launcher activity is exported (profileinstaller receiver removed); R8 strips `android.util.Log`. applicationId `com.lockwallet.devnet` (mainnet would use a different app id by formal decision).
 
-## Alternativas rejeitadas
-Pinning de certificado agora (conflita com RPC editável; reavaliar na Fase D).
+## Rejected alternatives
+Certificate pinning now (conflicts with an editable RPC; re-evaluate in Phase D).
 
-## Consequências
-APK release inspecionado automaticamente (`verifyReleaseApk`).
+## Consequences
+The release APK is inspected automatically (`verifyReleaseApk`).
 
-## Risco residual
-Robolectric roda sandbox API 35 (SDK 36 exige Java 21).
+## Residual risk
+Robolectric runs an API 35 sandbox (SDK 36 requires Java 21).
 
-## Evidência
+## Evidence
 G0-1, G-BKP-1.
 
-## Teste
-`verifyReleaseApk`, `ManifestAndWindowSecurityTest`, lint (`AllowBackup`, `DataExtractionRules`… como erro).
+## Test
+`verifyReleaseApk`, `ManifestAndWindowSecurityTest`, lint (`AllowBackup`, `DataExtractionRules`… as errors).
 
-## Condição para reabrir
-Novo requisito Play ou migração para API 37.
+## Condition for reopening
+A new Play requirement or migration to API 37.

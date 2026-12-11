@@ -18,8 +18,7 @@
   <a href="#architecture">Architecture</a> ·
   <a href="#security-model">Security</a> ·
   <a href="#verify-a-release">Verify</a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="README.pt-BR.md">Português</a>
+  <a href="#build-from-source">Build</a>
 </p>
 
 Lock Wallet is an open-source, self-custody Solana wallet for Android. Seeds and private keys never leave the device in plaintext, every transaction is decoded and simulated locally before it can be signed, and there is no backend, account, analytics or advertising. It is local-first by default: the optional encrypted cloud backup stays off until you connect a provider yourself.
@@ -159,7 +158,7 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
 | [`SECURITY.md`](SECURITY.md) | Disclosure policy, supported versions, known limits |
 
-This README, the changelog and the release notes are written in English. Much of the in-depth documentation (ADRs and threat model) is still written in Brazilian Portuguese. [`README.pt-BR.md`](README.pt-BR.md) is the full Portuguese README.
+All project documentation, including the ADRs, the threat model, the changelog and the release notes, is written in English. The app itself is localized into 10 languages.
 
 ## License
 

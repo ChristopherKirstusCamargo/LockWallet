@@ -1,29 +1,29 @@
-# ADR 0011 — Segurança base e dinâmica por capacidades
+# ADR 0011 — Baseline and dynamic security by capability
 
-- **Status:** Aceito
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
+## Context
 Spec §4; prompt 1.2 `DeviceSecurityCapabilityManager`.
 
-## Decisão
-`DeviceSecurityCapabilityManager` (`:custody:local`, Fase B/C) produz fatos observados: securityLevel real da KEK via `KeyInfo` (STRONGBOX/TRUSTED_ENVIRONMENT/SOFTWARE), `FEATURE_STRONGBOX_KEYSTORE`, BIOMETRIC_STRONG disponível, bloqueio de tela seguro, backup desligado, rede, root/bootloader quando detectável. Estados textuais (Disponível/Indisponível/Ativado/…); sem nota numérica. Já na Fase A: `FLAG_SECURE` e `filterTouchesWhenObscured` em toda a janela; `HIDE_OVERLAY_WINDOWS` + `setHideOverlayWindows(true)` entram com as telas de frase/assinatura (Fase C).
+## Decision
+`DeviceSecurityCapabilityManager` (`:custody:local`, Phase B/C) produces observed facts: the KEK's actual securityLevel via `KeyInfo` (STRONGBOX/TRUSTED_ENVIRONMENT/SOFTWARE), `FEATURE_STRONGBOX_KEYSTORE`, BIOMETRIC_STRONG availability, secure screen lock, backup disabled, network, root/bootloader when detectable. Textual states (Available/Unavailable/Enabled/…); no numeric score. Already in Phase A: `FLAG_SECURE` and `filterTouchesWhenObscured` on the whole window; `HIDE_OVERLAY_WINDOWS` + `setHideOverlayWindows(true)` arrive with the phrase/signing screens (Phase C).
 
-## Alternativas rejeitadas
-Nota 1–10; bloquear saque por root.
+## Rejected alternatives
+A 1–10 score; blocking withdrawals on rooted devices.
 
-## Consequências
-Mensagens honestas por aparelho.
+## Consequences
+Honest, per-device messages.
 
-## Risco residual
-Detecção de root é heurística.
+## Residual risk
+Root detection is heuristic.
 
-## Evidência
+## Evidence
 Android Keystore (G1-1).
 
-## Teste
-Robolectric `ManifestAndWindowSecurityTest`; aparelho físico para KeyInfo.
+## Test
+Robolectric `ManifestAndWindowSecurityTest`; a physical device for KeyInfo.
 
-## Condição para reabrir
-Nova API de atestado/integridade.
+## Condition for reopening
+A new attestation/integrity API.

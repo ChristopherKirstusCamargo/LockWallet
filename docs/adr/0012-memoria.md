@@ -1,31 +1,31 @@
-# ADR 0012 — Política de memória e zeroization best-effort
+# ADR 0012 — Memory policy and best-effort zeroization
 
-- **Status:** Aceito — aplicado na Fase A
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted — applied in Phase A
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
+## Context
 Spec §8.
 
-## Decisão
-`SecretBytes` (dono do buffer, `toString` redigido, `close()` zera), APIs de segredo sem `String` (teste por reflexão), exceções sem bytes/palavras, buffers intermediários do PBKDF2/HMAC/SLIP-0010 limpos em `finally`. Linguagem: “reduz o tempo de permanência e tenta limpar buffers”.
+## Decision
+`SecretBytes` (owns its buffer, redacted `toString`, `close()` zeroes it), secret APIs without `String` (enforced by a reflection test), exceptions without bytes/words, intermediate PBKDF2/HMAC/SLIP-0010 buffers wiped in `finally`. Wording: “reduces how long secrets stay in memory and attempts to wipe buffers”.
 
-**Fase B/C:** material só em `:custody:local` (`PendingMaterial`/`UnlockedWallet`, `close()` zera); UI recebe palavras como `CharArray` e as desenha no Canvas (sem `String`), PIN em `CharArray` próprio do teclado, tudo limpo em `onDispose`/`onStop`. Limitações aceitas: `TextField` do Compose (frase/chave/senha digitadas) e `java.text.Normalizer` (senha LWRP não-NFC) criam `String`.
+**Phase B/C:** material lives only in `:custody:local` (`PendingMaterial`/`UnlockedWallet`, `close()` zeroes it); the UI receives words as a `CharArray` and draws them on a Canvas (no `String`), the PIN lives in the keypad's own `CharArray`, and everything is wiped in `onDispose`/`onStop`. Accepted limitations: the Compose `TextField` (typed phrase/key/password) and `java.text.Normalizer` (non-NFC LWRP password) create a `String`.
 
-## Alternativas rejeitadas
-Código nativo para zeroization.
+## Rejected alternatives
+Native code for zeroization.
 
-## Consequências
-Pequeno custo de cópias controladas.
+## Consequences
+A small cost from controlled copies.
 
-## Risco residual
-BC copia chaves internamente (`KeyParameter`), ART/GC podem mover dados.
+## Residual risk
+BC copies keys internally (`KeyParameter`); ART/GC can move data.
 
-## Evidência
+## Evidence
 Spec §8.
 
-## Teste
+## Test
 `SecretHygieneTest`, `Bip39ValidationTest.exceptionMessagesNeverContainWords`.
 
-## Condição para reabrir
-Biblioteca com buffers controláveis.
+## Condition for reopening
+A library with controllable buffers.

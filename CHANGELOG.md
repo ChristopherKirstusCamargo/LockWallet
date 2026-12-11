@@ -286,7 +286,7 @@ All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD fo
 - **Consolidated send screen (`SendSol` and `SendToken`):** integrated Liquid Glass cards for source, amount (with fluid sizing, animated real-time fiat equivalent, quick shortcuts `25%`, `50%`, `75%`, `Max` and immediate warning for ambiguous amounts or insufficient balance) and recipient (contact chips, instant validation, quick clear and 4-by-4 grouped verification with smooth expansion).
 
 ### Signing and documentation
-- **Single-use, disposable key (*burn-after-signing*):** documentation (`README.md`, `SECURITY.md`, `docs/REVISAO-SEGURANCA.md`, `docs/RELEASE-CHECKLIST.md`) aligned with the actual ephemeral, non-repeatable signing model; README restructured into pt-BR and EN.
+- **Single-use, disposable key (*burn-after-signing*):** documentation (`README.md`, `SECURITY.md`, `docs/SECURITY-REVIEW.md`, `docs/RELEASE-CHECKLIST.md`) aligned with the actual ephemeral, non-repeatable signing model; README restructured into pt-BR and EN.
 
 ## Lock Wallet — 2026-11-26 — final version
 
@@ -322,7 +322,7 @@ All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD fo
 - Root detection also considers Magisk, KernelSU, APatch, `userdebug`/`eng` builds and Magisk mounts.
   It remains an informational signal.
 - Dependencies no longer used were removed from Gradle hash verification.
-- Fixes found by the new security tests (details in `docs/REVISAO-SEGURANCA.md`, F-11 to F-17):
+- Fixes found by the new security tests (details in `docs/SECURITY-REVIEW.md`, F-11 to F-17):
   - blockhash validity computed with the correct block height even when a server returns the slot;
   - the daily limit can no longer be bypassed with many small sends;
   - spending protections tampered with in storage now fail closed;
@@ -331,7 +331,7 @@ All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD fo
   - restoring an old copy of the PIN attempt counter next to another erased one locks for 24 h;
   - multi-account reads go in batches of 10, accepted by the secondary server, and a rate-limited primary
     server gets up to three retries with increasing waits.
-- Full review in `docs/REVISAO-SEGURANCA.md`.
+- Full review in `docs/SECURITY-REVIEW.md`.
 
 ### Interface
 - Larger, centered balance. Tap to switch between currency and SOL; double tap to hide or show. The
@@ -375,7 +375,7 @@ All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD fo
 - New security and design groups (property tests and matrices): daily limit, 24 h wait, tampering
   of protections, lookalike addresses, PIN brute force and tampering, divergence in transaction decoding,
   Base58, amounts and QR, tampered backup, hostile RPC responses, batches on the secondary server, huge values,
-  layout at 4 widths × 4 font scales × 2 themes, and glass contrast. Counts in `docs/REVISAO-SEGURANCA.md`.
+  layout at 4 widths × 4 font scales × 2 themes, and glass contrast. Counts in `docs/SECURITY-REVIEW.md`.
 - The real Mainnet test (simulation without signing or sending) is outside the hermetic suite and runs with
   `./gradlew :data:rpc:mainnetTest`.
 
@@ -550,7 +550,7 @@ denied by default, native stake only, wrong PIN never wipes, Mainnet only.
 - Configurable time without PIN **1/4/24/72 h, default 24 h** (previously fixed at 72 h); increasing it requires the PIN.
 - **"Lock now"** in Settings: locks and requires the PIN on the next unlock.
 
-### Security (final round) — see `docs/RELATORIO-SEGURANCA.md`
+### Security (final round) — see `docs/SECURITY-REPORT.md`
 - **Medium — missing boot counter** (some manufacturers): biometrics could come back after a reboot without the PIN. Now
   unknown counter ⇒ PIN.
 - **Medium — sentinel row u64::MAX** in `epochCredits` (present in the real Mainnet response, for a delinquent validator)
@@ -564,7 +564,7 @@ denied by default, native stake only, wrong PIN never wipes, Mainnet only.
 - **Low — "1.000" read as 1 SOL**: an amount with a thousands dot is now rejected as ambiguous.
 - New device-case tests: disk that fails to write when counting a PIN attempt, clock going backwards, 320 dp screen
   with 200% font, no version in the interface; strict reading of `epochCredits`/bps.
-- Report renamed to `docs/RELATORIO-SEGURANCA.md`.
+- Report renamed to `docs/SECURITY-REPORT.md`.
 
 ### Publication
 - README in pt-BR and English, `SECURITY.md` updated, git history scanned (no secrets/keystore).
@@ -591,7 +591,7 @@ vault, PIN, biometrics or preferences. Security invariants kept unchanged.
 - **Low — contradictory RPC response in the curated block:** the same vote account repeated (one delinquent, another
   healthy) could be read as healthy. Now duplicate/swapped identity/impossible commission ⇒ hidden.
 - **Low — overflow in the concentration calculation** with absurd stakes from a hostile RPC: floating-point calculation.
-- Security report in plain language: `docs/RELATORIO-SEGURANCA-v3.md` (now `docs/RELATORIO-SEGURANCA.md`).
+- Security report in plain language: `docs/RELATORIO-SEGURANCA-v3.md` (now `docs/SECURITY-REPORT.md`).
 
 ### Design 4.0 ("real glass")
 - Thinner, more transparent glass: panels 6% (previously 8%), sheets/menus ~78% (previously 92–94%) over **blurred**

@@ -1,31 +1,31 @@
-# ADR 0009 — Backoff local, rollback e limites anti-rollback
+# ADR 0009 — Local back-off, rollback and anti-rollback limits
 
-- **Status:** Aceito — implementado na Fase B (`PinAttemptLimiter`)
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted — implemented in Phase B (`PinAttemptLimiter`)
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
-Spec §11; prompt 1.2: 5 PINs errados ⇒ bloqueio de 1 h, persistente, nunca apaga a carteira.
+## Context
+Spec §11; prompt 1.2: 5 wrong PINs ⇒ 1 h lockout, persistent, never wipes the wallet.
 
-## Decisão
-Contador write-ahead (persistido de forma síncrona antes do Argon2id) em armazenamento transacional; relógio `elapsedRealtime` + boot count; após 5 erros: 1 h (prompt 1.2), depois dobrando até 24 h. Falha de escrita ⇒ falha fechada para autenticação, dados preservados. Nunca apaga a carteira. Recuperação por frase/LWRP sempre disponível.
+## Decision
+Write-ahead counter (persisted synchronously before Argon2id) in transactional storage; `elapsedRealtime` clock + boot count; after 5 failures: 1 h (prompt 1.2), then doubling up to 24 h. A write failure ⇒ authentication fails closed, data preserved. The wallet is never wiped. Recovery through the phrase/LWRP is always available.
 
-**Implementação:** 1–4 ⇒ 0; 5 ⇒ 1 h; 6 ⇒ 2 h; 7 ⇒ 4 h; 8 ⇒ 8 h; 9 ⇒ 16 h; ≥ 10 ⇒ 24 h. Duas cópias com checksum (vale a mais restritiva); ambas ausentes/corrompidas com cofre existente ⇒ “uma tentativa antes do bloqueio”; reboot (BOOT_COUNT diferente) reinicia o bloqueio pela duração inteira. Falha de escrita ⇒ autenticação recusada.
+**Implementation:** 1–4 ⇒ 0; 5 ⇒ 1 h; 6 ⇒ 2 h; 7 ⇒ 4 h; 8 ⇒ 8 h; 9 ⇒ 16 h; ≥ 10 ⇒ 24 h. Two checksummed copies (the more restrictive one wins); both missing/corrupted while a vault exists ⇒ “one attempt before lockout”; a reboot (different BOOT_COUNT) restarts the lockout for its full duration. A write failure ⇒ authentication refused.
 
-## Alternativas rejeitadas
-Apagar carteira após N erros (perda de fundos); confiar em relógio de parede.
+## Rejected alternatives
+Wiping the wallet after N failures (loss of funds); trusting the wall clock.
 
-## Consequências
-Usuário bloqueado espera; pode restaurar em outro aparelho.
+## Consequences
+A locked-out user waits; they can restore on another device.
 
-## Risco residual
-Root/snapshot pode restaurar contador antigo — backoff é defesa de UX, não fronteira criptográfica.
+## Residual risk
+Root/snapshots can restore an old counter — back-off is a UX defense, not a cryptographic boundary.
 
-## Evidência
+## Evidence
 Spec §11.2.
 
-## Teste
-Fase B: clock fake, crash entre incremento e KDF, arquivo removido/antigo.
+## Test
+Phase B: fake clock, crash between the increment and the KDF, removed/stale file.
 
-## Condição para reabrir
-API pública de contador monotônico em hardware.
+## Condition for reopening
+A public hardware monotonic-counter API.

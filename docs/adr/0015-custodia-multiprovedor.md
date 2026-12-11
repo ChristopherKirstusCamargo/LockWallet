@@ -1,32 +1,32 @@
-# ADR 0015 — Arquitetura de custódia, analisador e rede
+# ADR 0015 — Custody, analyzer and network architecture
 
-- **Status:** Aceito (contrato; prompt 1.2)
-- **Data:** 2026-11-19
-- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ prompt 1.2 do proprietário); ver `docs/errata.md`.
+- **Status:** Accepted (contract; prompt 1.2)
+- **Date:** 2026-11-19
+- **Spec:** LOCK WALLET v2.0 + v2.1 + v2.2 (+ owner prompt 1.2); see `docs/errata.md`.
 
-## Contexto
-Prompt 1.2: contrato de custódia, múltiplas carteiras, Transaction Security Analyzer, Network Manager e staking nativo.
+## Context
+Prompt 1.2: custody contract, multiple wallets, Transaction Security Analyzer, Network Manager and native staking.
 
-## Decisão
-- `KeyCustodyProvider` (em `:custody:local`, Fase B): `capabilities()`, `create(len: 12|24)`, `restore(material)`, `publicKeys()`, `sign(validatedMessage): Signature64` — recebe somente bytes já aprovados pelo analisador; nunca expõe seed/chave. Implementação: `LocalSecureProvider` (ADR 0001). O provider é gravado por carteira; sem migração automática.
-- **Transaction Security Analyzer** = parser allowlist de `:core:solana` (ADR 0006) + verificação de estado via RPC; nenhuma assinatura sem resumo derivado dos bytes.
-- **Solana Network Manager** em `:data:rpc` (primário/secundário/custom, genesis hash fixado, backoff, commitments, divergência bloqueia).
-- Staking nativo (Stake Program; nunca líquido) entra como extensão versionada da allowlist na fase F.
+## Decision
+- `KeyCustodyProvider` (in `:custody:local`, Phase B): `capabilities()`, `create(len: 12|24)`, `restore(material)`, `publicKeys()`, `sign(validatedMessage): Signature64` — it receives only bytes already approved by the analyzer; it never exposes the seed/key. Implementation: `LocalSecureProvider` (ADR 0001). The provider is recorded per wallet; there is no automatic migration.
+- **Transaction Security Analyzer** = the `:core:solana` allowlist parser (ADR 0006) + state verification via RPC; no signature without a summary derived from the bytes.
+- **Solana Network Manager** in `:data:rpc` (primary/secondary/custom, pinned genesis hash, back-off, commitments, divergence blocks).
+- Native staking (Stake Program; never liquid) arrives as a versioned extension of the allowlist in phase F.
 
-## Alternativas rejeitadas
-Um único provider fixo, sem interface (dificultaria testes de contrato e a revisão da fronteira de custódia).
+## Rejected alternatives
+A single fixed provider with no interface (would make contract tests and review of the custody boundary harder).
 
-## Consequências
-A interface estável isola a custódia do restante do app; a assinatura só recebe bytes já analisados.
+## Consequences
+The stable interface isolates custody from the rest of the app; signing only ever receives bytes that have already been analyzed.
 
-## Risco residual
-Superfícies novas exigem atualizar o threat model antes.
+## Residual risk
+New attack surfaces require updating the threat model first.
 
-## Evidência
+## Evidence
 Prompt 1.2; spec §23.2.
 
-## Teste
-Testes de contrato por provider (fakes só em test source set).
+## Test
+Contract tests per provider (fakes only in the test source set).
 
-## Condição para reabrir
-Novo provedor de custódia ou mudança no contrato de assinatura.
+## Condition for reopening
+A new custody provider or a change to the signing contract.

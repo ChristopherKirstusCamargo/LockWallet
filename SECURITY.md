@@ -2,7 +2,7 @@
 
 Lock Wallet is a self-custody Solana wallet for **mainnet, real funds**. Security reports are welcome and taken seriously.
 
-> **Audit status.** The project has been reviewed internally ([`docs/RELATORIO-SEGURANCA.md`](docs/RELATORIO-SEGURANCA.md), [`docs/REVISAO-SEGURANCA.md`](docs/REVISAO-SEGURANCA.md)), with AI-assisted adversarial review and deterministic verification suites in CI. **No independent third-party security audit has been performed**, and automated tests run on the JVM, Robolectric and Rust host rather than on physical StrongBox/TEE hardware. Start with small amounts.
+> **Audit status.** The project has been reviewed internally ([`docs/SECURITY-REPORT.md`](docs/SECURITY-REPORT.md), [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md)), with AI-assisted adversarial review and deterministic verification suites in CI. **No independent third-party security audit has been performed**, and automated tests run on the JVM, Robolectric and Rust host rather than on physical StrongBox/TEE hardware. Start with small amounts.
 
 ## Reporting a vulnerability
 
@@ -58,7 +58,7 @@ Releases are signed offline with an RSA-4096 key (APK Signature Scheme v3). The 
 | Updates | Hash verified while streaming into the installer session, pinned certificate, anti-downgrade, single-signer requirement. |
 | Supply chain | Pinned dependency versions with SHA-256 verification metadata, pinned GitHub Actions, Gitleaks scan in CI, CycloneDX SBOM including Rust crates. |
 
-The full table is in the [threat model](docs/threat-model.md). A detailed Portuguese write-up of each control is in [`docs/security-design.pt-BR.md`](docs/security-design.pt-BR.md).
+The full table is in the [threat model](docs/threat-model.md). A detailed write-up of each control is in [`docs/security-design.md`](docs/security-design.md).
 
 ## Optional encrypted cloud backup (5.XV)
 

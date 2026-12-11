@@ -1,32 +1,32 @@
-# ADR 0018 — Transaction Security Analyzer: allowlist fechada para as Fases D/E/F
+# ADR 0018 — Transaction Security Analyzer: closed allowlist for Phases D/E/F
 
-Status: aceito (2026-11-19). Complementa ADR 0006 (parser/allowlist) e ADR 0010 (máquina de estados).
+Status: accepted (2026-11-19). Complements ADR 0006 (parser/allowlist) and ADR 0010 (state machine).
 
-## Contexto
-A spec proíbe assinatura às cegas: o usuário aprova exatamente o que os bytes dizem. As Fases D (SOL), E (SPL/Token-2022) e F (stake nativo) precisam de instruções novas.
+## Context
+The spec forbids blind signing: the user approves exactly what the bytes say. Phases D (SOL), E (SPL/Token-2022) and F (native staking) need new instructions.
 
-## Decisão
-1. O analisador (`core/solana/analyzer`) decodifica **somente** mensagens legacy (v0/v1 recusadas: E-19) e só aceita esta lista fechada:
-   System Transfer(2), CreateAccountWithSeed(3 — dono obrigatório Stake, espaço 200, endereço re-derivado);
-   ComputeBudget SetComputeUnitLimit(2)/SetComputeUnitPrice(3) (no máximo um de cada; o app não os emite por padrão);
-   Token/Token-2022 TransferChecked(12) e CloseAccount(9); ATA CreateIdempotent(1);
+## Decision
+1. The analyzer (`core/solana/analyzer`) decodes **only** legacy messages (v0/v1 refused: E-19) and accepts only this closed list:
+   System Transfer(2), CreateAccountWithSeed(3 — owner must be Stake, space 200, address re-derived);
+   ComputeBudget SetComputeUnitLimit(2)/SetComputeUnitPrice(3) (at most one of each; the app does not emit them by default);
+   Token/Token-2022 TransferChecked(12) and CloseAccount(9); ATA CreateIdempotent(1);
    Stake Initialize(0)/Delegate(2)/Split(3)/Withdraw(4)/Deactivate(5)/Merge(7).
-2. Exatamente 1 assinador, que é o fee payer = a carteira; toda autoridade = a carteira; sem lockup nem custodiante; nenhuma conta gravável sem necessidade; sysvars em posição fixa; destinos de Initialize/Split criados na mesma transação.
-3. Com contexto (lido da rede antes da revisão): mint/decimais/programa/dono de cada conta de token, política Token-2022 (ADR/E-26), conta congelada, delegado, lista de validadores (`getVoteAccounts`).
-4. A custódia (`UnlockedWallet.signApproved`) **re-executa o analisador estático** e confere o hash da mensagem revisada antes de assinar; qualquer divergência ⇒ `NOT_APPROVED`.
-5. O texto mostrado ao usuário é gerado das operações decodificadas (`TxText`), não da intenção do app.
+2. Exactly 1 signer, which is the fee payer = the wallet; every authority = the wallet; no lockup or custodian; no account writable without need; sysvars in a fixed position; Initialize/Split destinations created in the same transaction.
+3. With context (read from the network before the review): mint/decimals/program/owner of every token account, Token-2022 policy (ADR/E-26), frozen account, delegate, validator list (`getVoteAccounts`).
+4. Custody (`UnlockedWallet.signApproved`) **re-runs the static analyzer** and checks the hash of the reviewed message before signing; any divergence ⇒ `NOT_APPROVED`.
+5. The text shown to the user is generated from the decoded operations (`TxText`), not from the app's intent.
 
-## Consequências
-Qualquer instrução fora da lista ⇒ bloqueio (não aviso). Oracle: `tools/oracle/generate_tx_fixtures.py` gera as mensagens com solders e as **executa** no LiteSVM (10 positivas, 24 negativas) — `fixtures/vectors/tx-oracle.json`.
+## Consequences
+Any instruction outside the list ⇒ block (not a warning). Oracle: `tools/oracle/generate_tx_fixtures.py` builds the messages with solders and **executes** them in LiteSVM (10 positive, 24 negative) — `fixtures/vectors/tx-oracle.json`.
 
-## Fase E (tokens) — regras de app
-- Lista de tokens só de dados on-chain (`getTokenAccountsByOwner` nos dois programas + `getMultipleAccounts` das mints); nome/símbolo de Metaplex (legacy) ou TokenMetadata dentro da própria mint (Token-2022, ponteiro = a mint), sempre rotulados "não verificado"; avatar monocromático local (nenhuma imagem remota).
-- Envio: origem e mint relidas da rede no momento da revisão; destino = carteira ⇒ ATA derivada; ATA inexistente ⇒ `CreateIdempotent` na mesma tx, mostrado na revisão com o depósito; conta de token colada só se for da mesma mint; destino congelado ⇒ recusa.
-- Fechar conta: só vazia (ou wSOL), não congelada, sem outra autoridade de fechamento; depósito volta à carteira.
+## Phase E (tokens) — app rules
+- The token list comes only from on-chain data (`getTokenAccountsByOwner` on both programs + `getMultipleAccounts` for the mints); name/symbol from Metaplex (legacy) or TokenMetadata inside the mint itself (Token-2022, pointer = the mint), always labeled "unverified"; a local monochrome avatar (no remote images).
+- Sending: source and mint are re-read from the network at review time; destination = a wallet ⇒ derived ATA; missing ATA ⇒ `CreateIdempotent` in the same tx, shown in the review with the deposit; a pasted token account is accepted only if it belongs to the same mint; frozen destination ⇒ refused.
+- Closing an account: only when empty (or wSOL), not frozen, with no other close authority; the deposit returns to the wallet.
 
-## Fase F (stake nativo) — regras de app
-- Nunca stake líquido. Contas `createWithSeed(carteira, "stake:N", Stake)` (1 assinador; descobertas sem `getProgramAccounts`, que é tentado só como complemento).
-- Criar = CreateAccountWithSeed(valor + reserva de aluguel do RPC para 200 bytes) + Initialize(staker = withdrawer = carteira, sem lockup) + Delegate. Valor ≥ `getStakeMinimumDelegation`.
-- Validadores só de `getVoteAccounts` (comissão, stake ativo, inadimplência); sem APY inventado; inadimplente/comissão alta ⇒ aviso; validador fora da lista ⇒ bloqueio (analisador com contexto relido no momento da revisão).
-- Desativar (ativo/ativando), sacar tudo (inativo/não delegado), dividir (nova conta com reserva pré-paga; mínimo nos dois lados), unir (mesmo estado e validador; a simulação é o árbitro final). Contas com outra autoridade, lockup ou custodiante: só leitura (nunca trocamos autoridades — T-24).
-- Ciclo de vida por época (ativando/ativo/desativando/inativo) é estimativa sem StakeHistory e é rotulado assim; recompensa da última época por `getInflationReward`.
+## Phase F (native staking) — app rules
+- Never liquid staking. Accounts are `createWithSeed(wallet, "stake:N", Stake)` (1 signer; discovered without `getProgramAccounts`, which is tried only as a complement).
+- Create = CreateAccountWithSeed(amount + rent reserve from the RPC for 200 bytes) + Initialize(staker = withdrawer = wallet, no lockup) + Delegate. Amount ≥ `getStakeMinimumDelegation`.
+- Validators only from `getVoteAccounts` (commission, active stake, delinquency); no invented APY; delinquent/high commission ⇒ warning; validator not in the list ⇒ block (analyzer with context re-read at review time).
+- Deactivate (active/activating), withdraw everything (inactive/undelegated), split (new account with prepaid reserve; minimum on both sides), merge (same state and validator; simulation is the final arbiter). Accounts with another authority, a lockup or a custodian: read-only (we never change authorities — T-24).
+- The per-epoch lifecycle (activating/active/deactivating/inactive) is an estimate without StakeHistory and is labeled as such; last-epoch rewards come from `getInflationReward`.

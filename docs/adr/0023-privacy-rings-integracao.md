@@ -1,85 +1,85 @@
 # ADR 0023 — Solana Privacy Rings (Helius)
 
-- **Status:** Aceito. Ativo na versão final (Mainnet, só SOL).
-- **Data:** 2026-11-22, revisado em 2026-11-26.
+- **Status:** Accepted. Active in the final release (Mainnet, SOL only).
+- **Date:** 2026-11-22, revised on 2026-11-26.
 
-## Contexto
+## Context
 
-A Lock Wallet é uma carteira Android de autocustódia, sem backend próprio, com custódia local cifrada e um analisador
-de transações com allowlist fechada: nada é assinado só porque veio de um SDK.
+Lock Wallet is a self-custody Android wallet with no backend of its own, encrypted local custody and a transaction
+analyzer with a closed allowlist: nothing is signed just because it came from an SDK.
 
-O Default Ring da Solana Privacy Rings (Helius) é um anel confidencial permissionless. Numa transferência privada, o
-ativo e a quantidade são cifrados; os endereços de origem e destino continuam públicos. Depósitos (do saldo público
-para o confidencial) e retiradas (de volta ao público) revelam endereço, ativo e valor. **É confidencialidade de
-valor, não anonimato.** Custom Rings anônimos não fazem parte da integração.
+The Solana Privacy Rings (Helius) Default Ring is a permissionless confidential ring. In a private transfer, the
+asset and the amount are encrypted; the source and destination addresses remain public. Deposits (from the public balance
+into the confidential one) and withdrawals (back to public) reveal the address, asset and amount. **This is amount
+confidentiality, not anonymity.** Anonymous Custom Rings are not part of the integration.
 
-## Decisão
+## Decision
 
-### Escopo
+### Scope
 
-- Só Mainnet e só SOL. SPL e Token-2022 ficam fora.
-- Operações: depósito, transferência confidencial entre Shielded Addresses e retirada pública (inclusive de volta
-  para a própria carteira).
-- Endpoint Helius **dedicado**, configurado pelo usuário na aba **Privado**: HTTPS, host `helius-rpc.com` (ou
-  subdomínio), `api-key` não vazia e genesis hash da Mainnet conferido no próprio endpoint antes de salvar. O tráfego
-  `/v1/spr` (indexador e provador) nunca usa o RPC comum nem o secundário, e o RPC comum nunca é promovido a endpoint
-  de privacidade. Sem endpoint, a operação é recusada antes de pedir o PIN. Salvar ou remover o endpoint encerra a
-  sessão confidencial.
-- A URL fica nas preferências locais (sem backup do Android). A interface mostra só o host, nunca a chave; o campo de
-  edição é mascarado.
+- Mainnet only and SOL only. SPL and Token-2022 are out of scope.
+- Operations: deposit, confidential transfer between Shielded Addresses and public withdrawal (including back
+  to the wallet itself).
+- A **dedicated** Helius endpoint, configured by the user in the **Private** tab: HTTPS, host `helius-rpc.com` (or a
+  subdomain), a non-empty `api-key`, and the Mainnet genesis hash checked on the endpoint itself before saving. The
+  `/v1/spr` traffic (indexer and prover) never uses the regular or the secondary RPC, and the regular RPC is never promoted to a
+  privacy endpoint. Without an endpoint, the operation is refused before the PIN is requested. Saving or removing the endpoint closes the
+  confidential session.
+- The URL is stored in local preferences (excluded from Android backup). The interface shows only the host, never the key; the
+  edit field is masked.
 
-### Ponte nativa e custódia
+### Native bridge and custody
 
-- O crate `native/privacy-ring` fixa o SDK Rust no commit
+- The `native/privacy-ring` crate pins the Rust SDK at commit
   `helius-labs/privacy-rings@42de575202f07adf6cfe9194ae9227445797bd8e` (toolchain 1.98.1, `Cargo.lock`, build
-  `--locked`) e é empacotado como JNI para `arm64-v8a` e `x86_64`.
-- A custódia local assina a mensagem de derivação `TSPP/derive/v1` só depois de validar a carteira e exigir o PIN.
-  Só essa assinatura determinística cruza a fronteira JNI, nunca a semente ou a chave privada. O lado Rust confere a
-  assinatura contra a chave pública, deriva as chaves de visualização e de nullifier e as mantém só em memória
-  enquanto a sessão está aberta. Sair da tela, bloquear o app ou cancelar fecha o handle nativo, descarta operações
-  preparadas e zera os buffers.
-- A ponte usa `UtxoScan`, `LocalShieldedKeys`, `ConfidentialTransaction` e `Submission::finish_unsigned_sync`. O
-  SDK não assina nem transmite. As chaves de visualização não são enviadas a nenhum serviço.
-- Provas: provador remoto Helius com `SignedTeePolicy::for_network(Mainnet)`; política ausente, expirada ou inválida
-  bloqueia.
+  `--locked`) and is packaged as JNI for `arm64-v8a` and `x86_64`.
+- Local custody signs the `TSPP/derive/v1` derivation message only after validating the wallet and requiring the PIN.
+  Only that deterministic signature crosses the JNI boundary, never the seed or the private key. The Rust side checks the
+  signature against the public key, derives the viewing and nullifier keys and keeps them only in memory
+  while the session is open. Leaving the screen, locking the app or cancelling closes the native handle, discards prepared
+  operations and zeroes the buffers.
+- The bridge uses `UtxoScan`, `LocalShieldedKeys`, `ConfidentialTransaction` and `Submission::finish_unsigned_sync`. The
+  SDK neither signs nor broadcasts. The viewing keys are never sent to any service.
+- Proofs: Helius remote prover with `SignedTeePolicy::for_network(Mainnet)`; a missing, expired or invalid policy
+  blocks.
 
-### Revisão, assinatura e envio
+### Review, signing and sending
 
-- O resultado preparado pela ponte precisa corresponder ao pedido: mesma operação, mesmo valor e, quando houver,
-  mesmo destino público. Na transferência, o destino digitado é obrigatório. Qualquer diferença descarta a mensagem.
-- A mensagem Solana V1 tem caminho próprio (não é convertida em Legacy), com limite de 4.096 bytes. A taxa exibida e
-  limitada é calculada a partir dos bytes da mensagem (custo base + prioridade declarada), nunca só pela resposta do
-  RPC.
-- O `TxCoordinator` confere Mainnet, blockhash, taxa e simulação antes da autorização. A simulação precisa devolver o
-  saldo da carteira depois da operação: se a queda passar de (valor do depósito, ou zero) + taxa + 0,01 SOL de margem
-  de aluguel, a operação é recusada; sem o saldo simulado, também.
-- A assinatura final acontece em `:custody:local`, com PIN próprio e validação nativa de bytes, hash, operação e uso
-  único. O registro assinado é gravado antes do broadcast; os mesmos bytes são enviados aos endpoints configurados.
-- As proteções de envio valem aqui: transferências confidenciais e retiradas para terceiros contam no limite diário e
-  respeitam “Somente contatos”.
-- O journal guarda só dados públicos e operacionais (assinatura, estado, taxa, blockhash); valor, ativo e mint ficam
-  nulos. O saldo confidencial é consultado de novo no indexador e decifrado localmente; não é gravado.
+- The result prepared by the bridge must match the request: same operation, same amount and, when applicable,
+  the same public destination. For transfers, the typed destination is mandatory. Any difference discards the message.
+- The Solana V1 message has its own path (it is not converted to Legacy), with a 4,096-byte limit. The displayed and
+  capped fee is computed from the message bytes (base cost + declared priority), never from the RPC response
+  alone.
+- `TxCoordinator` checks Mainnet, blockhash, fee and simulation before authorization. The simulation must return the
+  wallet balance after the operation: if the drop exceeds (deposit amount, or zero) + fee + a 0.01 SOL rent
+  margin, the operation is refused; it is also refused if the simulated balance is missing.
+- The final signature happens in `:custody:local`, with its own PIN prompt and native validation of the bytes, hash, operation and single
+  use. The signed record is written before broadcast; the same bytes are sent to the configured endpoints.
+- Send protections apply here: confidential transfers and withdrawals to third parties count toward the daily limit and
+  respect “Contacts only”.
+- The journal stores only public and operational data (signature, state, fee, blockhash); amount, asset and mint are
+  null. The confidential balance is queried again from the indexer and decrypted locally; it is never stored.
 
 ### Interface
 
-- Aba própria **Privado** na barra inferior: estado do recurso, o que fica visível em cada operação, configuração
-  do endpoint e acesso às operações.
-- Os formulários de envio comuns indicam que a transferência é pública. A revisão diferencia depósito, transferência
-  confidencial e retirada pública, sem usar “anônimo” ou “totalmente privado”.
+- A dedicated **Private** tab in the bottom bar: feature state, what is visible in each operation, endpoint
+  configuration and access to the operations.
+- The regular send forms state that the transfer is public. The review distinguishes deposit, confidential
+  transfer and public withdrawal, without using “anonymous” or “fully private”.
 
-## Falhas
+## Failures
 
-Erros de RPC, indexador, prova/TEE, simulação, blockhash ou custódia bloqueiam a assinatura. Não há fallback para
-envio público nem saldo presumido como zero.
+RPC, indexer, proof/TEE, simulation, blockhash or custody errors block signing. There is no fallback to a
+public send and no balance presumed to be zero.
 
-## Riscos residuais
+## Residual risks
 
-- O endpoint Helius vê os endereços envolvidos, os horários e o IP do aparelho.
-- O provador remoto depende da política TEE da Helius.
-- Endpoint e servidor secundário em conluio podem mentir na simulação.
-- Sem auditoria externa e sem teste com fundos reais em aparelho físico neste ambiente.
+- The Helius endpoint sees the addresses involved, the timing and the device's IP address.
+- The remote prover depends on Helius's TEE policy.
+- A colluding endpoint and secondary server can lie in the simulation.
+- No external audit and no test with real funds on a physical device in this environment.
 
-## Testes
+## Tests
 
-`cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib`; `CoordinatorTest` (taxa V1, variação de
-saldo, saldo simulado ausente); testes de fluxo e de interface da aba Privado.
+`cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib`; `CoordinatorTest` (V1 fee, balance
+change, missing simulated balance); flow and interface tests for the Private tab.

@@ -1,15 +1,15 @@
-# Plano de escopo decidido
+# Agreed scope plan
 
-**Decisão:** você recebe **uma entrega única** com a carteira completa. Por dentro, eu construo em etapas, e uma etapa só começa quando a anterior passa em todos os testes. A **mainnet fica desligada** em todos os builds até uma auditoria externa. Essa é a única regra da especificação que não muda.
+**Decision:** the wallet ships as **a single delivery** with the complete feature set. Internally it is built in stages, and a stage only starts once the previous one passes every test. **Mainnet stays disabled** in every build until an external audit. This is the only rule in the specification that does not change.
 
-| Ordem | O que entra | Condição para seguir |
+| Order | What it includes | Condition to proceed |
 |---|---|---|
-| A ✅ | Módulos, manifest seguro, ADRs, threat model, vetores BIP-39/SLIP-0010, contrato LWRP, máquina de estados | Feito: 43 testes verdes, os 3 endereços batem |
-| B | Cofre local (envelope, PIN de 6 dígitos, biometria forte, Keystore/StrongBox), bloqueio de 1 h após 5 erros, LWRP cifrado | Testes de cripto, adulteração e falha |
-| C | Criar carteira (12 ou 24 palavras, quiz) e restaurar (frase, LWRP, chave privada, JSON), Central de Segurança, várias carteiras | Restauração reproduz o mesmo endereço |
-| D | Devnet SOL: saldo, receber (QR), enviar, histórico, taxas, Network Manager | Testes de rent, taxa, Unknown e expiração |
-| E | Tokens SPL (Token-2022 bloqueado), ATA idempotente, ocultar token/token não verificado | Testes de mint/conta |
-| F | Staking nativo completo (criar, delegar, desativar, sacar, split/merge), nunca líquido | Testes no Devnet |
-| I | SBOM, endurecimento e preparação para auditoria | Achados corrigidos |
+| A ✅ | Modules, secure manifest, ADRs, threat model, BIP-39/SLIP-0010 vectors, LWRP contract, state machine | Done: 43 green tests, the 3 addresses match |
+| B | Local vault (envelope, 6-digit PIN, strong biometrics, Keystore/StrongBox), 1 h lockout after 5 failures, encrypted LWRP | Crypto, tampering and failure tests |
+| C | Create a wallet (12 or 24 words, quiz) and restore (phrase, LWRP, private key, JSON), Security Center, multiple wallets | Restoring reproduces the same address |
+| D | Devnet SOL: balance, receive (QR), send, history, fees, Network Manager | Rent, fee, Unknown and expiry tests |
+| E | SPL tokens (Token-2022 blocked), idempotent ATA, hide token/unverified token | Mint/account tests |
+| F | Complete native staking (create, delegate, deactivate, withdraw, split/merge), never liquid | Devnet tests |
+| I | SBOM, hardening and audit preparation | Findings fixed |
 
-Fica de fora: trading, DEX, compra com cartão, anúncios, rede social. O LOCK AIRGAP fica para depois da etapa I.
+Out of scope: trading, DEX, card purchases, ads, social features. LOCK AIRGAP is deferred until after stage I.

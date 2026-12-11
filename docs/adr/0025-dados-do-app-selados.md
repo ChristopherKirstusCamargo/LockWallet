@@ -1,38 +1,38 @@
-# ADR 0025 — Dados do aplicativo selados (proteções de envio e histórico de destinatários)
+# ADR 0025 — Sealed application data (send protections and recipient history)
 
-- Estado: aceito (5.11.0)
-- Contexto: as proteções de envio (`sp.book`, `sp.allow`, `sp.limit`, `sp.confirmNew`, `sp.pending`, `sp.spent`,
-  `sp.unanchored`) e o histórico de destinatários ficavam em `SharedPreferences` em texto claro e sem autenticação
-  (o diário e a política do Envio Relâmpago já são autenticados por HMAC do Keystore).
+- Status: accepted (5.11.0)
+- Context: the send protections (`sp.book`, `sp.allow`, `sp.limit`, `sp.confirmNew`, `sp.pending`, `sp.spent`,
+  `sp.unanchored`) and the recipient history lived in `SharedPreferences` in plaintext and without authentication
+  (the journal and the Quick Send policy are already authenticated with a Keystore HMAC).
 
-## Decisão
-- Chave AES-256-GCM **não exportável** no Android Keystore (`lw.appdata.v1`), sem exigir autenticação do usuário (os
-  registros são lidos em segundo plano numa sessão aberta; um prompt por leitura inviabilizaria o app).
-- Formato do valor: `lwkv2:` + base64url(`01` ‖ iv(12) ‖ ciphertext ‖ tag). AAD = `LockWallet/AppData/v1\0` + nome do
-  registro, então um valor selado não pode ser movido para outra chave. Codificação canônica única; qualquer desvio é
-  erro.
-- Migração: **uma única** gravação (`commit`) das preferências sela todos os valores em texto claro e move o histórico de
-  destinatários (`recipients` → `recipients.s`). Só depois é criada uma chave-marcador no Keystore. Morte entre os dois
-  passos converge no próximo início.
-- Marcador no Keystore, não no arquivo: depois da migração, qualquer valor em texto claro é tratado como **dano**
-  (fecha o caminho de “apagar o sinalizador e reinserir texto claro”). Valores adulterados, movidos, com chave perdida
-  ou ilegíveis leem como dano e as proteções **falham fechado** (limite de 1 lamport, modo somente contatos ligado,
-  confirmação de endereço novo ligada, histórico vazio ⇒ todo destino é novo).
-- Se selar for impossível depois da migração, grava-se um valor ilegível (`lwkv2:!`) em vez de texto claro. Antes da
-  migração mantém-se o comportamento da 5.10.0 e a migração é repetida no início seguinte.
+## Decision
+- A **non-exportable** AES-256-GCM key in the Android Keystore (`lw.appdata.v1`), without requiring user authentication (the
+  records are read in the background during an open session; a prompt per read would make the app unusable).
+- Value format: `lwkv2:` + base64url(`01` ‖ iv(12) ‖ ciphertext ‖ tag). AAD = `LockWallet/AppData/v1\0` + the record
+  name, so a sealed value cannot be moved to another key. A single canonical encoding; any deviation is an
+  error.
+- Migration: **a single** preferences write (`commit`) seals every plaintext value and moves the recipient
+  history (`recipients` → `recipients.s`). Only then is a marker key created in the Keystore. Process death between the two
+  steps converges on the next start.
+- The marker lives in the Keystore, not in the file: after migration, any plaintext value is treated as **damage**
+  (closing the “delete the flag and re-insert plaintext” path). Tampered, moved, key-lost
+  or unreadable values read as damage, and the protections **fail closed** (1-lamport limit, contacts-only mode on,
+  new-address confirmation on, empty history ⇒ every destination is new).
+- If sealing is impossible after migration, an unreadable value (`lwkv2:!`) is written instead of plaintext. Before
+  migration, the 5.10.0 behavior is kept and the migration is retried on the next start.
 
-## Limites (declarados)
-- Quem tem root e escreve nas preferências ainda pode **remover** uma chave (que volta ao padrão, por exemplo modo somente
-  contatos desligado) ou restaurar um arquivo selado antigo; o ganho é confidencialidade e
-  detecção de forja/edição parcial, não um contador monotônico de hardware.
-- Depois da migração, blocos antigos em texto claro podem permanecer na memória flash até serem sobrescritos pelo
-  sistema de arquivos (a regravação do XML não garante apagamento físico); o mesmo vale para a cópia `.lwle.prev`, que
-  é sobrescrita com zeros antes de ser removida, mas está sujeita ao nivelamento de desgaste da flash. Ela contém apenas
-  texto cifrado.
-- Preferências de interface (tema, idioma, carteira selecionada, itens ocultos) continuam em texto claro: não são
-  segredo e não alteram o que é assinado.
+## Limits (stated)
+- Someone with root who writes to the preferences can still **remove** a key (which falls back to its default, e.g. contacts-only
+  mode off) or restore an old sealed file; the gain is confidentiality and
+  detection of forgery/partial edits, not a hardware monotonic counter.
+- After migration, old plaintext blocks may remain in flash memory until the file system overwrites them
+  (rewriting the XML does not guarantee physical erasure); the same applies to the `.lwle.prev` copy, which
+  is overwritten with zeros before removal but is subject to flash wear leveling. It contains only
+  ciphertext.
+- Interface preferences (theme, language, selected wallet, hidden items) remain in plaintext: they are not
+  secret and do not change what is signed.
 
-## Verificação
-`SealedRecordsTest` (ida e volta, IV novo, vínculo ao nome, qualquer caractere alterado, entrada malformada) e
-`SealedPrefsTest` (migração a partir de texto claro da 5.10.0, reinício, texto claro após a migração, byte invertido, chave
-perdida, falha do Keystore antes/depois da migração, morte entre commit e marcador).
+## Verification
+`SealedRecordsTest` (round trip, fresh IV, binding to the name, any altered character, malformed input) and
+`SealedPrefsTest` (migration from 5.10.0 plaintext, restart, plaintext after migration, flipped byte, lost
+key, Keystore failure before/after migration, death between commit and marker).
