@@ -17,7 +17,14 @@ val allowedProjectDeps = mapOf(
     ":custody:local" to setOf(":core:crypto", ":core:solana"),
     ":data:rpc" to setOf(":core:solana"),
     ":data:price" to emptySet(), // public market price only (ADR 0016)
-    ":app" to setOf(":custody:local", ":data:rpc", ":data:price", ":core:solana"),
+    // Optional cloud backup transport (ADR 0026): opaque LWRP v2 bytes only, no project dependencies at all.
+    ":data:backup" to emptySet(),
+    ":app" to setOf(":custody:local", ":data:rpc", ":data:price", ":data:backup", ":core:solana"),
+)
+// Pairs that must never exist in ANY configuration (production or test), so a test fixture cannot quietly give the
+// cloud transport access to secret-handling code. :app -> :core:crypto stays forbidden in production via the matrix.
+val neverProjectDeps = mapOf(
+    ":data:backup" to setOf(":custody:local", ":core:crypto", ":core:solana", ":data:rpc", ":data:price", ":app"),
 )
 val productionConfigs = setOf("api", "implementation", "compileOnly", "runtimeOnly")
 
@@ -29,6 +36,11 @@ val verifyModuleBoundaries by tasks.registering {
             .flatMap { c -> c.dependencies.withType(ProjectDependency::class.java).map { it.path } }
             .toSet()
     }
+    val declaredAll: Map<String, Set<String>> = subprojects.filter { it.buildFile.exists() }.associate { p ->
+        p.path to p.configurations
+            .flatMap { c -> c.dependencies.withType(ProjectDependency::class.java).map { it.path } }
+            .toSet()
+    }
     doLast {
         val problems = mutableListOf<String>()
         declared.forEach { (module, deps) ->
@@ -36,6 +48,10 @@ val verifyModuleBoundaries by tasks.registering {
             if (allowed == null) problems += "$module is not in the approved module list (spec §5)"
             else (deps - allowed).forEach { problems += "$module -> $it is not allowed (spec §5)" }
         }
+        neverProjectDeps.forEach { (module, banned) ->
+            (declaredAll[module].orEmpty() intersect banned).forEach { problems += "$module -> $it is never allowed, in any configuration (ADR 0026)" }
+        }
+        if (":core:crypto" in declared[":app"].orEmpty()) problems += ":app -> :core:crypto is never allowed (spec §5)"
         if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))
         logger.lifecycle("Module boundaries OK: $declared")
     }
@@ -65,6 +81,12 @@ val forbiddenRules = mapOf(
     "custody/local" to everywhere,
     "data/rpc" to everywhere + noFloat,
     "data/price" to everywhere + noFloat + pureCore.filter { it.id == "ANDROID" },
+    // Network is allowed (Phase 3 HTTPS adapters); Android, logging and secret-handling packages are not.
+    "data/backup" to everywhere + noFloat + pureCore.filter { it.id == "ANDROID" } + listOf(
+        Rule("SECRETS", Regex("""^\s*import\s+com\.lockwallet\.(custody|core)\."""), "cloud transport never sees custody or crypto (ADR 0026)"),
+        Rule("WEBVIEW", Regex("""\bWebView\b"""), "no embedded WebView sign-in (ADR 0026)"),
+        Rule("CLEARTEXT", Regex(""""http:"""), "HTTPS only (ADR 0026)"),
+    ),
     "app" to everywhere,
 )
 
@@ -124,7 +146,7 @@ tasks.register("verificationCampaign") {
     description = "Runs the deterministic security verification campaign across all modules and emits raw JSON + JUnit reports."
     dependsOn(
         verifyModuleBoundaries, verifyForbiddenApis,
-        ":core:crypto:test", ":core:solana:test", ":data:rpc:test", ":data:price:test",
+        ":core:crypto:test", ":core:solana:test", ":data:rpc:test", ":data:price:test", ":data:backup:test",
         ":custody:local:testDebugUnitTest", ":app:testDebugUnitTest",
     )
 }
@@ -134,7 +156,7 @@ tasks.register("ciCheck") {
     description = "Everything CI must pass (Phases A–C)."
     dependsOn(
         verifyModuleBoundaries, verifyForbiddenApis,
-        ":core:crypto:test", ":core:solana:test", ":data:rpc:test", ":data:price:test",
+        ":core:crypto:test", ":core:solana:test", ":data:rpc:test", ":data:price:test", ":data:backup:test",
         ":custody:local:testDebugUnitTest", ":app:testDebugUnitTest",
         ":app:assembleDebug", verifyReleaseApk, ":app:lintRelease",
     )
