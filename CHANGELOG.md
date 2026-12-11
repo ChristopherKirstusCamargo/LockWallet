@@ -2,6 +2,13 @@
 
 All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD format. The app keeps its clean-interface rule (no version numbers on the main screens) and uses a SemVer `versionName` plus a monotonic `versionCode` in the Android manifest for safe *in-place* updates.
 
+## [5.XVII] - 2026-12-11 - full 10-language localization and cloud onboarding fix (versionCode 38)
+
+- **10-language localization overhaul:** all in-app text is now drawn from the 10 supported languages (Portuguese, English, Spanish, Russian, Chinese, Japanese, Hindi, Bengali, Urdu and Arabic). 473 hardcoded UI strings across onboarding, the lock screen, sending, review, tokens, staking, the private tab, send protections, contacts, Lightning and trusted-address policies, profile photo and in-app update errors were moved into 464 new keys translated in all 10 languages, leaving no hardcoded Portuguese UI string outside `tr(...)`. Arabic number agreement is handled for PIN lengths, word counts and limits, and scheduled send-protection changes and lamport counts now use the selected language's formats. 26 catalogue and formatting issues were fixed across the 10 languages, including mixed-script words in Bengali, Hindi and Urdu, Portuguese leaks in Spanish, the token/tokens label, the "Recovery Package" naming, RPC fallback wording and Help copy. A new automated `LocalizationAuditTest` guards against mixed scripts, Portuguese leaks, hardcoded Portuguese outside `tr(...)` and placeholder mismatches.
+- **Google Drive and unified cloud onboarding:** fixed the cloud onboarding screen that could stay on "Searching for backup" indefinitely after signing in. The onboarding draft's `cloudCreate`, `material` and `account` values are now observable Compose state, so the screen updates as soon as the backup search finishes. If listing backups fails after the account is connected, the screen now shows the error with a Back action instead of the spinner, and unexpected errors during authorization end in a clear failure state instead of leaving the flow waiting. Covered by the new `CloudOnboardingStateTest`.
+- **GitHub sign-in:** the GitHub Device Flow was verified live against the configured OAuth App Client ID, which is compiled into this build together with the Google Client ID.
+- **Validation:** the full `ciCheck` suite passed with 6,155 tests (0 failures, 0 errors, 0 skipped), together with the module-boundary, forbidden-API and release APK manifest checks.
+
 ## [5.XVI] — 2026-12-11 — sign in with Google or GitHub from the first screen (versionCode 37)
 
 > **Official release:** APK SHA-256 `aec8bcdd5dbc21b2cfc1b323f8839b03d2e2e5dd1ce6efdc37c8016e38332812` · certificate `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` · 23,967,290 bytes.
