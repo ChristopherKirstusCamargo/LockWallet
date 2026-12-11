@@ -103,16 +103,15 @@ class Prefs(context: Context, private val records: SealedRecords? = null) {
         set(v) { require(v in IDLE_LOCK_OPTIONS); sp.edit().putInt("idleLock", v).apply() }
 
     /** Large amounts (≥ 1 million) in compact notation ("R$ 1,25 bi"); off ⇒ always the full value. */
-    /** Fee choice for traditional transactions; a damaged value falls back to the default (Standard, no ceiling). */
+    /**
+     * Fee choice for traditional transactions. LW2-05: a damaged value fails safe and never silently opens a ceiling:
+     * an unreadable tier becomes Minimum (never spends more than chosen) and a damaged ceiling becomes the tightest one.
+     */
     var feePreference: com.lockwallet.data.rpc.FeePreference
-        get() {
-            val tier = com.lockwallet.data.rpc.FeeTier.entries.firstOrNull { it.name == sp.getString("feeTier", null) }
-                ?: com.lockwallet.data.rpc.FeeTier.STANDARD
-            val cap = sp.getLong("feeCap", 0L).takeIf {
-                it in com.lockwallet.data.rpc.FeePreference.MIN_TOTAL_LAMPORTS..com.lockwallet.data.rpc.FeePreference.MAX_TOTAL_LAMPORTS
-            }
-            return com.lockwallet.data.rpc.FeePreference(tier, cap)
-        }
+        get() = decodeFeePreference(
+            runCatching { sp.getString("feeTier", null) }.getOrElse { DAMAGED },
+            runCatching { sp.getLong("feeCap", 0L) }.getOrElse { -1L },
+        )
         set(v) { sp.edit().putString("feeTier", v.tier.name).putLong("feeCap", v.maxTotalLamports ?: 0L).apply() }
     var compactAmounts: Boolean
         get() = sp.getBoolean("compactAmounts", true)
@@ -207,4 +206,21 @@ internal fun isHeliusSprUrl(url: String): Boolean {
     val host = u.host?.lowercase() ?: return false
     if (host != "helius-rpc.com" && !host.endsWith(".helius-rpc.com")) return false
     return u.rawQuery?.split('&')?.any { it.startsWith("api-key=") && it.length > "api-key=".length } == true
+}
+
+private const val DAMAGED = "\u0000damaged"
+
+/** LW2-05: pure decoding of the stored fee preference (absent ⇒ default; present but damaged ⇒ fail safe). */
+internal fun decodeFeePreference(tierName: String?, capRaw: Long): com.lockwallet.data.rpc.FeePreference {
+    val tier = when (tierName) {
+        null -> com.lockwallet.data.rpc.FeeTier.STANDARD
+        else -> com.lockwallet.data.rpc.FeeTier.entries.firstOrNull { it.name == tierName } ?: com.lockwallet.data.rpc.FeeTier.MINIMUM
+    }
+    val range = com.lockwallet.data.rpc.FeePreference.MIN_TOTAL_LAMPORTS..com.lockwallet.data.rpc.FeePreference.MAX_TOTAL_LAMPORTS
+    val cap = when {
+        capRaw == 0L -> null
+        capRaw in range -> capRaw
+        else -> com.lockwallet.data.rpc.FeePreference.MIN_TOTAL_LAMPORTS
+    }
+    return com.lockwallet.data.rpc.FeePreference(tier, cap)
 }

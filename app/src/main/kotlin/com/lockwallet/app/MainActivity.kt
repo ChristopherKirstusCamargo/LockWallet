@@ -80,6 +80,12 @@ open class MainActivity : FragmentActivity() {
         // the wallet's views; other accessibility services see nothing and cannot inject taps.
         if (android.os.Build.VERSION.SDK_INT >= 34) window.decorView.setAccessibilityDataSensitive(android.view.View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         installLaunchSplash(coldStart = savedInstanceState == null)
+        // LW-03 / LW-P2: on every API level (31+), phrase and secret screens are hidden from accessibility services
+        // that are not part of the system image. A self-declared "accessibility tool" flag is not trusted.
+        lifecycleScope.launch {
+            androidx.compose.runtime.snapshotFlow { if (::controller.isInitialized) controller.screen else null }
+                .collect { s -> applyAccessibilityShield(s != null && phraseOrSecretScreen(s)) }
+        }
 
         val provider = LocalCustody.create(this)
         // Local data of features that are no longer part of the app is removed, never read.
@@ -193,6 +199,15 @@ open class MainActivity : FragmentActivity() {
                 },
             )
             App(controller, platform)
+        }
+    }
+
+    private fun applyAccessibilityShield(sensitive: Boolean) {
+        val shield = sensitive && untrustedAccessibilityServiceActive(this)
+        window.decorView.importantForAccessibility = if (shield) {
+            android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
     }
 
@@ -400,11 +415,19 @@ private fun MainActivity.readProfilePhotoBounded(uri: Uri): BoundedPhotoRead = t
  * Secret paste (recovery phrase / private key): read the clipboard once, then wipe it so other apps and the keyboard's
  * clipboard history cannot read the secret again.
  */
-/** Screens where a tap authorizes, signs or reveals: touches through partial overlays are refused there. */
+/**
+ * Screens where a tap authorizes, signs, reveals or types a secret: touches through partial overlays are refused there.
+ * LW-11: phrase display, quiz, restore input, PIN creation, send, new stake and contacts are covered too.
+ */
 internal fun sensitiveScreen(s: Screen): Boolean =
     s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy ||
         s == Screen.LightningSend || (s is Screen.Settings && s.section == SettingsSection.LIGHTNING) ||
-        s is Screen.Reveal || s is Screen.Export
+        s is Screen.Reveal || s is Screen.Export || phraseOrSecretScreen(s) ||
+        s == Screen.PinCreate || s is Screen.Send || s == Screen.StakeNew || s == Screen.Contacts
+
+/** Screens that show or accept a recovery phrase or private key (LW-03 accessibility shield, LW-11 overlay guard). */
+internal fun phraseOrSecretScreen(s: Screen): Boolean =
+    s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput || s is Screen.Export
 
 internal fun readAndClearClipboard(ctx: android.content.Context, max: Int): String? {
     val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return null
@@ -412,3 +435,22 @@ internal fun readAndClearClipboard(ctx: android.content.Context, max: Int): Stri
     if (t != null) runCatching { cm.clearPrimaryClip() }
     return t
 }
+
+/**
+ * LW-03 / LW-P2: true when an enabled accessibility service comes from an app outside the system image
+ * (or cannot be identified). Such a service could read the phrase field or tap on the PIN pad on Android 12/13,
+ * and on 14+ it can bypass the data-sensitive filter by declaring itself a tool.
+ */
+internal fun untrustedAccessibilityServiceActive(ctx: android.content.Context): Boolean = try {
+    val am = ctx.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    if (am == null || !am.isEnabled) false else {
+        am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .any { info -> !systemImageApp(info.resolveInfo?.serviceInfo?.applicationInfo) }
+    }
+} catch (_: Exception) {
+    true // fail towards hiding secrets
+}
+
+internal fun systemImageApp(app: android.content.pm.ApplicationInfo?): Boolean =
+    app != null && (app.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or
+        android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0

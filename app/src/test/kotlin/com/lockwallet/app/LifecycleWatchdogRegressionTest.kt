@@ -55,6 +55,34 @@ class LifecycleWatchdogRegressionTest {
         assertTrue("timed out", !busy)
     }
 
+    // ------------------------------------------------------------------ LW-02 (audit 5.XIII)
+
+    /** An external picker left open in the background no longer keeps the session (and export password) forever. */
+    @Test fun externalPickerInBackgroundLocksAfterCeiling() {
+        val c = controller()
+        restore(c)
+        assertTrue(c.unlocked)
+        c.externalPickerBgMaxMs = 150L
+        c.externalPicker = true
+        c.onPause(); c.onStop()
+        assertTrue("picker keeps the session briefly", c.unlocked)
+        val end = System.currentTimeMillis() + 5_000
+        while (c.unlocked && System.currentTimeMillis() < end) Thread.sleep(20)
+        assertFalse("watchdog must lock an abandoned picker session", c.unlocked)
+        assertTrue(c.pendingExport == null)
+    }
+
+    /** Coming back after the ceiling locks even if the watchdog never ran (process frozen in the background). */
+    @Test fun returningAfterCeilingLocksOnResume() {
+        val c = controller()
+        restore(c)
+        c.externalPickerBgMaxMs = 0L
+        c.externalPicker = true
+        c.onPause(); c.onStop()
+        c.onStart(); c.onResume()
+        assertFalse(c.unlocked)
+    }
+
     // ------------------------------------------------------------------ V-05 EXTU
 
     /** The report's regression: flag → onPause → onStop → return → the flag is dropped, so the NEXT departure

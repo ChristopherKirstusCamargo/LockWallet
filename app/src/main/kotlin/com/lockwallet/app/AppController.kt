@@ -614,7 +614,13 @@ class AppController(
      * view; otherwise the existing custody policy requires the PIN.
      */
     private fun lockForBackground() {
-        if (externalPicker) return
+        backgroundSinceMs = android.os.SystemClock.elapsedRealtime()
+        if (externalPicker) {
+            // LW-02: an external picker/installer may keep the session open only for a bounded time off-screen.
+            // If the user abandons it, the watchdog locks and wipes the pending export password.
+            armExternalPickerWatchdog()
+            return
+        }
         // onPause and onStop can both arrive for one transition; avoid repeated invalidation.
         if (locked && !busy) {
             bioAutoPrompted = false
@@ -705,8 +711,43 @@ class AppController(
         if (locked) refreshBiometric()
         foreground = true
     }
+    /** LW-12: live probe (test seam). Debug builds may run under a debugger; hooking frameworks always block signing. */
+    internal var tamperProbe: () -> Boolean = {
+        com.lockwallet.custody.local.DeviceSecurityCapabilityManager.probeRuntimeTampering(BuildConfig.DEBUG)
+    }
+    fun signingBlockedByTampering(): Boolean = runCatching { tamperProbe() }.getOrDefault(true)
+
+    /** LW-02: when the app went to the background (0 = in the foreground). */
+    @Volatile private var backgroundSinceMs = 0L
+    private var externalPickerWatchdog: kotlinx.coroutines.Job? = null
+    internal var externalPickerBgMaxMs: Long = EXTERNAL_PICKER_BG_MAX_MS
+
+    private fun armExternalPickerWatchdog() {
+        externalPickerWatchdog?.cancel()
+        val wait = externalPickerBgMaxMs
+        externalPickerWatchdog = scope.launch {
+            kotlinx.coroutines.delay(wait)
+            if (!foreground && !locked) {
+                externalPicker = false
+                lockNow()
+            }
+        }
+    }
+
+    /** LW-02: on return, a session kept open by an external screen for longer than the ceiling is locked. */
+    private fun enforceExternalPickerCeiling(now: Long = android.os.SystemClock.elapsedRealtime()) {
+        externalPickerWatchdog?.cancel(); externalPickerWatchdog = null
+        val since = backgroundSinceMs
+        backgroundSinceMs = 0L
+        if (since > 0L && !locked && now - since >= externalPickerBgMaxMs) {
+            externalPicker = false
+            lockNow()
+        }
+    }
+
     fun onResume() {
         if (locked) refreshBiometric()
+        enforceExternalPickerCeiling()
         foreground = true
         // V-05 EXTU: back from any system screen (document picker, permission dialog, OS installer)? That screen
         // is over; a flag left raised here disabled background and inactivity locking forever after a cancelled
@@ -1138,7 +1179,8 @@ class AppController(
         val bytes = try { io { s.exportLwrp(password) } } catch (e: RecoveryException) { password.fill('\u0000'); throw e }
         clearExport()
         pendingExport = bytes to password
-        val fileName = "lock-wallet-" + s.info.name.filter { it.isLetterOrDigit() }.take(20).ifEmpty { "carteira" } + ".lwrp"
+        // LW-31: neutral name; the wallet's chosen name never reaches the document provider or a cloud drive.
+        val fileName = backupFileName(java.time.LocalDate.now())
         externalPicker = true
         try {
             launchPicker(fileName)
@@ -1184,9 +1226,15 @@ class AppController(
     fun removeQuarantined(id: String) = launchOp { io { provider.removeQuarantined(id) }; refresh(); go(Screen.Home) }
 
     companion object {
+        /** LW-31: neutral suggested name for a Recovery Package (no wallet name, no address). */
+        internal fun backupFileName(date: java.time.LocalDate): String = "lock-wallet-backup-$date.lwrp"
+
         /** V-05 EXTU: how long a raised externalPicker flag is honoured while the app stays in the foreground
          *  (a real picker/installer pauses the activity; one that never does is a ROM quirk and the flag is stale). */
         internal const val EXTERNAL_PICKER_STALE_MS = 3 * 60_000L
+
+        /** LW-02: ceiling for an unlocked session left in the background behind a picker or the OS installer. */
+        internal const val EXTERNAL_PICKER_BG_MAX_MS = 2 * 60_000L
 
         /** PHRS-IDLE: hard ceiling (10 minutes) for phrase-display screens in the foreground. */
         internal const val PHRASE_MAX_IDLE_MS = 10L * 60_000L

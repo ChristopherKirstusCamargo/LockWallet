@@ -106,6 +106,18 @@ object S {
 
     val RESTORE_TITLE get() = tr("How would you like to restore?", "选择恢复方式", "कैसे पुनर्स्थापित करना चाहते हैं?", "¿Cómo deseas restaurar?", "كيف ترغب في الاستعادة؟", "Comment souhaitez-vous restaurer ?", "কীভাবে পুনরুদ্ধার করতে চান?", "Como deseja restaurar?", "Bagaimana Anda ingin memulihkan?", "آپ کیسے بحال کرنا چاہتے ہیں؟")
     val R_PHRASE get() = tr("Recovery phrase (12 to 24 words)", "恢复助记词（12 至 24 个单词）", "रिकवरी वाक्यांश (12 से 24 शब्द)", "Frase de recuperación (12 a 24 palabras)", "عبارة الاسترداد (12 إلى 24 كلمة)", "Phrase de récupération (12 à 24 mots)", "রিকভারি ফ্রেজ (১২ থেকে ২৪ শব্দ)", "Frase de recuperação (12 a 24 palavras)", "Frasa pemulihan (12 hingga 24 kata)", "ریکوری فریز (12 تا 24 الفاظ)")
+    val TAMPERING_BLOCKED get() = tr(
+        "Signing blocked: a debugger or hooking tool is active on this device. Your wallet and funds are untouched.",
+        "已阻止签名：此设备上有调试器或挂钩工具在运行。钱包和资金未受影响。",
+        "हस्ताक्षर रोका गया: इस डिवाइस पर डीबगर या हुकिंग टूल सक्रिय है। वॉलेट और धन सुरक्षित हैं।",
+        "Firma bloqueada: hay un depurador o herramienta de hooking activa. Tu cartera y fondos no se tocan.",
+        "تم حظر التوقيع: يوجد مصحح أو أداة اعتراض نشطة على الجهاز. المحفظة والأموال لم تُمس.",
+        "Signature bloquée : un débogueur ou un outil de hooking est actif. Portefeuille et fonds intacts.",
+        "স্বাক্ষর বন্ধ: এই ডিভাইসে ডিবাগার বা হুকিং টুল চালু আছে। ওয়ালেট ও তহবিল অক্ষত।",
+        "Assinatura bloqueada: há um depurador ou ferramenta de hooking ativa neste aparelho. Carteira e fundos não foram tocados.",
+        "Penandatanganan diblokir: debugger atau alat hooking aktif. Dompet dan dana tidak tersentuh.",
+        "دستخط روک دیا گیا: اس ڈیوائس پر ڈیبگر یا ہُکنگ ٹول فعال ہے۔ والیٹ اور فنڈز محفوظ ہیں۔",
+    )
     val R_LWRP get() = tr("Recovery Package (.lwrp)", "加密恢复包 (.lwrp)", "Recovery Package (.lwrp)", "Recovery Package (.lwrp)", "حزمة الاسترداد (.lwrp)", "Recovery Package (.lwrp)", "Recovery Package (.lwrp)", "Recovery Package (.lwrp)", "Recovery Package (.lwrp)", "Recovery Package (.lwrp)")
     val R_PRIVKEY get() = tr("Private key (Base58)", "私钥 (Base58)", "निजी कुंजी (Base58)", "Clave privada (Base58)", "المفتاح الخاص (Base58)", "Clé privée (Base58)", "প্রাইভেট কী (Base58)", "Chave privada (Base58)", "Kunci privat (Base58)", "نجی کلید (Base58)")
     val R_JSON get() = tr("Keypair JSON file (solana-keygen)", "Keypair JSON 文件 (solana-keygen)", "Keypair JSON फ़ाइल (solana-keygen)", "Archivo keypair JSON (solana-keygen)", "ملف keypair JSON (solana-keygen)", "Fichier JSON keypair (solana-keygen)", "Keypair JSON ফাইল (solana-keygen)", "Arquivo keypair JSON (solana-keygen)", "File JSON keypair (solana-keygen)", "Keypair JSON فائل (solana-keygen)")

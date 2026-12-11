@@ -480,6 +480,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             } else {
                 prepared.publicCounterparty ?: w.address.toBase58()
             }
+            if (c.signingBlockedByTampering()) throw UserError(S.TAMPERING_BLOCKED)
             try {
                 c.io {
                     session.signPrivacyPrepared(
@@ -849,10 +850,16 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     suspend fun refreshSendFeeBudgets(toText: String?) {
         val w = wallet() ?: return
         val to = toText?.trim()?.let { SolanaPublicKey.fromBase58OrNull(it) }
-        sendFeeBudgets = runCatching {
+        val result = runCatching {
             net { coordinator.budgetsForAll(com.lockwallet.data.rpc.TxCoordinator.SOL_TRANSFER_UNITS, listOfNotNull(w.address, to), prefs.feePreference.maxTotalLamports) }
-        }.getOrDefault(emptyMap())
+        }
+        sendFeeBudgets = result.getOrDefault(emptyMap())
+        feeQuoteUnavailable = result.isFailure || coordinator.lastFeeQuoteFailed
     }
+
+    /** LW2-01: the live priority-fee quote could not be read; Standard/Fast estimates are not live. */
+    var feeQuoteUnavailable by mutableStateOf(false)
+        private set
 
     private fun buildSol(w: WalletInfo, to: SolanaPublicKey, amountText: String, max: Boolean, destNowMs: Long? = null): Pair<TxIntent, ReviewInfo> {
         val me = w.address
@@ -1123,6 +1130,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         if (pinOnlyMode && amount > com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS) {
             throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL por transferência.")
         }
+        if (amount > com.lockwallet.custody.local.UnlockedWallet.LIGHTNING_CUSTODY_MAX_LAMPORTS) {
+            throw UserError("O limite máximo do Envio Relâmpago é de 10 SOL por transferência. Use o envio normal para valores maiores.")
+        }
         // R4-S1: Envio Relâmpago obeys the same send protections as a regular send (contacts-only mode with its
         // 24 h aging and the daily limit). A trusted address only shortens the review, never the protections.
         enforceLightningPolicy(to.toBase58(), amount)
@@ -1191,13 +1201,16 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 throw UserError(S.BLOCKHASH_EXPIRED)
             }
             val amount = p.intent.amountUnits ?: Long.MAX_VALUE
-            val maxCap = if (pinOnlyMode) com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS else null
-            if (maxCap != null && amount > maxCap) {
-                throw UserError("Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL.")
+            val maxCap = if (pinOnlyMode) com.lockwallet.app.policy.LightningPolicy.PIN_ONLY_MAX_LAMPORTS
+                else com.lockwallet.custody.local.UnlockedWallet.LIGHTNING_CUSTODY_MAX_LAMPORTS
+            if (amount > maxCap) {
+                throw UserError(if (pinOnlyMode) "Sem biometria habilitada, o limite máximo do Envio Relâmpago é de 0,5 SOL."
+                    else "O limite máximo do Envio Relâmpago é de 10 SOL por transferência.")
             }
             // Re-verify contacts-only mode and the daily limit right before signing under spendMutex
             // (LW-RT-02 / §5.3; R4-S1: contacts-only mode was not applied to Envio Relâmpago).
             enforceLightningPolicy(selectedDest, amount)
+            if (c.signingBlockedByTampering()) throw UserError(S.TAMPERING_BLOCKED)
             sig = c.io { s.signLightningApproved(p.messageBytes, p.messageHash, expectedDest, maxCap) }
         } finally {
             s.close()
@@ -1219,6 +1232,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             if (p == null || !p.signable || s.info.address != p.intent.wallet) { c.go(Screen.Home); return@withLock }
             if (!net { coordinator.stillValid(p) }) { notice = S.BLOCKHASH_EXPIRED; c.go(Screen.Review); return@withLock }
             try { enforcePolicy(p.intent) } catch (e: UserError) { notice = e.message; c.go(Screen.Review); return@withLock }
+            if (c.signingBlockedByTampering()) { notice = S.TAMPERING_BLOCKED; c.go(Screen.Review); return@withLock }
             sig = c.io { s.signApproved(p.messageBytes, p.messageHash) }
         } finally { s.close() }
         submitSigned(p, sig)

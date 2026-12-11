@@ -72,6 +72,23 @@ fun FeeSelector(c: AppController, to: String) {
                 Text(total?.let { feeLamports(it) } ?: "—", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 if (total != null) Text("${Fmt.sol(total)} SOL", color = C.dim, fontSize = 13.sp, maxLines = 1, softWrap = false)
             }
+            if (pref.tier != FeeTier.MINIMUM && c.chain.feeQuoteUnavailable) {
+                Text(
+                    tr(
+                        "Live fee quote unavailable. The estimate uses the minimum for this level and may confirm slowly.",
+                        "无法获取实时费用报价。估算采用该级别的最低值，确认可能较慢。",
+                        "लाइव शुल्क उपलब्ध नहीं। अनुमान इस स्तर का न्यूनतम है और पुष्टि धीमी हो सकती है।",
+                        "Cotización en vivo no disponible. La estimación usa el mínimo de este nivel y puede confirmar lento.",
+                        "تعذر الحصول على تسعير مباشر. التقدير يستخدم الحد الأدنى لهذا المستوى وقد يتأخر التأكيد.",
+                        "Cotation en direct indisponible. L’estimation utilise le minimum de ce niveau et peut confirmer lentement.",
+                        "লাইভ ফি পাওয়া যায়নি। অনুমানে এই স্তরের সর্বনিম্ন ধরা হয়েছে, নিশ্চিত হতে দেরি হতে পারে।",
+                        "Cotação de taxa ao vivo indisponível. A estimativa usa o mínimo deste nível e a confirmação pode demorar.",
+                        "Kuotasi biaya langsung tidak tersedia. Perkiraan memakai minimum level ini dan bisa lambat.",
+                        "لائیو فیس دستیاب نہیں۔ اندازہ اس سطح کی کم از کم فیس پر ہے، تصدیق میں دیر ہو سکتی ہے۔",
+                    ),
+                    color = C.warn, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("fee-quote-offline"),
+                )
+            }
             Field(
                 capText,
                 { t ->
@@ -98,7 +115,15 @@ fun FeeSelector(c: AppController, to: String) {
                         "Antara ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} dan ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
                         "${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} سے ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)} تک۔",
                     ),
-                    color = C.dim, fontSize = 12.sp, lineHeight = 17.sp,
+                    color = C.warn, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("fee-cap-invalid"),
+                )
+                // LW2-04: the invalid text is never applied; say exactly which limit is in force right now.
+                val applied = pref.maxTotalLamports?.let { feeLamports(it) }
+                    ?: tr("none", "无", "कोई नहीं", "ninguno", "لا يوجد", "aucun", "নেই", "nenhum", "tidak ada", "کوئی نہیں")
+                Text(
+                    tr("Limit in force: $applied", "当前上限：$applied", "लागू सीमा: $applied", "Límite vigente: $applied", "الحد المطبق: $applied",
+                        "Plafond appliqué : $applied", "কার্যকর সীমা: $applied", "Limite em vigor: $applied", "Batas berlaku: $applied", "نافذ حد: $applied"),
+                    color = C.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("fee-cap-applied"),
                 )
             }
     }
