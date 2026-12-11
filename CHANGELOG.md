@@ -2,6 +2,19 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.XIII] — 2026-12-11 — taxas de rede sob controle do usuário (versionCode 34)
+
+> Nome da versão: **LockWallet 5.XIII** (`versionName` `5.XIII`; o número romano XIII corresponde a 13). O atualizador compara componentes romanos canônicos numericamente: `v5.XIII` é mais nova que `5.12.0`.
+
+### Taxas
+- **Seletor de taxa na tela Enviar:** Mínima (prioridade 0, só a taxa base de 5.000 lamports por assinatura), Padrão (mediana das taxas de priorização recentes não nulas) e Rápida (percentil 75, piso de 20.000 micro-lamports/CU), com a estimativa exata em lamports e SOL.
+- **Limite de taxa opcional:** entre 5.000 e 1.005.000 lamports; o preço por CU é reduzido para caber no limite, e `TxCoordinator.prepare` recusa (`FEE_OVER_CAP`) qualquer mensagem cujo custo calculado a partir dos bytes ultrapasse o limite aceito. O Envio Relâmpago e o envio de SOL ficam presos à taxa exata exibida.
+- **Compute Budget enxuto:** transferência de SOL medida em 450 CU na Mainnet; limite de 1.500 → 600 CU. Transações simuladas: consumo medido + 10 % + 300 CU (antes + 20 % + 1.000 CU). Prioridade do envio tradicional continua limitada a 0,001 SOL.
+
+### Segurança e higiene
+- Testes sem nomes pessoais (nomes de exemplo neutros nas telas de onboarding e perfil).
+- Nenhuma mudança no envelope LWLE v2, na custódia, no PIN ou no Keystore; cofres existentes abrem sem migração.
+
 ## [5.12.0] — 2026-12-06 — consolidação de design (versionCode 33)
 
 > **Release oficial:** APK SHA-256 `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c` · certificado `1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a` · commit `c73ce2d6` · CI run 68 na main (success). Revisão de segurança do diff: **SEGURO**.

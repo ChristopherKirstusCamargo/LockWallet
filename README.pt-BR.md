@@ -7,12 +7,12 @@
 
 **Carteira Solana Mainnet de autocustódia para Android, construída com foco em verificação local de transações, transparência de código e interface monocromática Liquid Glass.**
 
-[Download Oficial (`v5.12.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Visão geral](#visão-geral-e-princípios) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [Changelog](CHANGELOG.md)
+[Download Oficial](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · [Campanha de Testes](#campanha-de-testes-e-verificação-em-ci) · [Visão geral](#visão-geral-e-princípios) · [Instalação e Atualizações](#instalação-verificação-e-atualizações) · [Changelog](CHANGELOG.md)
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão (`main`)** | `5.12.0` |
-| **Release oficial publicada** | [Lock Wallet `v5.12.0`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c` |
+| **Versão (`main`)** | **LockWallet 5.XIII** (`versionName` `5.XIII`, `versionCode` 34) |
+| **Última release assinada** | [Lock Wallet `v5.12.0`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
 | **Idiomas (10)** | Detecção automática (`LocaleList`) com fallback para inglês + seletor manual (`en`, `zh-Hans`, `hi-IN`, `es`, `ar`, `fr`, `bn-BD`, `pt-BR`, `id-ID`, `ur-PK`), incluindo layout RTL nativo |
@@ -33,9 +33,9 @@
 | Camada de verificação automatizada | Escopo medido no repositório | Execução CI |
 |---|---|---|
 | **Campanha Determinística (Fuzzing + Propriedades)** | **100.000 amostras** (`48.034` fuzzing + `51.966` propriedades) em 6 domínios | [`verification-campaign.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/verification-campaign.yml) |
-| **Suíte JUnit / Robolectric (Android + JVM)** | **95 arquivos de teste** (~`11.750+` linhas de código de teste; `6.150+` casos parametrizados e unitários) | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
+| **Suíte JUnit / Robolectric (Android + JVM)** | **113 arquivos de teste** (~`15.500+` linhas de código de teste; `6.000+` casos parametrizados e unitários) | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
 | **Suíte Nativa Rust (`privacy-ring`)** | **5 testes unitários** cobrindo derivação TSPP, deserialização oficial V1 (`DepositIxData`/`TransactIxData`), compromissos e guardas anti-replay | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
-| **Documentação arquitetural e modelo de ameaças** | **23 ADRs** em [`docs/adr/`](docs/adr/) e modelo de ameaças (~`23 KB`) em [`docs/threat-model.md`](docs/threat-model.md) | Revisão contínua |
+| **Documentação arquitetural e modelo de ameaças** | **25 ADRs** em [`docs/adr/`](docs/adr/) e modelo de ameaças (~`23 KB`) em [`docs/threat-model.md`](docs/threat-model.md) | Revisão contínua |
 
 | Domínio | Módulo | Ambiente CI | Semente | Fuzzing | Propriedades | Total de amostras |
 |---|---|---|---:|---:|---:|---:|
@@ -78,6 +78,7 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 - **Fronteiras e APIs proibidas verificadas em CI:** `:app` não acessa `:core:crypto` diretamente (`verifyModuleBoundaries`), e APIs proibidas (`Log`, `println`, `Float`/`Double` em módulos financeiros/RPC, endpoints de teste) interrompem o build (`verifyForbiddenApis`).
 - **Isolamento de taxas:** envio tradicional limitado a `0,001 SOL` de prioridade (`budgetFor`); Envio Relâmpago isolado até `0,005 SOL` (`lightningBudgetFor`); qualquer mensagem acima de `0,005 SOL` é bloqueada pelo analisador sobre os bytes serializados.
+- **Taxas de rede sob controle do usuário (5.XIII):** na tela Enviar, níveis **Mínima**, **Padrão** e **Rápida** e um limite opcional em lamports. A Mínima paga só a taxa base do protocolo Solana (**5.000 lamports** por assinatura, prioridade 0); a Padrão usa a mediana e a Rápida o percentil 75 das taxas de priorização recentes das contas envolvidas. Uma transferência de SOL consome **450 CU** na Mainnet (150 CU da transferência e 150 CU de cada instrução do Compute Budget) e agora pede **600 CU** (antes 1.500); as demais transações são simuladas e dimensionadas com o consumo medido + 10 % + 300 CU (antes + 20 % + 1.000 CU). O limite (entre 5.000 e 1.005.000 lamports) reduz o preço por CU para que o total nunca o ultrapasse e é verificado de novo sobre os bytes exatos da mensagem antes da autorização, de modo que nenhuma resposta de RPC eleve o custo real acima dele. Prioridade melhora o agendamento sob congestionamento, mas não garante inclusão.
 - **Superfície mínima de manifesto Android:** `MainActivity` é o único componente exportado; `UpdateStatusReceiver` permanece estritamente `android:exported="false"`; `FLAG_SECURE`, `setHideOverlayWindows(true)`, `filterTouchesWhenObscured`, `ACCESSIBILITY_DATA_SENSITIVE_YES` (Android 14+), `allowBackup=false`, regras de extração vazias e apenas 5 permissões, auditadas no APK compilado por [`tools/verify_apk_manifest.py`](tools/verify_apk_manifest.py).
 
 Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CHANGELOG.md`](CHANGELOG.md), [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md), [`docs/architecture.md`](docs/architecture.md), [`docs/threat-model.md`](docs/threat-model.md) e [`docs/adr/`](docs/adr/).
@@ -86,7 +87,7 @@ Referências técnicas: [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRI
 
 ## Instalação, verificação e atualizações
 
-1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial (`v5.12.0`)](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
+1. Baixe `LockWallet.apk` e `LockWallet.apk.sha256` na [Release oficial mais recente](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest).
 2. Confira o hash SHA-256 do arquivo:
    ```bash
    sha256sum -c LockWallet.apk.sha256

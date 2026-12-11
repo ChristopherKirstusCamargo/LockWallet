@@ -54,12 +54,28 @@ What we do **not** claim: there has been **no independent third-party security a
 - **No blind signing.** A closed program-and-instruction allowlist decides what can be signed. The hash reviewed on screen is the hash that gets signed, and a prior simulation is mandatory ([ADR 0006](docs/adr/0006-parser-allowlist.md), [ADR 0018](docs/adr/0018-analisador-allowlist-def.md)).
 - **Hostile-network aware.** RPC endpoints are checked against the Solana mainnet genesis hash, critical reads cross two independent endpoints, and custom RPC hosts are resolved and pinned to public IPs to resist DNS rebinding ([ADR 0019](docs/adr/0019-rede-rpc-coordenador.md)).
 - **Spending protections.** Contacts-only mode, a rolling 24-hour daily limit, new-address confirmation with typed address tail, and delayed loosening of policies, all driven by network time rather than the device clock.
+- **Network fees under your control.** Minimum, Standard and Fast tiers plus an optional fee limit in lamports. Minimum pays only Solana's protocol base fee (5,000 lamports per signature); compute-unit limits are sized to the measured cost of each transaction, and any transaction whose bytes would cost more than the limit is refused before signing ([details](#network-fees)).
 - **Lightning Send.** Fast transfers limited to pre-approved addresses, gated by PIN plus strong biometrics for setup and per-transfer confirmation.
 - **Confidential balance (Default Ring).** Optional shielded balance through a Rust/JNI bridge that verifies proofs locally before signing ([ADR 0023](docs/adr/0023-privacy-rings-integracao.md)).
 - **Device security.** PIN with authenticated progressive back-off that never wipes the wallet, optional view-only biometric unlock ([ADR 0021](docs/adr/0021-desbloqueio-biometrico.md)), `FLAG_SECURE`, tapjacking protection, backups disabled.
 - **Private by construction.** No backend, no telemetry, no analytics, no logging in production code.
 - **Signed in-app updates.** Updates are accepted only if the APK hash and the pinned signing certificate match.
 - **Design.** Monochrome, dark-first interface with fluid motion, 10 languages and native RTL layout.
+
+## Network fees
+
+A Solana transaction pays a protocol base fee of **5,000 lamports per signature** plus an optional priority fee of `ceil(compute-unit limit × micro-lamports per CU / 1,000,000)`. Lock Wallet keeps both visible and under the user's control in the Send screen:
+
+| Tier | Unit price | SOL transfer total |
+|---|---|---|
+| Minimum | 0 micro-lamports/CU | **5,000 lamports** (0.000005 SOL), base fee only |
+| Standard | median of recent non-zero prioritization fees for the accounts involved | base fee + `600 CU × price` |
+| Fast | 75th percentile of the same samples (floor 20,000 micro-lamports/CU) | base fee + `600 CU × price` |
+
+- **Tight compute budgets.** A SOL transfer measures 450 CU on Mainnet (system transfer and the two Compute Budget instructions, 150 CU each); the wallet requests 600 CU instead of the previous 1,500. Other transactions are probe-simulated and sized at the measured consumption plus 10 % and 300 CU, instead of the previous 20 % and 1,000 CU.
+- **Fee limit.** An optional ceiling between 5,000 and 1,005,000 lamports clamps the unit price so the total never exceeds it. The ceiling is enforced again from the exact message bytes right before authorization, so prioritization quotes or fee answers from an RPC cannot raise the real cost past it.
+- **Hard limits.** Priority fees on traditional transactions never exceed 0.001 SOL; Lightning Send keeps its own 2x–5x multiplier and is bound to the exact fee shown before signing. The analyzer refuses any message whose priority fee exceeds 0.005 SOL.
+- Priority fees improve scheduling under congestion; they do not guarantee inclusion. The Minimum tier usually lands when the network is not congested.
 
 ## Architecture
 
@@ -100,7 +116,7 @@ The signing certificate SHA-256 must be exactly:
 1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a
 ```
 
-The app pins the same value. Latest release `v5.12.0`, APK SHA-256:
+The app pins the same value. The version on `main` is **LockWallet 5.XIII** (`versionName` `5.XIII`, `versionCode` 34); its signed APK hash is published with the release. Previous signed release `v5.12.0`, APK SHA-256:
 
 ```text
 91642f77c422cf7cf6b78cfe9d021f1341db0413059e40ea6304f42968678e3c
