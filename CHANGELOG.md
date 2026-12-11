@@ -2,6 +2,41 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.XIV] — 2026-12-11 — endurecimento de segurança (versionCode 35)
+
+> Nome da versão: **LockWallet 5.XIV** (`versionName` `5.XIV`; XIV = 14). Versão dedicada a segurança, a partir de uma revisão interna somente leitura do código da 5.XIII. Não houve auditoria externa independente.
+
+### Custódia e chaves
+- **Envio Relâmpago com teto incondicional (LW-04):** `signLightningApproved` recusa qualquer transferência acima de 10 SOL, mesmo quando quem chama passa `null` ou um teto maior; um teto zero ou negativo recusa tudo. A interface avisa antes de preparar a transação.
+- **Chaves novas só em hardware (LW-05):** a KEK de um cofre novo e a chave biométrica são apagadas e recusadas se o Android Keystore informar nível `SOFTWARE` ou um nível ilegível. Chaves existentes nunca são bloqueadas (sem risco de perder acesso); a Central de Segurança continua mostrando o nível real.
+- **PIN com data de 8 dígitos (LW-26, parcial):** DDMMAAAA, MMDDAAAA e AAAAMMDD (anos 1900–2099) são recusados em PINs novos.
+- **Chaves auxiliares (LW-25):** a chave HMAC do contador de tentativas de PIN (cofres novos) e a chave HMAC da política biométrica exigem aparelho desbloqueado quando há bloqueio de tela seguro.
+
+### Sessão e interface
+- **Seletor externo e instalador (LW-02):** uma sessão mantida aberta por um seletor de documentos, permissão ou instalador do sistema bloqueia após 2 minutos em segundo plano (watchdog) e também ao voltar depois desse prazo, apagando a senha de exportação pendente.
+- **Acessibilidade em Android 12/13 (LW-03, LW-P2):** em qualquer versão do Android, as telas de frase, quiz, restauração, revelação e exportação ficam ocultas para serviços de acessibilidade que não fazem parte da imagem do sistema; a autodeclaração "ferramenta de acessibilidade" não é mais considerada suficiente.
+- **Toques através de sobreposições (LW-11):** também recusados em Mostrar frase, Quiz, Restauração, Criar PIN, Enviar, Novo stake e Contatos.
+- **Assinatura bloqueada sob depuração ou instrumentação (LW-12):** assinar (envio, Relâmpago, confidencial) é recusado enquanto Frida ou Xposed/LSPosed/EdXposed estiver carregado no processo ou um depurador estiver ligado ao build de release. Indícios fracos (root, Zygisk, Riru) continuam só informativos. Nenhum dado é apagado.
+- **Nome neutro do backup (LW-31):** o arquivo sugerido passa a ser `lock-wallet-backup-AAAA-MM-DD.lwrp`, sem o nome da carteira.
+
+### Taxas (achados da 5.XIII)
+- **LW2-01:** quando a cotação ao vivo da taxa de priorização falha (offline ou erro de RPC), a tela Enviar mostra um aviso em vez de apresentar o piso como estimativa ao vivo.
+- **LW2-04:** um limite de taxa inválido nunca é aplicado, e a tela mostra qual limite está em vigor no momento.
+- **LW2-05:** preferência de taxa danificada falha de forma segura: nível ilegível vira Mínima e teto danificado vira o teto mais apertado (5.000 lamports), nunca "sem teto".
+
+### Atualizador
+- **LW2-06:** a release só é aceita com tag canônica (`v5.XIV`, `v5.12.0`), sem artefatos oficiais duplicados e com URLs exatamente em `github.com/ChristopherKirstusCamargo/LockWallet/releases/download/<tag>/`. A comparação romana canônica continua (`v5.XIV` > `v5.XIII` > `5.12.0`).
+
+### Build e CI
+- **Artefato isolado (LW-P1, LW-P5, LW-P6):** o APK unsigned e o SBOM são gerados em um job próprio, só em push na `main`, depois dos testes, em runner limpo, sem testes unitários (o Robolectric baixa `android-all` em tempo de teste, fora do `verification-metadata.xml`) e sem cache Gradle; SHA-256 no resumo da execução, `if-no-files-found: error` e checkout com `persist-credentials: false`. O wrapper Gradle é validado.
+- **Gitleaks no histórico completo (LW-13):** push na `main` varre todo o histórico Git (`fetch-depth: 0`).
+- **Governança (LW-14):** `CODEOWNERS`, `dependabot.yml` (Gradle, Cargo, GitHub Actions e pip) e `cargo audit` no CI.
+- **SBOM com a versão certa (LW-21):** a versão do SBOM vem do `versionName` (antes fixa em `5.11.0`).
+- **Assinatura fora do repositório (LW-23):** o build falha se `lockwallet.signingProps` ou o `storeFile` apontarem para dentro do repositório.
+
+### Adiado (documentado em `docs/RELEASE-CHECKLIST.md` e no relatório da versão)
+- LW-01 (migração da KEK de cofres legados `PIN_ONLY`), LW-06, LW-07, LW-08, LW-09, LW-10, LW-15 a LW-20, LW-22, LW-24, LW-25, LW-26 (PIN mínimo de 8 dígitos em cofre novo), LW-27 a LW-30, LW2-03 e LW2-07; LW2-02 foi reavaliado e mantido como está (a margem extra é limitada pelo teto de taxa e evita estrangular transações mais pesadas) continuam abertos nesta versão.
+
 ## [5.XIII] — 2026-12-11 — taxas de rede sob controle do usuário (versionCode 34)
 
 > Nome da versão: **LockWallet 5.XIII** (`versionName` `5.XIII`; o número romano XIII corresponde a 13). O atualizador compara componentes romanos canônicos numericamente: `v5.XIII` é mais nova que `5.12.0`.

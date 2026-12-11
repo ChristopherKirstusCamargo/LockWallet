@@ -20,6 +20,7 @@ Nos comandos abaixo, `$BT` representa `$ANDROID_HOME/build-tools/36.0.0`.
 - [ ] Atualizar `versionCode` e `versionName` em `app/build.gradle.kts` e o teste `ManifestAndWindowSecurityTest` (a interface principal nunca exibe número de versão, regra verificada por `FinalReleaseUiTest`). A partir da **5.XIII**, o componente menor pode ser um número romano canônico (`5.XIII` = 5.13; tag `v5.XIII`); `AppUpdater.isNewerTag` o compara numericamente e recusa formas não canônicas.
 - [ ] Garantir `cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib` e `./gradlew --no-daemon ciCheck` verdes no GitHub Actions (`ci.yml`).
 - [ ] Gerar o SBOM CycloneDX 1.5 (`LockWallet-<versão>.cdx.json`) via `tools/sbom.py` durante o `ci.yml`.
+- [ ] Conferir no resumo da execução do job `release-artifact` o SHA-256 do `app-release-unsigned.apk` e do SBOM antes de assinar offline; assinar somente o artefato desse run (job isolado, sem testes e sem cache).
 - [ ] Executar a campanha determinística de 100.000 amostras (`verification-campaign.yml` com `require_full=true`) e consolidar `docs/verification/final-report.json` e `docs/verification/verification-curve.svg`.
 - [ ] Confirmar alinhamento entre `README.md`, `README.pt-BR.md`, `CHANGELOG.md`, `SECURITY.md`, `CONTRIBUTING.md` e a descrição do repositório no GitHub.
 

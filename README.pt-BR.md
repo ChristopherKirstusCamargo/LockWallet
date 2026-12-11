@@ -11,7 +11,7 @@
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão (`main`)** | **LockWallet 5.XIII** (`versionName` `5.XIII`, `versionCode` 34) |
+| **Versão (`main`)** | **LockWallet 5.XIV** (`versionName` `5.XIV`, `versionCode` 35) · release assinada pendente |
 | **Última release assinada** | [LockWallet `5.XIII`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `ca9f01f07a0dd63abb459860d87462b50fd1e4f223e45813c3670697dcf23be8` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
@@ -78,6 +78,7 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
 
 - **Fronteiras e APIs proibidas verificadas em CI:** `:app` não acessa `:core:crypto` diretamente (`verifyModuleBoundaries`), e APIs proibidas (`Log`, `println`, `Float`/`Double` em módulos financeiros/RPC, endpoints de teste) interrompem o build (`verifyForbiddenApis`).
 - **Isolamento de taxas:** envio tradicional limitado a `0,001 SOL` de prioridade (`budgetFor`); Envio Relâmpago isolado até `0,005 SOL` (`lightningBudgetFor`); qualquer mensagem acima de `0,005 SOL` é bloqueada pelo analisador sobre os bytes serializados.
+- **Endurecimento de segurança (5.XIV):** a partir de uma revisão interna somente leitura (não houve auditoria externa): teto de 10 SOL por transferência do Envio Relâmpago aplicado dentro da custódia, chaves novas do cofre e da biometria obrigatoriamente em hardware, sessão deixada atrás de seletor de arquivos ou instalador bloqueia após 2 minutos em segundo plano, telas de frase e segredo ocultas para serviços de acessibilidade fora da imagem do sistema em qualquer versão do Android, toques através de sobreposições recusados em todas as telas que mostram ou recebem segredos, assinatura recusada enquanto Frida ou Xposed/LSPosed estiver carregado no app ou houver depurador no build de release (nenhum dado é apagado), aviso quando a cotação de taxa ao vivo está indisponível, preferências de taxa danificadas falham de forma segura e o atualizador aceita só tags canônicas e o caminho de download deste repositório.
 - **Taxas de rede sob controle do usuário (5.XIII):** na tela Enviar, níveis **Mínima**, **Padrão** e **Rápida** e um limite opcional em lamports. A Mínima paga só a taxa base do protocolo Solana (**5.000 lamports** por assinatura, prioridade 0); a Padrão usa a mediana e a Rápida o percentil 75 das taxas de priorização recentes das contas envolvidas. Uma transferência de SOL consome **450 CU** na Mainnet (150 CU da transferência e 150 CU de cada instrução do Compute Budget) e agora pede **600 CU** (antes 1.500); as demais transações são simuladas e dimensionadas com o consumo medido + 10 % + 300 CU (antes + 20 % + 1.000 CU). O limite (entre 5.000 e 1.005.000 lamports) reduz o preço por CU para que o total nunca o ultrapasse e é verificado de novo sobre os bytes exatos da mensagem antes da autorização, de modo que nenhuma resposta de RPC eleve o custo real acima dele. Prioridade melhora o agendamento sob congestionamento, mas não garante inclusão.
 - **Superfície mínima de manifesto Android:** `MainActivity` é o único componente exportado; `UpdateStatusReceiver` permanece estritamente `android:exported="false"`; `FLAG_SECURE`, `setHideOverlayWindows(true)`, `filterTouchesWhenObscured`, `ACCESSIBILITY_DATA_SENSITIVE_YES` (Android 14+), `allowBackup=false`, regras de extração vazias e apenas 5 permissões, auditadas no APK compilado por [`tools/verify_apk_manifest.py`](tools/verify_apk_manifest.py).
 
@@ -121,9 +122,9 @@ python3 -m pip install --user -r tools/requirements-security.txt
 echo "sdk.dir=/caminho/para/Android/Sdk" > local.properties
 cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 ./gradlew ciCheck
-./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.XIII --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.XIII.cdx.json
+./gradlew :app:dependencies --configuration releaseRuntimeClasspath -q | python3 tools/sbom.py --version 5.XIV --cargo-lock native/privacy-ring/Cargo.lock -o LockWallet-5.XIV.cdx.json
 ```
 
-- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, acompanhado do SBOM CycloneDX (`LockWallet-5.XIII.cdx.json`). Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
+- **Build e proveniência:** `:app:assembleRelease` sem `-Plockwallet.signingProps` gera `app-release-unsigned.apk` no GitHub Actions, em um job isolado (runner limpo, sem testes unitários e sem cache Gradle restaurado), acompanhado do SBOM CycloneDX (`LockWallet-5.XIV.cdx.json`, versão derivada do `versionName`) e dos SHA-256 no resumo da execução. Como o bloco de assinatura APK Signature Scheme v2/v3 é adicionado offline, terceiros podem comparar o conteúdo interno do APK assinado (`classes*.dex`, `lib/*/liblockwallet_privacy.so`, `AndroidManifest.xml` e `resources.arsc`) contra o `app-release-unsigned.apk` produzido pelo CI conforme descrito em [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
 ---

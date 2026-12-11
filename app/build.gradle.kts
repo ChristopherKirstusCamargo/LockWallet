@@ -29,15 +29,20 @@ android {
         }
         minSdk = 31
         targetSdk = 36
-        versionCode = 34
-        versionName = "5.XIII"
+        versionCode = 35
+        versionName = "5.XIV"
     }
 
     // Release signing is opt-in: pass -Plockwallet.signingProps=/path/outside/repo/signing.properties.
     // The keystore and its passwords never live in the repository (see docs/RELEASE-CHECKLIST.md).
     val signingProps = (project.findProperty("lockwallet.signingProps") as String?)?.let { file(it) }?.takeIf { it.isFile }
     if (signingProps != null) {
+        // LW-23: the signing properties and the keystore must live outside the repository tree.
+        val root = rootDir.canonicalFile
+        fun insideRepo(f: File) = f.canonicalFile.toPath().startsWith(root.toPath())
+        if (insideRepo(signingProps)) throw GradleException("lockwallet.signingProps must point outside the repository")
         val p = Properties().apply { signingProps.inputStream().use { load(it) } }
+        if (insideRepo(file(p.getProperty("storeFile")))) throw GradleException("storeFile must point outside the repository")
         signingConfigs {
             create("lockRelease") {
                 storeFile = file(p.getProperty("storeFile"))

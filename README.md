@@ -97,6 +97,7 @@ flowchart LR
 
 - Keys are protected by the PIN-derived layer (Argon2id) and a non-exportable Android Keystore key; biometrics only unlock read access and never authorize spending without the PIN, except for the pre-approved Lightning Send path.
 - The app talks only to Solana RPC endpoints, public SOL quote sources, GitHub Releases (optional updater) and, optionally, a user-configured Helius endpoint for the confidential balance.
+- **LockWallet 5.XIV hardening** (from an internal, read-only review; there has been no external audit): custody enforces a 10 SOL ceiling on every Lightning Send transfer, new vault and biometric keys must be hardware-backed, sessions left behind a file picker or the system installer lock after 2 minutes in the background, phrase and secret screens are hidden from accessibility services outside the system image on every Android version, touches through overlays are refused on every screen that shows or types a secret, signing is refused while Frida or Xposed/LSPosed is loaded into the app or a debugger is attached to the release build (no data is ever deleted), the fee screen says when the live fee quote is unavailable, damaged fee settings fail safe, and the updater accepts only canonical tags and this repository's own download path.
 - Known limits are stated openly in [`SECURITY.md`](SECURITY.md) and the [threat model](docs/threat-model.md).
 
 Report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md).
@@ -138,7 +139,7 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 ./gradlew ciCheck
 ```
 
-`ciCheck` runs the architecture guards, the JVM and Robolectric tests, `assembleDebug`, the release manifest inspection and release lint. Without signing properties, `:app:assembleRelease` produces an unsigned APK, which is what CI publishes.
+`ciCheck` runs the architecture guards, the JVM and Robolectric tests, `assembleDebug`, the release manifest inspection and release lint. Without signing properties, `:app:assembleRelease` produces an unsigned APK. In CI, that APK and its SBOM are built in a separate job on a clean runner with no unit tests and no restored Gradle cache, and their SHA-256 values are written to the run summary. Gitleaks scans the full Git history on every push to `main`, and `cargo audit` checks the Rust crates.
 
 ## Documentation
 
