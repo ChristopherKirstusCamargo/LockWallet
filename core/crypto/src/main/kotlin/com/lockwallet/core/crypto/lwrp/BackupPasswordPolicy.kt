@@ -2,6 +2,8 @@ package com.lockwallet.core.crypto.lwrp
 
 import com.lockwallet.core.crypto.Bip39Wordlist
 import com.lockwallet.core.crypto.wipe
+import java.nio.CharBuffer
+import java.text.Normalizer
 import kotlin.math.ln
 
 /** Outcome of the cloud-backup password policy. Only [GENERATED] and [CUSTOM_STRONG] may seal a package. */
@@ -55,6 +57,8 @@ object BackupPasswordPolicy {
         "1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./",
         "azertyuiop", "qsdfghjklm", "wxcvbn", "qwertzuiop", "yxcvbnm",
         "1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik9ol0p", "zaq1xsw2cde3vfr4bgt5nhy6mju7",
+        // Zig-zag walks across the digit and letter rows, and interleaved letter/digit sequences.
+        "1q2w3e4r5t6y7u8i9o0p", "q1w2e3r4t5y6u7i8o9p0", "a1b2c3d4e5f6g7h8i9j0", "1a2b3c4d5e6f7g8h9i0j",
     )
 
     /** Frequent password fragments (pt-BR and English) plus the project's own names. Lowercase ASCII. */
@@ -95,23 +99,35 @@ object BackupPasswordPolicy {
                 LwrpPasswordError.INVALID_UNICODE -> BackupPasswordVerdict.INVALID_UNICODE
             }
         }
-        val lower = CharArray(password.size) { password[it].lowercaseChar() }
+        // Score exactly what the KDF receives: encodePassword hashes the NFC form, so a decomposed (NFD) spelling
+        // must not earn extra credit for combining marks that disappear before Argon2id.
+        val pw = nfc(password)
+        val lower = CharArray(pw.size) { pw[it].lowercaseChar() }
         try {
-            if (isGeneratedShape(lower) && password.contentEquals(lower)) return BackupPasswordVerdict.GENERATED
-            if (password.all { it in '0'..'9' || it.isWhitespace() }) return BackupPasswordVerdict.ONLY_DIGITS
+            if (isGeneratedShape(lower) && pw.contentEquals(lower)) return BackupPasswordVerdict.GENERATED
+            if (pw.all { it in '0'..'9' || it.isWhitespace() }) return BackupPasswordVerdict.ONLY_DIGITS
             if (distinctCount(lower) < MIN_DISTINCT_CHARS) return BackupPasswordVerdict.TOO_FEW_DISTINCT
             if (isRepeatedBlock(lower)) return BackupPasswordVerdict.REPEATED_BLOCK
-            return if (estimateBits(password, lower) >= MIN_CUSTOM_BITS) BackupPasswordVerdict.CUSTOM_STRONG
+            return if (estimateBits(pw, lower) >= MIN_CUSTOM_BITS) BackupPasswordVerdict.CUSTOM_STRONG
             else BackupPasswordVerdict.PREDICTABLE
         } finally {
             lower.wipe()
+            if (pw !== password) pw.wipe()
         }
     }
 
-    /** Conservative estimate in bits (exposed for tests and for a strength hint in the UI). */
+    /** Conservative estimate in bits (exposed for tests and for a strength hint in the UI). Scores the NFC form. */
     fun estimateBits(password: CharArray): Double {
-        val lower = CharArray(password.size) { password[it].lowercaseChar() }
-        try { return estimateBits(password, lower) } finally { lower.wipe() }
+        val pw = nfc(password)
+        val lower = CharArray(pw.size) { pw[it].lowercaseChar() }
+        try { return estimateBits(pw, lower) } finally { lower.wipe(); if (pw !== password) pw.wipe() }
+    }
+
+    /** [password] itself when already NFC (the common case), otherwise a normalized copy the caller wipes. */
+    private fun nfc(password: CharArray): CharArray {
+        val cs = CharBuffer.wrap(password)
+        return if (Normalizer.isNormalized(cs, Normalizer.Form.NFC)) password
+        else Normalizer.normalize(cs, Normalizer.Form.NFC).toCharArray()
     }
 
     private fun distinctCount(s: CharArray): Int {

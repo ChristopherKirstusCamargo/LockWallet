@@ -96,4 +96,26 @@ class BackupPasswordPolicyTest {
         BackupPasswordPolicy.evaluate(pw)
         assertTrue(pw.contentEquals(copy))
     }
+
+    @Test fun decomposedUnicodeIsScoredAsTheNfcFormTheKdfReceives() {
+        // Phase 6: combining marks of an NFD spelling vanish under NFC before Argon2id; they must earn no credit.
+        val nfc = "coração ação paixão maçã"
+        val nfd = java.text.Normalizer.normalize(nfc, java.text.Normalizer.Form.NFD)
+        assertFalse(nfc == nfd)
+        assertEquals(PREDICTABLE, v(nfc))
+        assertEquals(PREDICTABLE, v(nfd))
+        assertEquals(BackupPasswordPolicy.estimateBits(nfc.toCharArray()), BackupPasswordPolicy.estimateBits(nfd.toCharArray()), 1e-9)
+        val buf = nfd.toCharArray()
+        BackupPasswordPolicy.evaluate(buf)
+        assertTrue(buf.contentEquals(nfd.toCharArray()))
+    }
+
+    @Test fun zigZagKeyboardWalksAndInterleavedSequencesAreRefused() {
+        listOf(
+            "1q2w3e4r5t6y7u8i9o0p!",
+            "Q1W2E3R4T5Y6U7I8O9P0",
+            "a1b2c3d4e5f6g7h8i9j0",
+            "1a2b3c4d5e6f7g8h9i0j#",
+        ).forEach { assertEquals(it, PREDICTABLE, v(it)) }
+    }
 }
