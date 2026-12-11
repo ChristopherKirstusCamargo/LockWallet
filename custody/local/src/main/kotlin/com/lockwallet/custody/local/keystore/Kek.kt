@@ -15,6 +15,16 @@ enum class AuthMode(val id: Int) {
 /** What KeyInfo actually reports — never inferred from a feature flag (StrongBox only if confirmed). */
 enum class KeySecurityLevel { STRONGBOX, TRUSTED_ENVIRONMENT, UNKNOWN_SECURE, SOFTWARE, UNKNOWN }
 
+/**
+ * LW-05: a newly created vault or biometric key that Android Keystore positively reports as SOFTWARE is refused and
+ * deleted, instead of silently protecting the wallet with a software key. A level that cannot be read back is not
+ * refused (KeyInfo introspection quirks must not block vault creation on real devices). Existing keys are never
+ * blocked here (no lock-out); the Security Center reports their real level.
+ */
+object KeySecurityPolicy {
+    fun acceptableForNewKey(level: KeySecurityLevel?): Boolean = level != KeySecurityLevel.SOFTWARE
+}
+
 class KekException(val kind: Kind, cause: Throwable? = null) : Exception("KEK: $kind", cause) {
     enum class Kind {
         /** KeyPermanentlyInvalidatedException (e.g. biometric enrollment changed / lock screen removed). Quarantine. */

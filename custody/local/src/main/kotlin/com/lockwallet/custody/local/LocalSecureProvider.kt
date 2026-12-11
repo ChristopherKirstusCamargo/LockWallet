@@ -278,7 +278,8 @@ class UnlockedWallet internal constructor(
      *    this wallet as the sole signer and fee payer.
      *  - Decoded ops may contain ONLY one [Op.SolTransfer] (from this wallet to [expectedDestination],
      *    positive lamports) plus optional [Op.ComputeUnitLimit] / [Op.ComputeUnitPrice].
-     *  - If [maxLamports] is set (e.g. 0.5 SOL hard cap for PIN-only mode), transfers above it are refused.
+     *  - Every transfer is capped (LW-04): the effective ceiling is [maxLamports] (e.g. 0.5 SOL for PIN-only mode)
+     *    and never more than [LIGHTNING_CUSTODY_MAX_LAMPORTS], even when the caller passes null or a larger value.
      */
     fun signLightningApproved(
         message: ByteArray,
@@ -305,7 +306,8 @@ class UnlockedWallet internal constructor(
         if (tx.from != info.address || tx.to != expectedDestination || tx.lamports <= 0L) {
             throw CustodyException(CustodyException.Reason.NOT_APPROVED)
         }
-        if (maxLamports != null && tx.lamports > maxLamports) {
+        val cap = minOf(maxLamports ?: LIGHTNING_CUSTODY_MAX_LAMPORTS, LIGHTNING_CUSTODY_MAX_LAMPORTS)
+        if (cap <= 0L || tx.lamports > cap) {
             throw CustodyException(CustodyException.Reason.NOT_APPROVED)
         }
         val pending = PendingMaterial.fromEnvelope(if (info.isMnemonic) PendingMaterial.KIND_BIP39 else PendingMaterial.KIND_KEYPAIR, material.copy())
@@ -328,6 +330,11 @@ class UnlockedWallet internal constructor(
 
     override fun close() { synchronized(this) { PrivacyRingNative.closeWallet(privacyHandle); privacyHandle = 0L }; material.close(); pinKey?.close() }
     override fun toString() = "UnlockedWallet(${info.id}, REDACTED)"
+
+    companion object {
+        /** LW-04: unconditional custody ceiling for one Envio Relâmpago transfer (10 SOL), independent of the UI. */
+        const val LIGHTNING_CUSTODY_MAX_LAMPORTS = 10_000_000_000L
+    }
 }
 
 /** Durable steps of an envelope upgrade, exposed so tests can interrupt the process at each one. */

@@ -126,6 +126,22 @@ class DeviceSecurityCapabilityManager(private val context: Context, private val 
             return found.toList().take(6)
         }
 
+        /**
+         * LW-12: signing is refused while a debugger is attached to a release build or an instrumentation framework that
+         * can rewrite this app's code (Frida, Xposed/LSPosed/EdXposed) is loaded into the process. Weaker heuristics
+         * (generic "gadget", Riru/Zygisk/Substrate markers) stay informational to avoid blocking ordinary rooted or
+         * customised devices. Data is never touched; signing works again once the tool is gone.
+         */
+        fun runtimeTampered(debuggerAttached: Boolean, appDebuggable: Boolean, hooks: List<String>): Boolean =
+            (debuggerAttached && !appDebuggable) || hooks.any { h -> BLOCKING_HOOKS.any { it in h.lowercase() } }
+
+        private val BLOCKING_HOOKS = listOf("maps:frida", "maps:gum-js", "maps:xposed", "maps:lsposed", "maps:edxp", "class:xposedbridge")
+
+        /** Live probe for [runtimeTampered]. */
+        fun probeRuntimeTampering(appDebuggable: Boolean): Boolean = runtimeTampered(
+            android.os.Debug.isDebuggerConnected() || tracerPid() != 0, appDebuggable, hookIndicators(),
+        )
+
         internal fun rootIndicators(): List<String> {
             val found = SU_PATHS.filter { runCatching { File(it).exists() }.getOrDefault(false) }.toMutableList()
             if (Build.TAGS?.contains("test-keys") == true) found += "build:test-keys"

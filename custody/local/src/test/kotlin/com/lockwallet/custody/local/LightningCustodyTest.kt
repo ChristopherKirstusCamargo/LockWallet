@@ -120,6 +120,35 @@ class LightningCustodyTest {
         }
     }
 
+    /** LW-04: a null or oversized cap can never open an unlimited biometric transfer. */
+    @Test fun custodyCeilingAppliesWhenCallerPassesNullOrLargerCap() {
+        val (p, id) = setupWallet()
+        bioSession(p, id).use { s ->
+            val max = UnlockedWallet.LIGHTNING_CUSTODY_MAX_LAMPORTS
+            val okMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, max))).serialize()
+            val okHash = TransactionAnalyzer.analyze(okMsg, s.info.address).messageHash
+            assertEquals(64, s.signLightningApproved(okMsg, okHash, trustedDest, maxLamports = null).size)
+            val overMsg = LegacyMessage.compile(s.info.address, bh, listOf(SystemIx.transfer(s.info.address, trustedDest, max + 1))).serialize()
+            val overHash = TransactionAnalyzer.analyze(overMsg, s.info.address).messageHash
+            for (cap in listOf(null, Long.MAX_VALUE, max + 1)) {
+                try {
+                    s.signLightningApproved(overMsg, overHash, trustedDest, maxLamports = cap)
+                    fail("custody ceiling must refuse ${max + 1} lamports with cap $cap")
+                } catch (e: CustodyException) {
+                    assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
+                }
+            }
+            for (cap in listOf(0L, -1L)) {
+                try {
+                    s.signLightningApproved(okMsg, okHash, trustedDest, maxLamports = cap)
+                    fail("non-positive cap must refuse")
+                } catch (e: CustodyException) {
+                    assertEquals(CustodyException.Reason.NOT_APPROVED, e.reason)
+                }
+            }
+        }
+    }
+
     @Test fun pinOnlyHardCapOfHalfSolIsEnforcedInsideCustody() {
         val (p, id) = setupWallet()
         pinSession(p, id).use { s ->

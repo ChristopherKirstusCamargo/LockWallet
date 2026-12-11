@@ -36,7 +36,12 @@ class AndroidBioKeyStore(private val context: Context) : BioKeyStore {
             runCatching { ks.deleteEntry(alias) }; runCatching { ks.deleteEntry(BioKeyStore.macAlias(aliasId)) }
             throw KekException(KekException.Kind.UNAVAILABLE, e)
         }
-        return level(alias)
+        val level = level(alias)
+        if (!KeySecurityPolicy.acceptableForNewKey(level)) {
+            runCatching { ks.deleteEntry(alias) }; runCatching { ks.deleteEntry(BioKeyStore.macAlias(aliasId)) }
+            throw KekException(KekException.Kind.UNAVAILABLE)
+        }
+        return level
     }
 
     private fun generate(alias: String, strongBox: Boolean, bits: Int) {

@@ -39,7 +39,12 @@ class AndroidKeystoreKekStore(private val context: Context) : KekStore {
             if (e is KekException) throw e
             throw KekException(KekException.Kind.UNAVAILABLE, e)
         }
-        return securityLevel(aliasId) ?: KeySecurityLevel.UNKNOWN
+        val level = securityLevel(aliasId)
+        if (!KeySecurityPolicy.acceptableForNewKey(level)) {
+            runCatching { ks.deleteEntry(alias) }
+            throw KekException(KekException.Kind.UNAVAILABLE)
+        }
+        return level ?: KeySecurityLevel.UNKNOWN
     }
 
     private fun generate(alias: String, mode: AuthMode, strongBox: Boolean) {

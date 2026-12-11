@@ -51,6 +51,15 @@ object Pin {
             }
             if (validDayMonth(0, 2) || validDayMonth(2, 0) || validDayMonth(4, 2)) return true
         }
+        if (pin.size == 8 && isCalendarDate8(pin)) return true
         return false
+    }
+
+    /** LW-26: eight-digit calendar dates (DDMMYYYY, MMDDYYYY, YYYYMMDD; years 1900–2099) are guessable. */
+    private fun isCalendarDate8(pin: CharArray): Boolean {
+        fun num(from: Int, len: Int) = (from until from + len).fold(0) { acc, i -> acc * 10 + (pin[i].code - '0'.code) }
+        fun date(day: Int, month: Int, year: Int) = year in 1900..2099 && month in 1..12 && day in 1..31
+        return date(num(0, 2), num(2, 2), num(4, 4)) || date(num(2, 2), num(0, 2), num(4, 4)) ||
+            date(num(6, 2), num(4, 2), num(0, 4))
     }
 }
