@@ -37,7 +37,7 @@ class CloudBackupFlowTest {
     private fun controller(): AppController {
         val p = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
         return AppController(p, DeviceSecurityCapabilityManager(ctx, p), CoroutineScope(Dispatchers.Default), Prefs(ctx), null, { _, _ -> true },
-            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start() }
+            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start(); it.cloud.onedriveClientId = ""; it.cloud.githubClientId = ""; it.cloud.googleClientId = "" }
     }
 
     @Test fun unconfiguredProvidersNeverOpenABrowser() {

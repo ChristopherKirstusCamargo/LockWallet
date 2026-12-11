@@ -172,16 +172,7 @@ fun CloudExport(c: AppController, s: UnlockedWallet, onClose: () -> Unit) {
             Primary(CS.BACKUP_NOW, tag = "cloud-backup") { c.cloudBackup(g.copyOf()) }
         }
     } else {
-        val verdict = remember(pw) { if (pw.isEmpty()) null else pw.toCharArray().let { a -> CloudBackupPasswords.evaluate(a).also { a.fill('\u0000') } } }
-        Field(pw, { pw = it.take(256) }, CS.PASSWORD, secret = true, tag = "cloud-pw")
-        Field(pw2, { pw2 = it.take(256) }, S.EXPORT_CONFIRM, secret = true, tag = "cloud-pw2")
-        val strong = verdict?.accepted == true
-        if (verdict != null && !strong) ErrorText(CS.PW_WEAK)
-        if (pw2.isNotEmpty() && pw != pw2) ErrorText(S.EXPORT_MISMATCH)
-        Primary(CS.BACKUP_NOW, enabled = strong && pw == pw2, tag = "cloud-backup") {
-            val chars = pw.toCharArray(); pw = ""; pw2 = ""
-            c.cloudBackup(chars)
-        }
+        StrongPasswordInput(CS.BACKUP_NOW, "cloud") { chars -> c.cloudBackup(chars) }
     }
     if (f.backups.isNotEmpty()) {
         Text(CS.BACKUPS, color = C.dim, fontSize = Type.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = Space.s))

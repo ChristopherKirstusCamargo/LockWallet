@@ -46,7 +46,7 @@ class CloudAppFuzzTest {
     private fun controller(): AppController {
         val p = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
         return AppController(p, DeviceSecurityCapabilityManager(ctx, p), CoroutineScope(Dispatchers.Default), Prefs(ctx), null, { _, _ -> true },
-            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start() }
+            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start(); it.cloud.onedriveClientId = ""; it.cloud.githubClientId = ""; it.cloud.googleClientId = "" }
     }
 
     @Test fun hostileIntentsNeverReachTheSignInFlow() {
@@ -135,7 +135,7 @@ class CloudUiSmokeTest {
     private fun open(configure: (AppController) -> Unit = {}): Pair<AppController, MutableList<String>> {
         val p = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
         val c = AppController(p, DeviceSecurityCapabilityManager(ctx, p), CoroutineScope(Dispatchers.Default), Prefs(ctx), null, { _, _ -> true },
-            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start() }
+            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start(); it.cloud.onedriveClientId = ""; it.cloud.githubClientId = ""; it.cloud.googleClientId = "" }
         configure(c)
         val opened = mutableListOf<String>()
         rule.runOnUiThread {

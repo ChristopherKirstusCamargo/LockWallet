@@ -35,6 +35,10 @@ object CloudBackupPasswords {
     /** 8 random BIP-39 words (88 bits), the recommended default. Caller wipes the result. */
     fun generate(): CharArray = LwrpCipher.generatePassword()
 
+    /** Live strength hint 0..100 (100 = the policy's minimum estimate reached). Local only; [password] is not kept. */
+    fun strength(password: CharArray): Int =
+        if (password.isEmpty()) 0 else (BackupPasswordPolicy.estimateBits(password) * 100.0 / BackupPasswordPolicy.MIN_CUSTOM_BITS).toInt().coerceIn(0, 100)
+
     /** 100 % local evaluation; the caller keeps ownership of [password] (it is neither stored nor wiped here). */
     fun evaluate(password: CharArray): CloudPasswordVerdict = when (BackupPasswordPolicy.evaluate(password)) {
         BackupPasswordVerdict.GENERATED -> CloudPasswordVerdict.GENERATED

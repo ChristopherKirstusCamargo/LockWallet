@@ -702,13 +702,14 @@ fun Busy(text: String = S.WORKING) = Row(Modifier.fillMaxWidth().padding(vertica
 
 @Composable
 fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, tag: String? = null, mono: Boolean = false,
-          keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, minLines: Int = 1, trailing: (@Composable () -> Unit)? = null) =
+          keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, minLines: Int = 1, trailing: (@Composable () -> Unit)? = null,
+          revealed: Boolean = false) =
     OutlinedTextField(value, onChange, modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = minLines == 1, minLines = minLines, shape = LwShape.lg,
         textStyle = TextStyle(fontSize = 16.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, color = C.text),
         // Password keyboard type also tells IMEs not to learn/suggest (no Compose flag for IME_FLAG_NO_PERSONALIZED_LEARNING).
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
-        visualTransformation = if (secret && minLines == 1) PasswordVisualTransformation() else VisualTransformation.None, trailingIcon = trailing,
+        visualTransformation = if (secret && minLines == 1 && !revealed) PasswordVisualTransformation() else VisualTransformation.None, trailingIcon = trailing,
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.text, unfocusedBorderColor = C.glassBorder, focusedLabelColor = C.text,
             unfocusedLabelColor = C.dim, cursorColor = C.text, focusedContainerColor = C.surface, unfocusedContainerColor = C.surface))
 

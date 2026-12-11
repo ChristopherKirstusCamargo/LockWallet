@@ -256,7 +256,7 @@ class WelcomeCloudPillTest {
     private fun open(configure: (AppController) -> Unit = {}): AppController {
         val p = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
         val c = AppController(p, DeviceSecurityCapabilityManager(ctx, p), CoroutineScope(Dispatchers.Default), Prefs(ctx), null, { _, _ -> true },
-            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start() }
+            transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start(); it.cloud.onedriveClientId = ""; it.cloud.githubClientId = ""; it.cloud.googleClientId = "" }
         configure(c)
         rule.runOnUiThread { rule.activity.setContent { App(c, Platform({}, {}, {})) } }
         rule.mainClock.advanceTimeBy(1_500)
