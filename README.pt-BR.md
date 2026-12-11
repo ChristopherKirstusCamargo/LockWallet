@@ -11,7 +11,7 @@
 
 | Propriedade | Detalhe |
 |---|---|
-| **Versão (`main`)** | **LockWallet 5.XIV** (`versionName` `5.XIV`, `versionCode` 35) |
+| **Versão (`main`)** | **LockWallet 5.XV** (`versionName` `5.XV`, `versionCode` 36) — APK assinado da 5.XV pendente até o build com a chave de release offline |
 | **Última release assinada** | [LockWallet `5.XIV`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/latest) · APK SHA-256 `e32e007dc6752e6f0bcd6ef036e66df7fa556358f15895ff52c4028da5ef5ae5` |
 | **Pacote Android** | `com.lockwallet.app` · Android 12+ (`minSdk 31`, `targetSdk 36`) |
 | **Escopo funcional** | Solana Mainnet apenas (SOL, SPL Token, Token-2022 com allowlist, Stake nativo e Default Ring confidencial) — **sem** navegador dApp embutido, **sem** Mobile Wallet Adapter (MWA), **sem** swaps ou pontes |
@@ -35,7 +35,7 @@
 | **Campanha Determinística (Fuzzing + Propriedades)** | **100.000 amostras** (`48.034` fuzzing + `51.966` propriedades) em 6 domínios | [`verification-campaign.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/verification-campaign.yml) |
 | **Suíte JUnit / Robolectric (Android + JVM)** | **113 arquivos de teste** (~`15.500+` linhas de código de teste; `6.000+` casos parametrizados e unitários) | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
 | **Suíte Nativa Rust (`privacy-ring`)** | **5 testes unitários** cobrindo derivação TSPP, deserialização oficial V1 (`DepositIxData`/`TransactIxData`), compromissos e guardas anti-replay | [`ci.yml`](https://github.com/ChristopherKirstusCamargo/LockWallet/actions/workflows/ci.yml) |
-| **Documentação arquitetural e modelo de ameaças** | **25 ADRs** em [`docs/adr/`](docs/adr/) e modelo de ameaças (~`23 KB`) em [`docs/threat-model.md`](docs/threat-model.md) | Revisão contínua |
+| **Documentação arquitetural e modelo de ameaças** | **26 ADRs** em [`docs/adr/`](docs/adr/) e modelo de ameaças (~`23 KB`) em [`docs/threat-model.md`](docs/threat-model.md) | Revisão contínua |
 
 | Domínio | Módulo | Ambiente CI | Semente | Fuzzing | Propriedades | Total de amostras |
 |---|---|---|---:|---:|---:|---:|
@@ -56,11 +56,12 @@
 
 ## Visão geral e princípios
 
-A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Solana Mainnet**. As chaves permanecem no aparelho, toda transação é decodificada e simulada antes da aprovação, o stake é exclusivamente nativo e não existe servidor próprio, conta, telemetria nem anúncios.
+A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Solana Mainnet**. Sementes e chaves privadas nunca saem do aparelho em texto claro, toda transação é decodificada e simulada antes da aprovação, o stake é exclusivamente nativo e não existe servidor próprio, conta, telemetria nem anúncios. O padrão é local: o backup criptografado em nuvem é opcional e só existe se você mesmo conectar um provedor.
 
 - **Exclusivamente Solana Mainnet:** sem pontes, sem redes de teste, sem faucets, sem swaps embutidos e sem conexão externa a dApps/MWA.
 - **Zero assinatura às cegas:** o analisador aplica uma allowlist fechada de programas e instruções com severidade explícita por propriedade (`Finding.blocking`, imune à reordenação de enums); o hash SHA-256 revisado na tela é exatamente o hash assinado pela custódia (`signApproved` / `signLightningApproved` / `signPrivacyPrepared`).
-- **Zero backend, zero telemetria, zero logs:** o app comunica-se apenas via HTTPS com RPCs Solana (validados pelo *genesis hash* e protegidos contra DNS rebinding diretamente na abertura do socket TCP/TLS em `PinnedIpSslSocketFactory`, sem segunda resolução DNS implícita), cotações públicas do SOL (Coinbase/Kraken), consulta opcional às Releases oficiais do GitHub e, opcionalmente, um endpoint Helius dedicado configurado pelo usuário para o saldo confidencial.
+- **Backup criptografado em nuvem, opcional (5.XV):** versões anteriores apresentavam "zero backup em nuvem" como recurso — e, para quem nunca conectar um provedor, continua sendo: nada é sincronizado, enviado ou agendado automaticamente. Para quem prefere não depender de uma única folha de papel, a 5.XV oferece uma cópia opt-in na pasta de app do OneDrive do próprio usuário ou em um Gist secreto do GitHub (o adaptador do Google Drive está implementado na camada de transporte; o login nativo está pendente). Só sai do aparelho um pacote LWRP v2 cifrado no cliente (Argon2id 64 MiB + AES-256-GCM); sementes e chaves privadas em texto claro nunca saem, e o cofre local (LWLE v2) nunca é enviado. Sem servidor próprio, sem `client_secret` no APK e com tokens apenas em memória ([ADR 0026](docs/adr/0026-backup-em-nuvem-opcional.md), [configuração gratuita](docs/cloud-backup-setup.md)).
+- **Zero backend, zero telemetria, zero logs, zero sincronização automática:** o app comunica-se apenas via HTTPS com RPCs Solana (validados pelo *genesis hash* e protegidos contra DNS rebinding diretamente na abertura do socket TCP/TLS em `PinnedIpSslSocketFactory`, sem segunda resolução DNS implícita), cotações públicas do SOL (Coinbase/Kraken), consulta opcional às Releases oficiais do GitHub e, opcionalmente, um endpoint Helius dedicado configurado pelo usuário para o saldo confidencial.
 - **Design Liquid Glass translúcido e fluido:** superfícies translúcidas em camadas com contraste WCAG verificado por testes, física elástica de *overscroll* com *pull-to-refresh* na tela inicial, navegação lateral orgânica e suporte a 10 idiomas (incluindo layout RTL nativo para Árabe e Urdu com isolamento LTR para dados criptográficos).
 
 ---
@@ -73,11 +74,13 @@ A **Lock Wallet** é uma carteira Android de autocustódia exclusiva para **Sola
   │            └──────────► native/privacy-ring (Rust, JNI)
   ├──► :data:rpc ─────────► :core:solana
   ├──► :data:price (JVM, sem dependências externas)
+  ├──► :data:backup (JVM, transporte opcional de backup cifrado, sem dependências externas)
   └──► :core:solana
 ```
 
 - **Fronteiras e APIs proibidas verificadas em CI:** `:app` não acessa `:core:crypto` diretamente (`verifyModuleBoundaries`), e APIs proibidas (`Log`, `println`, `Float`/`Double` em módulos financeiros/RPC, endpoints de teste) interrompem o build (`verifyForbiddenApis`).
 - **Isolamento de taxas:** envio tradicional limitado a `0,001 SOL` de prioridade (`budgetFor`); Envio Relâmpago isolado até `0,005 SOL` (`lightningBudgetFor`); qualquer mensagem acima de `0,005 SOL` é bloqueada pelo analisador sobre os bytes serializados.
+- **Recuperação segura em nuvem (5.XV):** backup criptografado opcional (OneDrive com OAuth 2.0 PKCE, GitHub Gist secreto com Device Flow e aviso prévio, transporte do Google Drive `appDataFolder`), política de senha LWRP v2 com normalização NFC, restauração pelo onboarding que nunca substitui uma carteira existente, 159.808 amostras determinísticas de fuzzing dedicadas e correções da revisão adversarial interna (não houve auditoria externa).
 - **Endurecimento de segurança (5.XIV):** a partir de uma revisão interna somente leitura (não houve auditoria externa): teto de 10 SOL por transferência do Envio Relâmpago aplicado dentro da custódia, chaves novas do cofre e da biometria obrigatoriamente em hardware, sessão deixada atrás de seletor de arquivos ou instalador bloqueia após 2 minutos em segundo plano, telas de frase e segredo ocultas para serviços de acessibilidade fora da imagem do sistema em qualquer versão do Android, toques através de sobreposições recusados em todas as telas que mostram ou recebem segredos, assinatura recusada enquanto Frida ou Xposed/LSPosed estiver carregado no app ou houver depurador no build de release (nenhum dado é apagado), aviso quando a cotação de taxa ao vivo está indisponível, preferências de taxa danificadas falham de forma segura e o atualizador aceita só tags canônicas e o caminho de download deste repositório.
 - **Taxas de rede sob controle do usuário (5.XIII):** na tela Enviar, níveis **Mínima**, **Padrão** e **Rápida** e um limite opcional em lamports. A Mínima paga só a taxa base do protocolo Solana (**5.000 lamports** por assinatura, prioridade 0); a Padrão usa a mediana e a Rápida o percentil 75 das taxas de priorização recentes das contas envolvidas. Uma transferência de SOL consome **450 CU** na Mainnet (150 CU da transferência e 150 CU de cada instrução do Compute Budget) e agora pede **600 CU** (antes 1.500); as demais transações são simuladas e dimensionadas com o consumo medido + 10 % + 300 CU (antes + 20 % + 1.000 CU). O limite (entre 5.000 e 1.005.000 lamports) reduz o preço por CU para que o total nunca o ultrapasse e é verificado de novo sobre os bytes exatos da mensagem antes da autorização, de modo que nenhuma resposta de RPC eleve o custo real acima dele. Prioridade melhora o agendamento sob congestionamento, mas não garante inclusão.
 - **Superfície mínima de manifesto Android:** `MainActivity` é o único componente exportado; `UpdateStatusReceiver` permanece estritamente `android:exported="false"`; `FLAG_SECURE`, `setHideOverlayWindows(true)`, `filterTouchesWhenObscured`, `ACCESSIBILITY_DATA_SENSITIVE_YES` (Android 14+), `allowBackup=false`, regras de extração vazias e apenas 5 permissões, auditadas no APK compilado por [`tools/verify_apk_manifest.py`](tools/verify_apk_manifest.py).

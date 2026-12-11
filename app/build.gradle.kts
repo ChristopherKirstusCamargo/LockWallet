@@ -39,8 +39,8 @@ android {
         }
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${clientId("lockwallet.onedriveClientId")}\"")
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"${clientId("lockwallet.githubClientId")}\"")
-        versionCode = 35
-        versionName = "5.XIV"
+        versionCode = 36
+        versionName = "5.XV"
     }
 
     // Release signing is opt-in: pass -Plockwallet.signingProps=/path/outside/repo/signing.properties.

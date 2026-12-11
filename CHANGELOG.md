@@ -2,6 +2,33 @@
 
 Todas as mudanças relevantes de cada versão da **Lock Wallet**. Datas no formato AAAA-MM-DD. O aplicativo mantém a regra de interface limpa (sem exibir números de versão nas telas principais), utilizando `versionName` SemVer e `versionCode` monotônico no manifesto Android para atualizações seguras *in-place*.
 
+## [5.XV] — 2026-12-11 — recuperação segura em nuvem, design e animações (versionCode 36)
+
+> Nome da versão: **LockWallet 5.XV** (`versionName` `5.XV`; XV = 15). Por várias versões a Lock Wallet anunciou com orgulho "zero backup em nuvem". Continua valendo para quem quiser: sem conectar um provedor, nada sai do aparelho. A novidade é que, para quem preferir não depender só de uma folha de papel, agora existe uma cópia cifrada opcional. Não houve auditoria externa; a revisão adversarial foi interna. O APK assinado da 5.XV será publicado depois do build com a chave de release offline.
+
+### Backup criptografado em nuvem (opcional, desligado por padrão)
+- **Novo módulo `:data:backup`** (JVM puro, sem dependências externas): transporte isolado com `HttpURLConnection`, só HTTPS, allowlist de hosts, sem redirecionamentos automáticos, corpos limitados, limite de 174 B por pacote, retry com backoff e limitador local de taxa, e erros que nunca ecoam o corpo do servidor ou o token.
+- **Provedores:** OneDrive na pasta isolada do app (`approot`), com OAuth 2.0 Authorization Code + PKCE S256 e `state` no navegador externo; GitHub Gist secreto com Device Flow (escopo `gist`) e aviso prévio, sendo que o login só começa depois da confirmação explícita; adaptador do Google Drive `appDataFolder` implementado e testado, com o login nativo do Google Play services adiado (manifesto e checksums pendentes). Apple foi excluída (ADR 0026).
+- **Sem `client_secret` no APK** e sem servidor próprio. Os IDs de cliente públicos vêm de `-Plockwallet.onedriveClientId` / `-Plockwallet.githubClientId`; sem eles, os provedores aparecem como indisponíveis. Guia gratuito em [`docs/cloud-backup-setup.md`](docs/cloud-backup-setup.md).
+- **Só sai do aparelho o pacote LWRP v2** cifrado no cliente (Argon2id 64 MiB + AES-256-GCM). O cofre LWLE v2 nunca é enviado. Cada envio é baixado de novo e aberto com a senha antes de ser dado como verificado.
+- **Senha:** 8 palavras geradas por padrão (visualmente distintas de BIP-39) ou senha própria avaliada ao vivo por uma política contra ataque offline (normalização NFC, sequências, teclado, datas, blocos repetidos), com confirmação obrigatória e aviso de perda.
+- **Tokens apenas em memória**, apagados ao desconectar, ao bloquear e ao voltar ao início; o retorno do OneDrive só é aceito com login pendente e `state` correto.
+- **Restauração pelo onboarding:** Restaurar → Nuvem → provedor → autorizar → escolher a cópia → senha → confirmar o endereço → PIN → biometria → selagem transacional. Uma carteira já existente nunca é substituída.
+- **Exclusão remota** com confirmação explícita, separada da exclusão da carteira local. O backup manual em arquivo (SAF) segue igual.
+- **Textos honestos nos 10 idiomas:** removidas as afirmações absolutas de "tudo fica neste aparelho" e "zero sincronização em nuvem".
+- **Verificação:** 159.808 amostras determinísticas de fuzzing e propriedades (sementes fixas) em `:core:crypto`, `:data:backup`, `:custody:local` e `:app`, além de testes de fumaça da interface.
+- **Correções da revisão adversarial interna:** a política de senha passou a avaliar a forma NFC que o KDF realmente usa (antes, uma grafia NFD ganhava pontos indevidos) e a recusar padrões de teclado em zigue-zague; tokens de login e recuperações concluídos depois de a sessão terminar agora são descartados e apagados.
+
+### Design e animações
+- Base de movimento com suporte a "reduzir movimento" e tokens unificados de raio, folhas e toque.
+- Tipografia em `sp` inteiros e animações mais fluidas em Relâmpago, Início, teclado de PIN, Central de Segurança, tela de bloqueio, revelação de segredos e telas de nuvem.
+
+### Documentação
+- ADR 0026, modelo de ameaças (T-96 a T-105), `SECURITY.md`, READMEs e guia de configuração gratuita do OAuth.
+
+### Pendente
+- Login nativo do Google Drive, registro dos IDs de cliente do OneDrive e do GitHub, testes ponta a ponta em aparelho físico contra os provedores reais e o APK assinado da 5.XV.
+
 ## [5.XIV] — 2026-12-11 — endurecimento de segurança (versionCode 35)
 
 > Nome da versão: **LockWallet 5.XIV** (`versionName` `5.XIV`; XIV = 14). Versão dedicada a segurança, a partir de uma revisão interna somente leitura do código da 5.XIII. Não houve auditoria externa independente.

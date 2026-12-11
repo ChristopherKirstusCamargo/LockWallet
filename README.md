@@ -22,7 +22,7 @@
   <a href="README.pt-BR.md">Português</a>
 </p>
 
-Lock Wallet is an open-source, self-custody Solana wallet for Android. Keys never leave the device, every transaction is decoded and simulated locally before it can be signed, and there is no backend, account, analytics or advertising.
+Lock Wallet is an open-source, self-custody Solana wallet for Android. Seeds and private keys never leave the device in plaintext, every transaction is decoded and simulated locally before it can be signed, and there is no backend, account, analytics or advertising. It is local-first by default: the optional encrypted cloud backup stays off until you connect a provider yourself.
 
 ## Built with AI. Yes, we know how that sounds.
 
@@ -31,9 +31,9 @@ Lock Wallet was designed, written and adversarially reviewed with AI assistance,
 | Skeptic's question | What you can check |
 |---|---|
 | Is there a real test suite? | **6,000+ automated test cases** (JVM and Robolectric) across `:core:crypto`, `:core:solana`, `:custody:local`, `:data:rpc`, `:data:price` and `:app`, plus Rust unit tests for the confidential-balance bridge. Run by [`ci.yml`](.github/workflows/ci.yml) on every push to `main` and every pull request. |
-| Is it more than unit tests? | A deterministic campaign of **100,000 fuzz and property samples** across 6 domains, with fixed seeds and a published [report](docs/verification/final-report.json) and [methodology](docs/verification/methodology.md). |
+| Is it more than unit tests? | A deterministic campaign of **100,000 fuzz and property samples** across 6 domains, with fixed seeds and a published [report](docs/verification/final-report.json) and [methodology](docs/verification/methodology.md), plus **159,808 deterministic samples** dedicated to the optional cloud backup (password policy, package gates, hostile provider responses, OAuth return parsing). |
 | How is the key material protected? | **LWLE v2**, the local vault envelope: Argon2id (64 MiB, t=3) with its cost authenticated in the header, an HKDF-SHA-256 key per write, AES-256-GCM, and a non-exportable Android Keystore key. See [ADR 0024](docs/adr/0024-envelope-lwle-v2-e-atualizacao.md) and [ADR 0025](docs/adr/0025-dados-do-app-selados.md). |
-| Why were things built this way? | **25 Architecture Decision Records** in [`docs/adr/`](docs/adr/README.md), plus a living [threat model](docs/threat-model.md). |
+| Why were things built this way? | **26 Architecture Decision Records** in [`docs/adr/`](docs/adr/README.md), plus a living [threat model](docs/threat-model.md). |
 | Can I trust the APK? | Every release publishes the APK SHA-256, a pinned signing-certificate SHA-256 and a CycloneDX SBOM. The signed APK's contents can be compared against the unsigned APK built by public CI ([how](docs/RELEASE-CHECKLIST.md)). |
 | Does CI enforce the architecture? | Yes. `verifyModuleBoundaries` and `verifyForbiddenApis` fail the build on layering violations, logging, floating-point money and test-network endpoints. |
 
@@ -50,6 +50,7 @@ What we do **not** claim: there has been **no independent third-party security a
 ## Features
 
 - **Self-custody.** BIP-39 recovery phrase (12 or 24 words) and SLIP-0010 Ed25519 derivation (`m/44'/501'/n'/0'`). Seeds and keys stay on the device. Restore and export through standard formats, plus an encrypted `.lwrp` backup ([ADR 0004](docs/adr/0004-lwrp-v1.md)).
+- **Optional encrypted cloud backup.** Earlier versions listed "zero cloud backup" as a feature, and for anyone who never connects a provider it still is: nothing is synced, uploaded or scheduled automatically. For people who would rather not depend on a single sheet of paper, 5.XV adds an opt-in copy stored in the user's own OneDrive app folder or a secret GitHub Gist (Google Drive support is implemented in the transport layer, sign-in pending). Only a client-side encrypted LWRP v2 package (Argon2id 64 MiB + AES-256-GCM) leaves the device; plaintext seeds and private keys never do, and the vault file (LWLE v2) is never uploaded. No servers of our own, no `client_secret` in the APK, access tokens held in memory only ([ADR 0026](docs/adr/0026-backup-em-nuvem-opcional.md), [setup](docs/cloud-backup-setup.md)).
 - **Solana mainnet only.** SOL, SPL Token and Token-2022 (allowlisted), native staking with a curated validator list, and a transaction history journal. No embedded dApp browser, no Mobile Wallet Adapter, no swaps or bridges.
 - **No blind signing.** A closed program-and-instruction allowlist decides what can be signed. The hash reviewed on screen is the hash that gets signed, and a prior simulation is mandatory ([ADR 0006](docs/adr/0006-parser-allowlist.md), [ADR 0018](docs/adr/0018-analisador-allowlist-def.md)).
 - **Hostile-network aware.** RPC endpoints are checked against the Solana mainnet genesis hash, critical reads cross two independent endpoints, and custom RPC hosts are resolved and pinned to public IPs to resist DNS rebinding ([ADR 0019](docs/adr/0019-rede-rpc-coordenador.md)).
@@ -58,7 +59,7 @@ What we do **not** claim: there has been **no independent third-party security a
 - **Lightning Send.** Fast transfers limited to pre-approved addresses, gated by PIN plus strong biometrics for setup and per-transfer confirmation.
 - **Confidential balance (Default Ring).** Optional shielded balance through a Rust/JNI bridge that verifies proofs locally before signing ([ADR 0023](docs/adr/0023-privacy-rings-integracao.md)).
 - **Device security.** PIN with authenticated progressive back-off that never wipes the wallet, optional view-only biometric unlock ([ADR 0021](docs/adr/0021-desbloqueio-biometrico.md)), `FLAG_SECURE`, tapjacking protection, backups disabled.
-- **Private by construction.** No backend, no telemetry, no analytics, no logging in production code.
+- **Private by construction.** No backend, no telemetry, no analytics, no automatic sync, no logging in production code.
 - **Signed in-app updates.** Updates are accepted only if the APK hash and the pinned signing certificate match.
 - **Design.** Monochrome, dark-first interface with fluid motion, 10 languages and native RTL layout.
 
@@ -84,6 +85,7 @@ flowchart LR
   app[":app<br/>Compose UI, session, send policy"] --> custody[":custody:local<br/>vault, PIN, Keystore, journal"]
   app --> rpc[":data:rpc<br/>RPC coordinator"]
   app --> price[":data:price<br/>public SOL quote"]
+  app --> backup[":data:backup<br/>optional encrypted cloud transport"]
   app --> solana[":core:solana<br/>codec, analyzer, state machine"]
   custody --> crypto[":core:crypto<br/>BIP-39, SLIP-0010, Argon2id, AES-GCM"]
   custody --> solana
@@ -96,7 +98,7 @@ flowchart LR
 ## Security model
 
 - Keys are protected by the PIN-derived layer (Argon2id) and a non-exportable Android Keystore key; biometrics only unlock read access and never authorize spending without the PIN, except for the pre-approved Lightning Send path.
-- The app talks only to Solana RPC endpoints, public SOL quote sources, GitHub Releases (optional updater) and, optionally, a user-configured Helius endpoint for the confidential balance.
+- The app talks only to Solana RPC endpoints, public SOL quote sources, GitHub Releases (optional updater) and, optionally, a user-configured Helius endpoint for the confidential balance. If the user opts into cloud backup, it also talks to the chosen provider (Microsoft Graph or the GitHub API) and that provider's sign-in page in the external browser.
 - **LockWallet 5.XIV hardening** (from an internal, read-only review; there has been no external audit): custody enforces a 10 SOL ceiling on every Lightning Send transfer, new vault and biometric keys must be hardware-backed, sessions left behind a file picker or the system installer lock after 2 minutes in the background, phrase and secret screens are hidden from accessibility services outside the system image on every Android version, touches through overlays are refused on every screen that shows or types a secret, signing is refused while Frida or Xposed/LSPosed is loaded into the app or a debugger is attached to the release build (no data is ever deleted), the fee screen says when the live fee quote is unavailable, damaged fee settings fail safe, and the updater accepts only canonical tags and this repository's own download path.
 - Known limits are stated openly in [`SECURITY.md`](SECURITY.md) and the [threat model](docs/threat-model.md).
 
@@ -117,11 +119,13 @@ The signing certificate SHA-256 must be exactly:
 1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a
 ```
 
-The app pins the same value. Current signed release **LockWallet 5.XIV** (`v5.XIV`, `versionCode` 35), APK SHA-256:
+The app pins the same value. Latest signed release **LockWallet 5.XIV** (`v5.XIV`, `versionCode` 35), APK SHA-256:
 
 ```text
 e32e007dc6752e6f0bcd6ef036e66df7fa556358f15895ff52c4028da5ef5ae5
 ```
+
+**LockWallet 5.XV** (`versionCode` 36) is on `main`; its signed APK and SHA-256 will be published with the `v5.XV` release once it is built with the offline release key. Until then, no 5.XV hash is published here.
 
 The signing key is kept offline and is never part of the repository, CI or GitHub secrets. To compare a signed APK with the unsigned artifact produced by public CI, follow section 3 of [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
@@ -149,6 +153,7 @@ cargo test --locked --manifest-path native/privacy-ring/Cargo.toml --lib
 | [`docs/adr/`](docs/adr/README.md) | Architecture Decision Records |
 | [`docs/threat-model.md`](docs/threat-model.md) | Living threat model |
 | [`docs/verification/`](docs/verification/methodology.md) | Verification campaign methodology and report |
+| [`docs/cloud-backup-setup.md`](docs/cloud-backup-setup.md) | Free OAuth registrations for the optional cloud backup |
 | [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md) | Release, signing and provenance procedure |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
