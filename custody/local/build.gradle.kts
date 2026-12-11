@@ -60,6 +60,9 @@ dependencies {
     implementation(project(":core:crypto"))
     api(project(":core:solana"))
     testImplementation(libs.junit)
+    // Test-only: cross-checks the transport's LWRP shape guard against :core:crypto (ADR 0026). Production
+    // custody never depends on the cloud transport (verifyModuleBoundaries).
+    testImplementation(project(":data:backup"))
     testImplementation(libs.gson)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
