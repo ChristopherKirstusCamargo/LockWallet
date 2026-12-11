@@ -1,11 +1,16 @@
 package com.lockwallet.custody.local
 
+import com.lockwallet.core.crypto.DerivationProfile
 import com.lockwallet.core.crypto.lwrp.BackupPasswordPolicy
 import com.lockwallet.core.crypto.lwrp.BackupPasswordVerdict
 import com.lockwallet.core.crypto.lwrp.LwrpCipher
 import com.lockwallet.core.crypto.lwrp.LwrpHeader
 import com.lockwallet.core.solana.SolanaPublicKey
 import com.lockwallet.custody.local.api.RecoveryException
+import com.lockwallet.core.crypto.lwrp.LwrpPasswordException
+import com.lockwallet.core.crypto.lwrp.LwrpPayload
+import com.lockwallet.custody.local.material.AccountProfile
+import com.lockwallet.custody.local.material.DiscoveredAccount
 import com.lockwallet.custody.local.material.PendingMaterial
 import com.lockwallet.custody.local.storage.WalletState
 import java.security.MessageDigest
@@ -99,6 +104,35 @@ fun UnlockedWallet.exportCloudBackup(password: CharArray): CloudBackupPackage {
     val bytes = exportLwrp(password)
     check(CloudRecovery.isCloudShape(bytes)) { "unexpected package shape" }
     return CloudBackupPackage(bytes, info.address)
+}
+
+/**
+ * Seals a wallet that is being created (not yet in the vault) for its first cloud copy, so onboarding with a cloud
+ * account can store the encrypted package right after the local vault is sealed, without asking for the PIN again.
+ * Same order and output as [exportCloudBackup]: strict password policy, then LWRP v2 (Argon2id STRONG_V2 +
+ * AES-256-GCM) with [account] re-derived from the material and checked before sealing, then a shape check.
+ * The caller keeps ownership of [password]; the plaintext payload is wiped inside [LwrpCipher.seal].
+ */
+fun PendingMaterial.exportCloudBackup(account: DiscoveredAccount, password: CharArray): CloudBackupPackage {
+    val verdict = CloudBackupPasswords.evaluate(password)
+    if (!verdict.accepted) throw CloudBackupPasswordException(verdict)
+    if (publicKeyFor(account.profile, account.index) != account.address) {
+        throw CustodyException(CustodyException.Reason.BAD_ACCOUNT)
+    }
+    val payload = secret.withBytes { m ->
+        if (isMnemonic) {
+            val profile = account.profile.takeIf { it != AccountProfile.NONE }
+                ?: throw CustodyException(CustodyException.Reason.BAD_ACCOUNT)
+            LwrpPayload.bip39(m, DerivationProfile.ofId(profile.id)!!, account.index, account.address.toByteArray())
+        } else {
+            LwrpPayload.keypair(m, account.address.toByteArray())
+        }
+    }
+    val bytes = payload.use {
+        try { LwrpCipher.seal(it, password) } catch (e: LwrpPasswordException) { throw RecoveryException.of(e) }
+    }
+    check(CloudRecovery.isCloudShape(bytes)) { "unexpected package shape" }
+    return CloudBackupPackage(bytes, account.address)
 }
 
 /**

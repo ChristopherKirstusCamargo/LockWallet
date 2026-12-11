@@ -116,6 +116,21 @@ open class MainActivity : FragmentActivity() {
                     .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            val googleConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+                controller.externalPicker = false
+                pendingGoogleConsent?.complete(r); pendingGoogleConsent = null
+            }
+            controller.googleAuthorizer = {
+                GoogleDriveAuth.authorize(this@MainActivity) { req ->
+                    val d = kotlinx.coroutines.CompletableDeferred<androidx.activity.result.ActivityResult>()
+                    pendingGoogleConsent?.cancel(); pendingGoogleConsent = d
+                    // Google's account picker / consent sheet is a system screen over the wallet, not a departure.
+                    controller.externalPicker = true
+                    try { googleConsent.launch(req); d.await() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {
+                        controller.externalPicker = false; pendingGoogleConsent = null; null
+                    }
+                }
+            }
             controller.permissionRunner = { perm ->
                 if (ContextCompat.checkSelfPermission(this, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) true else {
                     val d = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -217,6 +232,8 @@ open class MainActivity : FragmentActivity() {
             android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
     }
+
+    private var pendingGoogleConsent: kotlinx.coroutines.CompletableDeferred<androidx.activity.result.ActivityResult>? = null
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -444,12 +461,13 @@ internal fun sensitiveScreen(s: Screen): Boolean =
     s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy ||
         s == Screen.LightningSend || (s is Screen.Settings && s.section == SettingsSection.LIGHTNING) ||
         s is Screen.Reveal || s is Screen.Export || phraseOrSecretScreen(s) ||
-        s == Screen.PinCreate || s is Screen.Send || s == Screen.StakeNew || s == Screen.Contacts || s == Screen.CloudRestore
+        s == Screen.PinCreate || s is Screen.Send || s == Screen.StakeNew || s == Screen.Contacts || s == Screen.CloudRestore ||
+        s == Screen.CloudOnboard
 
 /** Screens that show or accept a recovery phrase or private key (LW-03 accessibility shield, LW-11 overlay guard). */
 internal fun phraseOrSecretScreen(s: Screen): Boolean =
     s == Screen.ShowPhrase || s == Screen.Quiz || s is Screen.Reveal || s is Screen.RestoreInput || s is Screen.Export ||
-        s == Screen.CloudRestore
+        s == Screen.CloudRestore || s == Screen.CloudOnboard
 
 internal fun readAndClearClipboard(ctx: android.content.Context, max: Int): String? {
     val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return null

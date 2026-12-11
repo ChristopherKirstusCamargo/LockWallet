@@ -33,6 +33,34 @@ class CloudRecoveryTest {
         return (p.completeUnlock(t, pin.toCharArray()) as UnlockResult.Success).session
     }
 
+    @Test fun pendingWalletExportMatchesTheSealedWalletAndRefusesWrongAccountsOrWeakPasswords() {
+        val p = provider()
+        val pending = PendingMaterial.fromPhrase(spec.toCharArray())
+        val account = pending.discover(1)[0]
+        val pkg = pending.exportCloudBackup(account, generated.toCharArray())
+        val bytes = pkg.bytes()
+        assertEquals(126, bytes.size)
+        assertEquals(0x02, bytes[4].toInt())
+        assertEquals(account.address, pkg.address)
+        assertTrue(CloudRecovery.isCloudShape(bytes))
+        assertTrue(p.verifyCloudBackup(bytes, generated.toCharArray(), account.address))
+        // Same wallet as the one the vault seals: opening it yields the same address and the original words.
+        p.openCloudRecovery(bytes, generated.toCharArray()).use { prev ->
+            assertEquals(account.address, prev.address)
+            assertFalse(prev.alreadyInVault)
+            val words = prev.material.words(); val original = pending.words()
+            assertTrue(words.indices.all { words[it].contentEquals(original[it]) })
+            (words + original).forEach { it.fill('\u0000') }
+        }
+        val other = pending.discover(2)[1]
+        val foreign = com.lockwallet.custody.local.material.DiscoveredAccount(account.profile, account.index, other.address)
+        assertTrue(runCatching { pending.exportCloudBackup(foreign, generated.toCharArray()) }.exceptionOrNull() is CustodyException)
+        val weak = runCatching { pending.exportCloudBackup(account, "1234567890123456".toCharArray()) }.exceptionOrNull()
+        assertTrue(weak is CloudBackupPasswordException)
+        assertTrue(p.wallets().isEmpty()) // nothing persisted
+        pending.close()
+    }
+
     @Test fun transportShapeGuardMatchesCoreCrypto() {
         assertEquals(CloudRecovery.validPackageSizes, EncryptedBackupBlob.VALID_SIZES)
         assertEquals(CloudRecovery.validPackageSizes.max(), EncryptedBackupBlob.MAX_SIZE)

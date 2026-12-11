@@ -39,6 +39,9 @@ android {
         }
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${clientId("lockwallet.onedriveClientId")}\"")
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"${clientId("lockwallet.githubClientId")}\"")
+        // Google matches the app by package + signing certificate; this id only marks a build whose Android OAuth
+        // client was registered, so an unconfigured build never offers a Google sign-in that cannot succeed.
+        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${clientId("lockwallet.googleClientId")}\"")
         versionCode = 36
         versionName = "5.XV"
     }
@@ -150,6 +153,7 @@ dependencies {
     implementation(libs.camerax.camera2)
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
+    implementation(libs.play.services.auth)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

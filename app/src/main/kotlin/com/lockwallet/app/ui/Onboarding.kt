@@ -114,6 +114,7 @@ fun Welcome(c: AppController) {
         Column(Modifier.fillMaxWidth().rise(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton("Criar uma carteira", Modifier.fillMaxWidth(), tag = "create") { c.startFlow(FlowMode.CREATE) }
             PillButton("Adicionar uma carteira existente", Modifier.fillMaxWidth(), filled = false, tag = "restore") { c.startFlow(FlowMode.RESTORE) }
+            CloudPill(c)
         }
         SpacerH(12.dp)
     }

@@ -144,6 +144,7 @@ private fun ScreenContent(c: AppController, p: Platform, screen: Screen) {
         Screen.Quiz -> Quiz(c)
         Screen.RestoreMethod -> RestoreMethod(c)
         Screen.CloudRestore -> CloudRestore(c)
+        Screen.CloudOnboard -> CloudOnboard(c)
         is Screen.RestoreInput -> RestoreInput(c, p, s.kind)
         Screen.Name -> NameWallet(c)
         Screen.PinCreate -> PinCreate(c)

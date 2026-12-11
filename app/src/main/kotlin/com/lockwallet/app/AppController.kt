@@ -11,6 +11,9 @@ import com.lockwallet.custody.local.LocalSecureProvider
 import com.lockwallet.custody.local.PinVerification
 import com.lockwallet.custody.local.UnlockResult
 import com.lockwallet.custody.local.UnlockedWallet
+import com.lockwallet.custody.local.exportCloudBackup
+import com.lockwallet.custody.local.verifyCloudBackup
+import com.lockwallet.data.backup.CloudProviderId
 import com.lockwallet.custody.local.api.RecoveryException
 import com.lockwallet.custody.local.api.CustodyProviderId
 import com.lockwallet.custody.local.api.WalletInfo
@@ -112,6 +115,8 @@ sealed interface Screen {
     data object Quiz : Screen
     data object RestoreMethod : Screen
     data object CloudRestore : Screen
+    /** Welcome cloud pill: sign-in, then create-with-backup or restore, decided by the account's backups. */
+    data object CloudOnboard : Screen
     data class RestoreInput(val kind: RestoreKind) : Screen
     data object Name : Screen
     data object PinCreate : Screen
@@ -147,6 +152,10 @@ class Draft(val mode: FlowMode) {
     var account: DiscoveredAccount? = null
     var name: String = ""
     var newPin: CharArray? = null
+    /** Started from the welcome cloud pill: the connected account decides between restore and create. */
+    var cloudAuto: Boolean = false
+    /** Cloud onboarding found no backup: a new wallet is created and its encrypted copy uploaded once sealed. */
+    var cloudCreate: Boolean = false
 
     fun discard() {
         material?.close(); material = null
@@ -179,9 +188,11 @@ class AppController(
     val chain = ChainModel(this, prefs, transport, dataDir)
 
     /** Optional encrypted cloud backup (ADR 0026). Session-only: dropped on lock and on going home. */
-    val cloud = CloudBackupFlow(this, BuildConfig.ONEDRIVE_CLIENT_ID, BuildConfig.GITHUB_CLIENT_ID)
+    val cloud = CloudBackupFlow(this, BuildConfig.ONEDRIVE_CLIENT_ID, BuildConfig.GITHUB_CLIENT_ID, BuildConfig.GOOGLE_CLIENT_ID)
     /** Opens an https sign-in page in the external browser. Installed by MainActivity. */
     var browserRunner: ((String) -> Unit)? = null
+    /** Native Google authorization (Play services account picker / consent). Installed by MainActivity. */
+    var googleAuthorizer: (suspend () -> GoogleAuthResult)? = null
     /** A cloud package opened in custody, waiting for the user to confirm its address. */
     var cloudPreview by mutableStateOf<com.lockwallet.custody.local.CloudRecoveryPreview?>(null)
         private set
@@ -818,6 +829,73 @@ class AppController(
         go(Screen.Name)
     }
 
+    // ---------------------------------------------------------------- cloud onboarding (welcome pill)
+
+    /**
+     * Welcome cloud pill. Signs in to [p] and lets the account decide: an encrypted backup there leads to the restore
+     * (backup password, address check, PIN); none leads to a brand-new wallet created on this device whose encrypted
+     * copy is uploaded right after the local vault is sealed. GitHub callers show the risk sheet first.
+     */
+    fun startCloudOnboarding(p: CloudProviderId, githubAccepted: Boolean = false) {
+        if (!cloud.available(p)) { cloud.message = com.lockwallet.app.ui.CS.NOT_CONFIGURED; return }
+        discardDraft(); dropCloudPreview(); error = null
+        draft = Draft(FlowMode.RESTORE).apply { cloudAuto = true }
+        cloud.connect(p, githubAccepted = githubAccepted, auto = true)
+        if (cloud.state == CloudState.AUTHORIZING) go(Screen.CloudOnboard) else discardDraft()
+    }
+
+    /** Called by the flow once the account and its backups are known (never for a superseded sign-in). */
+    internal fun onCloudAutoDetected(backups: List<com.lockwallet.data.backup.RemoteBackup>) {
+        val d = draft?.takeIf { it.cloudAuto } ?: return
+        if (backups.isNotEmpty()) {
+            d.cloudCreate = false
+            go(Screen.CloudRestore)
+        } else {
+            d.cloudCreate = true
+            prepareCloudCreate()
+        }
+    }
+
+    /** Generates the new wallet's 12 words locally (cloud onboarding, no backup in the account). */
+    fun prepareCloudCreate() = launchOp {
+        val d = draft?.takeIf { it.cloudAuto && it.cloudCreate } ?: return@launchOp
+        if (d.material != null) return@launchOp
+        val m = io { PendingMaterial.generate(12) }
+        if (draft !== d) { m.close(); return@launchOp }
+        d.words = 12
+        d.material = m
+        d.account = m.account(AccountProfile.PRIMARY, 0)
+    }
+
+    /**
+     * Seals the new wallet's encrypted cloud package with [password] (ownership taken and wiped), opens it once
+     * locally to prove the password works, keeps the package for the upload and continues to naming and the PIN.
+     */
+    fun setCloudCreatePassword(password: CharArray) {
+        val d = draft?.takeIf { it.cloudAuto && it.cloudCreate } ?: run { password.fill('\u0000'); return }
+        launchOp {
+            try {
+                val m = d.material ?: return@launchOp
+                val a = d.account ?: return@launchOp
+                val pkg = io {
+                    m.exportCloudBackup(a, password).also { pkg ->
+                        if (!provider.verifyCloudBackup(pkg.bytes(), password, a.address)) throw IllegalStateException("package did not open")
+                    }
+                }
+                if (draft !== d || cloud.state != CloudState.CONNECTED) return@launchOp
+                cloud.holdForUpload(pkg)
+                go(Screen.Name)
+            } catch (e: com.lockwallet.custody.local.CloudBackupPasswordException) {
+                error = com.lockwallet.app.ui.CS.PW_WEAK
+            } finally {
+                password.fill('\u0000')
+            }
+        }
+    }
+
+    /** Leaves the cloud onboarding (a wallet already sealed stays; its backup can be made later in Settings). */
+    fun finishCloudOnboarding() = home()
+
     /** Takes ownership of [input] and wipes it. */
     fun submitRestore(kind: RestoreKind, input: CharArray) = launchOp {
         val d = draft ?: return@launchOp
@@ -937,7 +1015,9 @@ class AppController(
     }
 
     private fun finished(info: WalletInfo) {
-        discardDraft(); unlocked = true; refresh(); go(Screen.Detail(info.id))
+        val upload = draft?.let { it.cloudAuto && it.cloudCreate } == true && cloud.hasPendingUpload
+        discardDraft(); unlocked = true; refresh()
+        if (upload) { go(Screen.CloudOnboard); cloud.uploadPending() } else go(Screen.Detail(info.id))
     }
 
     private suspend fun passBiometric(ticket: KekTicket, title: String): Boolean {

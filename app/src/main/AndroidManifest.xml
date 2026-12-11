@@ -74,5 +74,14 @@
             tools:ignore="MissingClass"
             tools:node="remove" />
 
+        <!-- play-services-auth (native Google Drive sign-in) ships an exported RevocationBoundService for the legacy
+             GoogleSignIn API, which this app never uses (it only calls AuthorizationClient for drive.appdata).
+             Removing it keeps the exported surface to the launcher only (v2.2 §8.4); it changes nothing in how the
+             app works and does not reduce the app's or its users' security. -->
+        <service
+            android:name="com.google.android.gms.auth.api.signin.RevocationBoundService"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+
     </application>
 </manifest>

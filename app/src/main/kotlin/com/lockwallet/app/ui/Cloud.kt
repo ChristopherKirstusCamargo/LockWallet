@@ -56,7 +56,7 @@ internal fun decodeAccountPhoto(bytes: ByteArray?): ImageBitmap? = runCatching {
     BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
 }.getOrNull()
 
-private fun providerName(p: CloudProviderId) = when (p) {
+internal fun providerName(p: CloudProviderId) = when (p) {
     CloudProviderId.GOOGLE_DRIVE -> "Google Drive"
     CloudProviderId.MICROSOFT_ONEDRIVE -> "OneDrive"
     CloudProviderId.GITHUB_GIST -> "GitHub Gist"
@@ -70,7 +70,7 @@ private fun providerSub(c: AppController, p: CloudProviderId): String = if (!c.c
 
 /** Provider choice, sign-in progress and the connected account card. Shared by backup and restore. */
 @Composable
-private fun CloudAccountSection(c: AppController) {
+internal fun CloudAccountSection(c: AppController) {
     val f = c.cloud
     val sheets = LocalSheets.current
     val account = f.account
@@ -213,7 +213,7 @@ fun CloudRestore(c: AppController) {
     var pw by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf<RemoteBackup?>(null) }
     DisposableEffect(Unit) { onDispose { pw = "" } }
-    Screen(CS.RESTORE_TITLE, onBack = { c.dropCloudPreview(); f.disconnect(); c.go(com.lockwallet.app.Screen.RestoreMethod) }, imeAware = true) {
+    Screen(CS.RESTORE_TITLE, onBack = { c.dropCloudPreview(); f.disconnect(); if (c.draft?.cloudAuto == true) c.home() else c.go(com.lockwallet.app.Screen.RestoreMethod) }, imeAware = true) {
         val preview = c.cloudPreview
         if (preview != null) {
             Notice(CS.CONFIRM_ADDRESS, Ic.SHIELD)

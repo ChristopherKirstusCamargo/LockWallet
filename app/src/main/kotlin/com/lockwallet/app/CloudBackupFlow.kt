@@ -38,6 +38,19 @@ import kotlinx.coroutines.launch
 enum class CloudState { DISCONNECTED, AUTHORIZING, CONNECTED, WORKING, VERIFIED, FAILED }
 
 /**
+ * Outcome of the native Google authorization (Play services AuthorizationClient), installed by MainActivity.
+ * [Token] carries the short-lived access token characters; the receiver takes ownership and wipes them.
+ */
+sealed interface GoogleAuthResult {
+    class Token(val chars: CharArray) : GoogleAuthResult { override fun toString() = "Token(REDACTED)" }
+    /** The user closed the account picker or the consent screen. */
+    data object Cancelled : GoogleAuthResult
+    /** Google Play services is missing, outdated or disabled on this device. */
+    data object Unavailable : GoogleAuthResult
+    data object Failed : GoogleAuthResult
+}
+
+/**
  * Session-only cloud backup state. The access token, the PKCE session and the account/photo live in memory and
  * are dropped on [disconnect], on lock and when the app process dies. Nothing here is persisted.
  */
@@ -45,6 +58,7 @@ class CloudBackupFlow(
     private val c: AppController,
     internal var onedriveClientId: String,
     internal var githubClientId: String,
+    internal var googleClientId: String = "",
 ) {
     var provider by mutableStateOf<CloudProviderId?>(null); private set
     var state by mutableStateOf(CloudState.DISCONNECTED); private set
@@ -55,6 +69,22 @@ class CloudBackupFlow(
     var message by mutableStateOf<String?>(null)
     /** Pending GitHub confirmation (the risk sheet must be accepted before any GitHub sign-in starts). */
     var githubWarning by mutableStateOf(false)
+
+    /**
+     * Set by the welcome screen's cloud pill: once signed in, the account's backups decide the path (restore when one
+     * exists, otherwise create a new wallet with an automatic encrypted backup). Cleared by [disconnect].
+     */
+    var autoDetect by mutableStateOf(false); private set
+    /** Package sealed during cloud onboarding, uploaded once the new wallet is in the local vault. */
+    private var pendingUpload: com.lockwallet.custody.local.CloudBackupPackage? = null
+    /** Test seam: the transport per provider. Production always uses the real HTTPS adapters. */
+    internal var storageFactory: (CloudProviderId) -> CloudBackupStorage = { p ->
+        when (p) {
+            CloudProviderId.GOOGLE_DRIVE -> GoogleDriveBackupStorage()
+            CloudProviderId.MICROSOFT_ONEDRIVE -> OneDriveBackupStorage()
+            CloudProviderId.GITHUB_GIST -> GitHubGistBackupStorage()
+        }
+    }
 
     private var token: AccessToken? = null
     private var pkce: PkceSession? = null
@@ -67,32 +97,52 @@ class CloudBackupFlow(
         private set
 
     fun available(p: CloudProviderId): Boolean = when (p) {
-        // Google needs the Play services AuthorizationClient, not bundled in this build (ADR 0026, pending).
-        CloudProviderId.GOOGLE_DRIVE -> false
+        // Native Play services authorization; Google matches the app by package + signing certificate, the client id
+        // only marks a build whose Android OAuth client was registered (blank = not offered).
+        CloudProviderId.GOOGLE_DRIVE -> isConfiguredClientId(googleClientId)
         CloudProviderId.MICROSOFT_ONEDRIVE -> isConfiguredClientId(onedriveClientId)
         CloudProviderId.GITHUB_GIST -> isConfiguredClientId(githubClientId)
     }
 
-    private fun storage(): CloudBackupStorage = when (provider) {
-        CloudProviderId.GOOGLE_DRIVE -> GoogleDriveBackupStorage()
-        CloudProviderId.MICROSOFT_ONEDRIVE -> OneDriveBackupStorage()
-        CloudProviderId.GITHUB_GIST -> GitHubGistBackupStorage()
-        null -> throw CloudBackupException(CloudBackupError.UNAUTHORIZED)
-    }
+    private fun storage(): CloudBackupStorage = storageFactory(provider ?: throw CloudBackupException(CloudBackupError.UNAUTHORIZED))
 
     /** Starts sign-in. GitHub requires [githubWarning] to have been accepted by the caller first. */
-    fun connect(p: CloudProviderId, githubAccepted: Boolean = false) {
+    fun connect(p: CloudProviderId, githubAccepted: Boolean = false, auto: Boolean = false) {
         if (!available(p)) { message = CS.NOT_CONFIGURED; return }
         if (p == CloudProviderId.GITHUB_GIST && !githubAccepted) { githubWarning = true; return }
         disconnect()
-        provider = p; state = CloudState.AUTHORIZING; message = null
+        provider = p; state = CloudState.AUTHORIZING; message = null; autoDetect = auto
         when (p) {
             CloudProviderId.MICROSOFT_ONEDRIVE -> {
                 val s = PkceSession.create().also { pkce = it }
                 c.openCloudSignIn(MicrosoftOAuth(onedriveClientId, REDIRECT_ONEDRIVE).authorizeUrl(s))
             }
             CloudProviderId.GITHUB_GIST -> { githubWarning = false; startGitHub() }
-            CloudProviderId.GOOGLE_DRIVE -> fail(CS.NOT_CONFIGURED)
+            CloudProviderId.GOOGLE_DRIVE -> startGoogle()
+        }
+    }
+
+    /** Native account picker / consent sheet from Google Play services; the result stays in memory only. */
+    private fun startGoogle() {
+        val run = c.googleAuthorizer ?: run { fail(CS.NOT_CONFIGURED); return }
+        poller?.cancel()
+        val e = epoch
+        poller = c.scope.launch {
+            when (val r = run()) {
+                is GoogleAuthResult.Token -> {
+                    val t = try {
+                        AccessToken(r.chars, System.currentTimeMillis() + GOOGLE_TOKEN_LIFETIME_MS)
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    } finally {
+                        r.chars.fill('\u0000')
+                    }
+                    if (t == null) { if (e == epoch) fail(CS.ERR_AUTH) } else onToken(t, e)
+                }
+                GoogleAuthResult.Cancelled -> if (e == epoch) disconnect()
+                GoogleAuthResult.Unavailable -> if (e == epoch) fail(CS.GOOGLE_UNAVAILABLE)
+                GoogleAuthResult.Failed -> if (e == epoch) fail(CS.ERR_AUTH)
+            }
         }
     }
 
@@ -153,6 +203,7 @@ class CloudBackupFlow(
             if (started != epoch) return
             backups = listed
             state = CloudState.CONNECTED
+            if (autoDetect) c.onCloudAutoDetected(listed)
         } catch (e: CloudBackupException) {
             if (started == epoch) fail(errorMessage(e.error))
         }
@@ -223,6 +274,46 @@ class CloudBackupFlow(
         }
     }
 
+    /** True while a cloud-onboarding package waits for (or retries) its upload. */
+    val hasPendingUpload: Boolean get() = pendingUpload != null
+
+    /** Keeps the package sealed during cloud onboarding until the new wallet is in the vault. */
+    internal fun holdForUpload(pkg: com.lockwallet.custody.local.CloudBackupPackage) { pendingUpload = pkg }
+
+    /**
+     * Uploads the package sealed during cloud onboarding and verifies the copy read back is byte-identical to it.
+     * The package itself was opened with the password in custody before the password was wiped, so byte equality
+     * proves the cloud copy opens too. A result arriving after a lock or disconnect is dropped.
+     */
+    fun uploadPending() {
+        val pkg = pendingUpload ?: return
+        val t = token ?: run { fail(CS.ERR_AUTH); return }
+        val e = epoch
+        state = CloudState.WORKING; message = null
+        c.scope.launch {
+            try {
+                val expected = pkg.bytes()
+                val r = c.io {
+                    CloudBackupCoordinator(storage()).uploadAndVerify(t, EncryptedBackupBlob.of(pkg.bytes())) { back ->
+                        java.security.MessageDigest.isEqual(back, expected)
+                    }
+                }
+                expected.fill(0)
+                if (e != epoch) return@launch
+                if (r.state == CloudUploadState.VERIFIED) {
+                    pendingUpload = null
+                    state = CloudState.VERIFIED; message = CS.VERIFIED
+                } else fail(r.error?.let { errorMessage(it) } ?: CS.FAILED)
+            } catch (ex: CloudBackupException) {
+                if (e == epoch) fail(errorMessage(ex.error))
+            } catch (ex: kotlinx.coroutines.CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                if (e == epoch) fail(CS.FAILED)
+            }
+        }
+    }
+
     fun delete(b: RemoteBackup) {
         val t = token ?: return
         c.scope.launch {
@@ -247,6 +338,7 @@ class CloudBackupFlow(
         token?.close(); token = null
         pkce = null; deviceCode = null
         account = null; avatar = null; backups = emptyList()
+        autoDetect = false; pendingUpload = null; githubWarning = false
         provider = null; state = CloudState.DISCONNECTED
     }
 
@@ -254,6 +346,8 @@ class CloudBackupFlow(
 
     companion object {
         const val REDIRECT_ONEDRIVE = "lockwallet://oauth/onedrive"
+        /** Google access tokens last about an hour; the in-app copy is treated as expired well before that. */
+        const val GOOGLE_TOKEN_LIFETIME_MS = 50L * 60_000L
 
         fun errorMessage(e: CloudBackupError): String = when (e) {
             CloudBackupError.UNAUTHORIZED, CloudBackupError.FORBIDDEN -> CS.ERR_AUTH
