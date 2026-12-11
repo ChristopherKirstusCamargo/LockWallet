@@ -29,3 +29,4 @@ Each ADR records a decision, its context and consequences. The records are writt
 | [0023](0023-privacy-rings-integracao.md) | Solana Privacy Rings: integration, custody, RPC and security gates | Solana Privacy Rings: integração, custódia, RPC e gates de segurança |
 | [0024](0024-envelope-lwle-v2-e-atualizacao.md) | LWLE v2 envelope (authenticated KDF cost, per-file HKDF) and reversible automatic upgrade | Envelope LWLE v2 (custo KDF autenticado, HKDF por arquivo) e atualização automática reversível |
 | [0025](0025-dados-do-app-selados.md) | Sealed application data (send protections and recipient history) | Dados do aplicativo selados (proteções de envio e histórico de destinatários) |
+| [0026](0026-backup-em-nuvem-opcional.md) | Optional encrypted cloud backup (LWRP v2 only; Google Drive, OneDrive, GitHub; isolated `:data:backup`) | Backup criptografado opcional em nuvem (só LWRP v2; Google Drive, OneDrive, GitHub; `:data:backup` isolado) |

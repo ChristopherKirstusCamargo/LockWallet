@@ -11,6 +11,7 @@ flowchart LR
   app[":app<br/>Compose UI, session, send policy"] --> custody[":custody:local<br/>vault, PIN, Keystore, journal"]
   app --> rpc[":data:rpc<br/>RPC coordinator"]
   app --> price[":data:price<br/>public SOL quote"]
+  app -.-> backup[":data:backup<br/>optional encrypted cloud copy"]
   app --> solana[":core:solana<br/>codec, analyzer, state machine"]
   custody --> crypto[":core:crypto<br/>BIP-39, SLIP-0010, Argon2id, AES-GCM"]
   custody --> solana
@@ -25,10 +26,11 @@ flowchart LR
 | `:custody:local` (Android) | LWLE envelope, Keystore/StrongBox key, PIN with progressive back-off, biometric view unlock, transaction journal, confidential-balance bridge |
 | `:data:rpc` (JVM) | RPC coordinator: genesis-hash check, multiple endpoints, expiry only with dual evidence |
 | `:data:price` (JVM) | SOL quote (Coinbase, then Kraken) with fresh / stale / unavailable states |
+| `:data:backup` (JVM) | Optional cloud copy of an already-encrypted LWRP v2 package: provider contract, size and shape guards, retry and rate limits. No project dependencies; it never sees custody or crypto ([ADR 0026](adr/0026-backup-em-nuvem-opcional.md)) |
 | `native/privacy-ring` (Rust) | Confidential-balance (Default Ring) operations with approval bound to the exact message bytes |
 | `:app` | Compose UI, `AppController` (navigation and session), `ChainModel`, send protections (`policy/SendPolicy`) |
 
-`:app` cannot see `:core:crypto`; `verifyModuleBoundaries` enforces this.
+`:app` cannot see `:core:crypto`, and `:data:backup` cannot depend on any other module in any configuration; `verifyModuleBoundaries` enforces both.
 
 ## Cryptography and custody
 
@@ -58,6 +60,7 @@ flowchart LR
   │            └──────────► native/privacy-ring (Rust, JNI)
   ├──► :data:rpc ─────────► :core:solana
   ├──► :data:price (JVM, sem dependências; cotação pública HTTPS, ADR 0016)
+  ├──► :data:backup (JVM, sem dependências; só bytes LWRP v2 cifrados, ADR 0026)
   └──► :core:solana
 ```
 
@@ -70,6 +73,7 @@ flowchart LR
 | `:custody:local` (Android) | Envelope LWLE, chave no Keystore/StrongBox, PIN com espera crescente, biometria para visualização, journal, ponte do saldo confidencial |
 | `:data:rpc` (JVM) | Coordenador de RPCs (genesis hash, vários servidores, expiração com evidência dupla) |
 | `:data:price` (JVM) | Cotação do SOL (Coinbase → Kraken), estados fresco/desatualizado/indisponível |
+| `:data:backup` (JVM) | Cópia opcional em nuvem do pacote LWRP v2 já cifrado: contrato de provedor, limites de tamanho e forma, retentativas e limite de taxa; não enxerga custódia nem criptografia (ADR 0026) |
 | `native/privacy-ring` (Rust) | Operações do saldo confidencial (Default Ring), aprovação ligada aos bytes exatos |
 | `:app` | Interface Compose, `AppController` (navegação e sessão), `ChainModel`, proteções de envio (`policy/SendPolicy`) |
 
