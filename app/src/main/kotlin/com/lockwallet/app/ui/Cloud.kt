@@ -1,10 +1,12 @@
 package com.lockwallet.app.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,10 +31,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockwallet.app.AppController
 import com.lockwallet.app.CloudState
+import com.lockwallet.app.ui.foundation.LwMotion
+import com.lockwallet.app.ui.foundation.appear
+import com.lockwallet.app.ui.foundation.rememberAppear
 import com.lockwallet.custody.local.CloudBackupPasswords
 import com.lockwallet.custody.local.UnlockedWallet
 import com.lockwallet.data.backup.CloudProviderId
@@ -72,22 +79,26 @@ private fun CloudAccountSection(c: AppController) {
             val code = f.deviceCode
             if (code != null) {
                 Notice(CS.GH_CODE, Ic.KEY)
-                Text(code.userCode, color = C.text, fontSize = 28.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                val codeIn = rememberAppear(code.userCode)
+                Box(Modifier.fillMaxWidth().appear(codeIn, rise = 8.dp, scaleFrom = 0.97f).surface(LwShape.lg, hi = true).padding(vertical = 18.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(code.userCode, color = C.text, fontSize = Type.title, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                        letterSpacing = 3.sp, textAlign = TextAlign.Center)
+                }
                 Secondary(CS.GH_OPEN, icon = Ic.LINK) { c.openCloudSignIn(code.verificationUrl) }
             }
             Busy(CS.WAITING)
             Secondary(S.CANCEL) { f.cancelAuthorization() }
             return
         }
-        for (p in CloudProviderId.entries) {
+        for ((i, p) in CloudProviderId.entries.withIndex()) {
+            val cardIn = rememberAppear(Unit, Motion.stagger(i, 40L))
             ChoiceCard(providerName(p), providerSub(c, p), if (p == CloudProviderId.GITHUB_GIST) Ic.WARN else Ic.SHIELD,
-                enabled = f.available(p), tag = "cloud-${p.name.lowercase()}") {
+                enabled = f.available(p), tag = "cloud-${p.name.lowercase()}", modifier = Modifier.appear(cardIn, rise = 8.dp)) {
                 if (p == CloudProviderId.GITHUB_GIST) sheets.show {
-                    Text(CS.GH_TITLE, color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.size(12.dp))
-                    Text(CS.GH_BODY, color = C.dim, fontSize = 15.sp, lineHeight = 21.sp)
-                    Spacer(Modifier.size(18.dp))
+                    Text(CS.GH_TITLE, color = C.text, fontSize = Type.headline, fontWeight = FontWeight.Bold)
+                    Text(CS.GH_BODY, color = C.dim, fontSize = Type.bodySmall, lineHeight = 21.sp)
+                    Spacer(Modifier.size(Space.xs))
                     Primary(CS.GH_CONTINUE, tag = "cloud-gh-continue") { sheets.dismiss(); f.connect(p, githubAccepted = true) }
                     Secondary(S.CANCEL) { sheets.dismiss() }
                 } else f.connect(p)
@@ -97,13 +108,15 @@ private fun CloudAccountSection(c: AppController) {
     }
     val photo = remember(f.avatar) { decodeAccountPhoto(f.avatar) }
     val name = account.displayName ?: providerName(account.provider)
-    Row(Modifier.fillMaxWidth().clip(LwShape.lg).background(C.surface).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val accountIn = rememberAppear(account.provider to name)
+    Row(Modifier.fillMaxWidth().appear(accountIn, rise = 8.dp, scaleFrom = 0.98f).clip(LwShape.lg).background(C.surface).padding(Space.l),
+        verticalAlignment = Alignment.CenterVertically) {
         if (photo != null) Image(photo, null, Modifier.size(44.dp).clip(CircleShape).border(1.dp, C.hairline, CircleShape), contentScale = ContentScale.Crop)
         else Avatar(name, 44.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(providerName(account.provider), color = C.dim, fontSize = 13.sp)
+            Text(name, color = C.text, fontSize = Type.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(providerName(account.provider), color = C.dim, fontSize = Type.caption)
         }
     }
     Notice(CS.ACCOUNT_NOTE, Ic.INFO)
@@ -116,10 +129,9 @@ private fun DeleteRemote(c: AppController, b: RemoteBackup) {
     val sheets = LocalSheets.current
     Secondary(CS.DELETE, icon = Ic.TRASH, tag = "cloud-delete") {
         sheets.show {
-            Text(CS.DELETE, color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.size(12.dp))
+            Text(CS.DELETE, color = C.text, fontSize = Type.headline, fontWeight = FontWeight.Bold)
             Notice(CS.DELETE_CONFIRM, Ic.WARN, strong = true)
-            Spacer(Modifier.size(18.dp))
+            Spacer(Modifier.size(Space.xs))
             Primary(CS.DELETE_YES, icon = Ic.TRASH, tag = "cloud-delete-yes") { sheets.dismiss(); c.cloud.delete(b) }
             Secondary(S.CANCEL) { sheets.dismiss() }
         }
@@ -137,7 +149,10 @@ fun CloudExport(c: AppController, s: UnlockedWallet, onClose: () -> Unit) {
     DisposableEffect(Unit) { onDispose { generated?.fill('\u0000'); pw = ""; pw2 = "" } }
     Notice(CS.OPTIONAL, Ic.SHIELD)
     CloudAccountSection(c)
-    f.message?.let { m -> Notice(m, if (f.state == CloudState.VERIFIED) Ic.CHECK else Ic.X_CIRCLE, strong = f.state != CloudState.VERIFIED) }
+    f.message?.let { m ->
+        val msgIn = rememberAppear(m)
+        Box(Modifier.appear(msgIn, rise = 6.dp)) { Notice(m, if (f.state == CloudState.VERIFIED) Ic.CHECK else Ic.X_CIRCLE, strong = f.state != CloudState.VERIFIED) }
+    }
     if (f.account == null) { Secondary(S.CANCEL) { f.disconnect(); onClose() }; return }
     if (f.state == CloudState.WORKING) { Busy(CS.IN_PROGRESS); return }
     if (f.state == CloudState.VERIFIED) {
@@ -169,16 +184,23 @@ fun CloudExport(c: AppController, s: UnlockedWallet, onClose: () -> Unit) {
         }
     }
     if (f.backups.isNotEmpty()) {
-        Text(CS.BACKUPS, color = C.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        for (b in f.backups) {
-            Text(b.label(), color = C.text, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
-            val g = generated
-            val typed = own && pw.isNotEmpty() && pw == pw2
-            if (g != null || typed) Secondary(CS.VERIFY, icon = Ic.CHECK) {
-                val chars = g?.copyOf() ?: pw.toCharArray()
-                f.verify(b, chars, s.info.address)
+        Text(CS.BACKUPS, color = C.dim, fontSize = Type.caption, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = Space.s))
+        for ((i, b) in f.backups.withIndex()) {
+            val rowIn = rememberAppear(b.remoteId, Motion.stagger(i, 40L))
+            Card(Modifier.appear(rowIn, rise = 8.dp), padding = 14.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic.FILE, C.dim, 18.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(b.label(), color = C.text, fontSize = Type.meta, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val g = generated
+                val typed = own && pw.isNotEmpty() && pw == pw2
+                if (g != null || typed) Secondary(CS.VERIFY, icon = Ic.CHECK) {
+                    val chars = g?.copyOf() ?: pw.toCharArray()
+                    f.verify(b, chars, s.info.address)
+                }
+                DeleteRemote(c, b)
             }
-            DeleteRemote(c, b)
         }
     }
     Secondary(CS.DISCONNECT, tag = "cloud-disconnect") { f.disconnect() }
@@ -195,7 +217,10 @@ fun CloudRestore(c: AppController) {
         val preview = c.cloudPreview
         if (preview != null) {
             Notice(CS.CONFIRM_ADDRESS, Ic.SHIELD)
-            Text(preview.address.toBase58(), color = C.text, fontSize = 15.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+            val previewIn = rememberAppear(preview.address)
+            Box(Modifier.fillMaxWidth().appear(previewIn, rise = 8.dp).surface(LwShape.lg).padding(Space.l)) {
+                Text(preview.address.toBase58(), color = C.text, fontSize = Type.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth())
+            }
             Primary(S.CONTINUE, tag = "cloud-restore-confirm") { c.confirmCloudRecovery() }
             Secondary(S.CANCEL) { c.dropCloudPreview() }
             return@Screen
@@ -206,15 +231,20 @@ fun CloudRestore(c: AppController) {
         ErrorText(c.error)
         if (f.account == null) return@Screen
         if (f.backups.isEmpty()) { Notice(CS.NO_BACKUPS, Ic.INFO); Secondary(CS.DISCONNECT) { f.disconnect() }; return@Screen }
-        Text(CS.BACKUPS, color = C.dim, fontSize = 13.sp)
-        for (b in f.backups) ChoiceCard(b.label(), providerName(b.provider), Ic.FILE, selected = chosen?.remoteId == b.remoteId) { chosen = b }
+        Text(CS.BACKUPS, color = C.dim, fontSize = Type.caption, fontWeight = FontWeight.SemiBold)
+        for ((i, b) in f.backups.withIndex()) {
+            val rowIn = rememberAppear(b.remoteId, Motion.stagger(i, 40L))
+            ChoiceCard(b.label(), providerName(b.provider), Ic.FILE, selected = chosen?.remoteId == b.remoteId, modifier = Modifier.appear(rowIn, rise = 8.dp)) { chosen = b }
+        }
         val sel = chosen
-        if (sel != null) {
+        AnimatedVisibility(sel != null, enter = LwMotion.reveal(), exit = LwMotion.conceal()) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { if (sel != null) {
             Field(pw, { pw = it.take(256) }, CS.PASSWORD, secret = true, tag = "cloud-restore-pw")
             if (c.busy) Busy(CS.RESTORING) else Primary(CS.OPEN, enabled = pw.isNotEmpty(), tag = "cloud-restore-open") {
                 val chars = pw.toCharArray(); pw = ""
                 f.restore(sel, chars)
             }
+            } }
         }
         Secondary(CS.DISCONNECT) { f.disconnect() }
     }
