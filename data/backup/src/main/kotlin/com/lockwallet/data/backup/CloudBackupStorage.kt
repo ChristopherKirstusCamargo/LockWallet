@@ -10,7 +10,12 @@ class CloudAccount(
      * memory, and never written to disk or to logs.
      */
     val avatarUrl: String?,
-)
+    /** Avatar bytes when the provider serves the photo only with the token (OneDrive), bounded to 256 KiB. */
+    avatarBytes: ByteArray? = null,
+) {
+    private val avatar = avatarBytes?.copyOf()
+    fun avatarBytes(): ByteArray? = avatar?.copyOf()
+}
 
 /** Minimal metadata of one remote backup. Provider timestamps are informational and not trusted for ordering safety. */
 class RemoteBackup(

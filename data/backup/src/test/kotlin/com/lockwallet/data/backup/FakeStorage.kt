@@ -11,7 +11,7 @@ internal class FakeStorage : CloudBackupStorage {
     var createCalls = 0
     var deleteCalls = 0
 
-    override fun account(token: AccessToken) = CloudAccount(descriptor.id, "Conta", null)
+    override fun account(token: AccessToken) = CloudAccount(descriptor.id, "Conta", null, null)
 
     override fun list(token: AccessToken): List<RemoteBackup> =
         objects.map { (id, v) -> RemoteBackup(descriptor.id, id, v.first, v.second.size, null) }
