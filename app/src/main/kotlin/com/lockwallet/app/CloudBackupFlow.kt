@@ -43,8 +43,8 @@ enum class CloudState { DISCONNECTED, AUTHORIZING, CONNECTED, WORKING, VERIFIED,
  */
 class CloudBackupFlow(
     private val c: AppController,
-    private val onedriveClientId: String,
-    private val githubClientId: String,
+    internal var onedriveClientId: String,
+    internal var githubClientId: String,
 ) {
     var provider by mutableStateOf<CloudProviderId?>(null); private set
     var state by mutableStateOf(CloudState.DISCONNECTED); private set

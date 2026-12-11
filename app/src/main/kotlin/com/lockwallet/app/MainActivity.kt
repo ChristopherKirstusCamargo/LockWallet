@@ -243,13 +243,8 @@ open class MainActivity : FragmentActivity() {
         // Exported launcher activity accepts no external data, extras, or installer callbacks (R1). The only
         // exception is the OneDrive sign-in return, honoured solely while that sign-in is pending and its PKCE
         // state matches (checked in CloudBackupFlow / MicrosoftOAuth); anything else is dropped.
-        val data = intent.data
-        if (intent.action == android.content.Intent.ACTION_VIEW && data != null && data.scheme == "lockwallet" &&
-            data.host == "oauth" && data.path == "/onedrive" && ::controller.isInitialized
-        ) {
-            val uri = data.toString()
-            if (uri.length <= 4096) controller.cloud.onRedirect(uri)
-        }
+        val uri = oneDriveReturn(intent)
+        if (uri != null && ::controller.isInitialized) controller.cloud.onRedirect(uri)
         setIntent(android.content.Intent())
     }
 
@@ -437,6 +432,14 @@ private fun MainActivity.readProfilePhotoBounded(uri: Uri): BoundedPhotoRead = t
  * Screens where a tap authorizes, signs, reveals or types a secret: touches through partial overlays are refused there.
  * LW-11: phrase display, quiz, restore input, PIN creation, send, new stake and contacts are covered too.
  */
+/** The OneDrive sign-in return, or null for any other intent. The PKCE state is still checked by the flow. */
+internal fun oneDriveReturn(intent: android.content.Intent?): String? {
+    val data = intent?.data ?: return null
+    if (intent.action != android.content.Intent.ACTION_VIEW) return null
+    if (data.scheme != "lockwallet" || data.host != "oauth" || data.path != "/onedrive" || data.port != -1 || data.userInfo != null) return null
+    return data.toString().takeIf { it.length <= 4096 }
+}
+
 internal fun sensitiveScreen(s: Screen): Boolean =
     s is Screen.Authorize || s == Screen.Lock || s == Screen.Review || s == Screen.Privacy ||
         s == Screen.LightningSend || (s is Screen.Settings && s.section == SettingsSection.LIGHTNING) ||

@@ -178,7 +178,7 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                     val bkpLabel = tr("Backup · ${w.name}", "备份 · ${w.name}", "बैकअप · ${w.name}", "Respaldo · ${w.name}", "نسخ احتياطي · ${w.name}", "Sauvegarde · ${w.name}", "ব্যাকআপ · ${w.name}", "Backup · ${w.name}", "Cadangan · ${w.name}", "بیک اپ · ${w.name}")
                     Group(bkpLabel, Help.PHRASE) {
                         if (w.isMnemonic) { ListRow(S.VIEW_PHRASE, Ic.EYE, tag = "view-phrase") { c.go(Screen.Authorize(AuthPurpose.RevealPhrase(w.id))) }; Divider() }
-                        ListRow(S.EXPORT_LWRP, Ic.FILE, help = Help.LWRP, tag = "export") { c.exportResult = null; c.go(Screen.Authorize(AuthPurpose.ExportLwrp(w.id))) }
+                        ListRow(CS.TITLE, Ic.FILE, help = Help.LWRP, tag = "export") { c.exportResult = null; c.go(Screen.Authorize(AuthPurpose.ExportLwrp(w.id))) }
                     }
                 }
             }

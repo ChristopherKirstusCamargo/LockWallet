@@ -46,7 +46,7 @@ import com.lockwallet.data.backup.CloudProviderId
 import com.lockwallet.data.backup.RemoteBackup
 
 /** Decodes a provider photo (already capped at 256 KiB) to a small bitmap; null on anything unexpected. */
-private fun decodeAccountPhoto(bytes: ByteArray?): ImageBitmap? = runCatching {
+internal fun decodeAccountPhoto(bytes: ByteArray?): ImageBitmap? = runCatching {
     val data = bytes ?: return null
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(data, 0, data.size, o)

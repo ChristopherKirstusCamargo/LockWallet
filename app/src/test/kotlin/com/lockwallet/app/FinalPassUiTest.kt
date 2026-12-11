@@ -122,7 +122,7 @@ class FinalPassUiTest {
         fun open(section: SettingsSection) { rule.runOnUiThread { c.go(Screen.Settings(section)) }; rule.mainClock.advanceTimeBy(1_000) }
         val pages = mapOf(
             SettingsSection.SECURITY to listOf("Central de Segurança", "PIN do cofre", "Bloquear após inatividade", "Bloquear agora", "Contatos",
-                "Somente contatos", "Limite diário", "Confirmar endereço novo", "PIN em cada envio", S.VIEW_PHRASE, S.EXPORT_LWRP),
+                "Somente contatos", "Limite diário", "Confirmar endereço novo", "PIN em cada envio", S.VIEW_PHRASE, com.lockwallet.app.ui.CS.TITLE),
             SettingsSection.CURRENCY to listOf("Moeda", "Compacto", "Completo", "Cotação ao vivo"),
             SettingsSection.PRIVACY to listOf("Saldo confidencial", "Servidor da rede"),
             SettingsSection.WALLETS to listOf("Criar carteira", "Importar carteira"),
