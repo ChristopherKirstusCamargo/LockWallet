@@ -529,10 +529,19 @@ object AppUpdater {
         return u
     }
 
+    /** LW2-06: the release asset must be served from this repository's own download path for this exact tag. */
+    fun isOfficialAssetUrl(rawUrl: String, tag: String, assetName: String): Boolean {
+        val u = validateUpdateUrl(rawUrl) ?: return false
+        if (u.host?.lowercase() != "github.com" || u.rawQuery != null) return false
+        return u.rawPath == "/$REPO_OWNER/$REPO_NAME/releases/download/$tag/$assetName"
+    }
+
     fun parseReleaseJson(jsonText: String): ReleaseInfo {
         val root = JSONObject(jsonText)
         val tag = root.optString("tag_name").trim()
         require(tag.isNotEmpty()) { "Release sem tag válida." }
+        // LW2-06: a tag outside the canonical version format is never offered as an update.
+        require(tag.startsWith("v") && isNewerTag(tag, tag.removePrefix("v")) == false) { "Release sem tag válida." }
         val assets = root.optJSONArray("assets")
             ?: throw IllegalArgumentException("Release sem artefatos.")
         var apkUrl: String? = null
@@ -541,12 +550,13 @@ object AppUpdater {
             val a = assets.getJSONObject(i)
             val name = a.optString("name")
             val url = a.optString("browser_download_url")
-            if (name == APK_ASSET_NAME) apkUrl = url
-            if (name == SHA256_ASSET_NAME) shaUrl = url
+            // LW2-06: a duplicated official asset name is ambiguous; refuse the release instead of "last one wins".
+            if (name == APK_ASSET_NAME) { require(apkUrl == null) { "Release com APK duplicado." }; apkUrl = url }
+            if (name == SHA256_ASSET_NAME) { require(shaUrl == null) { "Release com .sha256 duplicado." }; shaUrl = url }
         }
-        val validApk = apkUrl?.takeIf { validateUpdateUrl(it) != null }
+        val validApk = apkUrl?.takeIf { validateUpdateUrl(it) != null && isOfficialAssetUrl(it, tag, APK_ASSET_NAME) }
             ?: throw IllegalArgumentException("APK oficial ausente ou com URL inválida na Release.")
-        val validSha = shaUrl?.takeIf { validateUpdateUrl(it) != null }
+        val validSha = shaUrl?.takeIf { validateUpdateUrl(it) != null && isOfficialAssetUrl(it, tag, SHA256_ASSET_NAME) }
             ?: throw IllegalArgumentException("Arquivo .sha256 oficial ausente ou com URL inválida na Release.")
         val body = root.optString("body", "").take(1000)
         return ReleaseInfo(tag, validApk, validSha, null, body)

@@ -4,6 +4,7 @@ import com.lockwallet.app.update.AppUpdater
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -114,6 +115,32 @@ class AppUpdaterTest {
         val evilAssetUrlJson = validJson.replace("https://github.com/", "https://attacker.example/")
         val failed = runCatching { AppUpdater.parseReleaseJson(evilAssetUrlJson) }.isFailure
         assertTrue(failed)
+    }
+
+    /** LW2-06: strict tag, no duplicated assets, and the download path must be this repository and this tag. */
+    @Test fun lw206ReleaseJsonRejectsMalformedTagDuplicatesAndForeignRepoPaths() {
+        fun json(tag: String, apk: String, sha: String, extra: String = "") = """
+            {"tag_name": "$tag", "assets": [
+              {"name": "LockWallet.apk", "browser_download_url": "$apk"},
+              {"name": "LockWallet.apk.sha256", "browser_download_url": "$sha"}$extra
+            ]}
+        """.trimIndent()
+        val base = "https://github.com/ChristopherKirstusCamargo/LockWallet/releases/download"
+        fun ok(tag: String) = json(tag, "$base/$tag/LockWallet.apk", "$base/$tag/LockWallet.apk.sha256")
+        assertEquals("v5.XIV", AppUpdater.parseReleaseJson(ok("v5.XIV")).tagName)
+        assertEquals("v5.12.0", AppUpdater.parseReleaseJson(ok("v5.12.0")).tagName)
+        for (bad in listOf("latest", "v5.XIIII", "5.XIV", "v5.xiv", "vXIV.0", "v5.14.0-beta")) {
+            assertTrue(bad, runCatching { AppUpdater.parseReleaseJson(ok(bad)) }.isFailure)
+        }
+        val dup = json("v5.XIV", "$base/v5.XIV/LockWallet.apk", "$base/v5.XIV/LockWallet.apk.sha256",
+            ",\n{\"name\": \"LockWallet.apk\", \"browser_download_url\": \"$base/v5.XIV/LockWallet.apk\"}")
+        assertTrue(runCatching { AppUpdater.parseReleaseJson(dup) }.isFailure)
+        val foreign = "https://github.com/someone/LockWallet/releases/download/v5.XIV"
+        assertTrue(runCatching { AppUpdater.parseReleaseJson(json("v5.XIV", "$foreign/LockWallet.apk", "$base/v5.XIV/LockWallet.apk.sha256")) }.isFailure)
+        assertTrue(runCatching { AppUpdater.parseReleaseJson(json("v5.XIV", "$base/v5.XIII/LockWallet.apk", "$base/v5.XIV/LockWallet.apk.sha256")) }.isFailure)
+        assertTrue(runCatching { AppUpdater.parseReleaseJson(json("v5.XIV", "$base/v5.XIV/LockWallet.apk?x=1", "$base/v5.XIV/LockWallet.apk.sha256")) }.isFailure)
+        assertTrue(AppUpdater.isOfficialAssetUrl("$base/v5.XIV/LockWallet.apk", "v5.XIV", "LockWallet.apk"))
+        assertFalse(AppUpdater.isOfficialAssetUrl("$base/v5.XIV/../v5.XIII/LockWallet.apk", "v5.XIV", "LockWallet.apk"))
     }
 
     @Test fun r7StatusCallbackIntentUsesApplicationContextAndExplicitPrivateReceiver() {
