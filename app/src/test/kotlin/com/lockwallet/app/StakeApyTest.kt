@@ -12,7 +12,7 @@ class StakeApyTest {
     private fun v(e: CuratedValidator, commission: Int, stake: Long) =
         ValidatorInfo(SolanaPublicKey.fromBase58(e.vote), SolanaPublicKey.fromBase58(e.node), commission, stake, 1, false)
 
-    private val live = Curated.LIST.map { v(it, 0, 100_000_000_000_000_000L) } // 600M SOL staked in total
+    private val live = Curated.LIST.take(6).map { v(it, 0, 100_000_000_000_000_000L) } // 600M SOL staked in total
 
     @Test fun networkApyIsInflationTimesSupplyOverActiveStake() {
         // 4.2 % validator inflation, 1B SOL supply, 600M SOL staked ⇒ 7.0 %.
@@ -39,7 +39,7 @@ class StakeApyTest {
     }
 
     @Test fun simpleViewShowsTheFiveBestPickableEntriesFirst() {
-        val views = Curated.LIST.mapIndexed { i, e ->
+        val views = Curated.LIST.take(6).mapIndexed { i, e ->
             CuratedView(e, live[i], if (i == 0) CuratedStatus.COMMISSION_UP else CuratedStatus.OK, i * 100, 1.0, 1.0 - i * 0.01)
         }
         val top = Curated.top(views, 0.07)

@@ -152,7 +152,7 @@ fun SendToken(c: AppController, p: Platform, account: String) {
     val h = c.chain.holding(account)
     var to by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
-    var scanning by remember { mutableStateOf(false) }
+    val openScanner = rememberQrScanSheet(c) { to = it; if (c.error != null) c.error = null }
     val name = h?.let { c.chain.tokenName(it) } ?: "token"
     val mintDecimals = h?.mint?.decimals
     val parsedUnits = if (mintDecimals != null && amount.isNotBlank()) runCatching { com.lockwallet.app.UserAmount.units(amount, mintDecimals) }.getOrNull() else null
@@ -175,7 +175,8 @@ fun SendToken(c: AppController, p: Platform, account: String) {
     }) {
         if (h == null || h.mint == null) { Body(S.TOKEN_GONE); return@Screen }
         c.chain.wallet()?.let { w ->
-            FromCard(w.name, w.id, name, if (c.hideBalance) SS.HIDDEN_AVAILABLE else SS.available(shownAmountOf(h))) {
+            FromCard(w.name, w.id, name, if (c.hideBalance) SS.HIDDEN_AVAILABLE else SS.available(shownAmountOf(h)),
+                photoPath = c.profilePhotoPath(w.id), photoRevision = c.profilePhotoRevision) {
                 TokenAvatar(name, 42.dp, Modifier.shared("logo-$account"))
             }
         }
@@ -188,9 +189,7 @@ fun SendToken(c: AppController, p: Platform, account: String) {
             quickActions = quickActions,
             onMax = { amount = amountOf(h) },
         )
-        AddressField(to, { to = it; if (c.error != null) c.error = null }, "token-to", c, p, TK.DEST_WALLET) { scanning = true }
-        if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
-        PrivacyDisclosureCard()
+        AddressField(to, { to = it; if (c.error != null) c.error = null }, "token-to", c, p, TK.DEST_WALLET) { openScanner() }
         Row(verticalAlignment = Alignment.CenterVertically) { Body(TK.TOKEN_ACCOUNT, modifier = Modifier.weight(1f)); HelpIcon(Help.ATA, 16.dp) }
     }
 }

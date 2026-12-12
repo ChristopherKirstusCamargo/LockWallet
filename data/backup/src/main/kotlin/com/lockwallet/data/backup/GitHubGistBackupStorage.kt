@@ -26,7 +26,7 @@ class GitHubGistBackupStorage internal constructor(
         SecureHttp.requireSuccess(r, rateLimitReason = r.header("X-RateLimit-Remaining") == "0")
         val u = J.obj(r.body)
         val login = J.str(u, "login")
-        return CloudAccount(descriptor.id, J.str(u, "name")?.takeIf { it.isNotBlank() }?.let { "$it (@$login)" } ?: login?.let { "@$it" }, J.str(u, "avatar_url"), null)
+        return CloudAccount(descriptor.id, J.str(u, "name")?.takeIf { it.isNotBlank() }?.let { "$it (@$login)" } ?: login?.let { "@$it" }, J.str(u, "avatar_url"), null, login?.lowercase())
     }
 
     override fun list(token: AccessToken): List<RemoteBackup> {

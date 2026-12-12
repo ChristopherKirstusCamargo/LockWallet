@@ -148,7 +148,11 @@ open class MainActivity : FragmentActivity() {
                 androidx.compose.runtime.mutableStateOf<((ByteArray?) -> Unit)?>(null)
             }
             val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+                // If the activity was recreated while the gallery was open, the in-composition callback is gone:
+                // the controller still knows which profile asked, so the photo is never dropped.
+                val pendingWallet = controller.endProfilePhotoPick()
                 val callback = onProfilePhotoPicked.value
+                    ?: pendingWallet?.let { id -> { bytes: ByteArray? -> if (bytes != null) controller.prepareProfilePhoto(id, bytes) } }
                 onProfilePhotoPicked.value = null
                 if (uri == null) {
                     callback?.invoke(null)
@@ -208,13 +212,15 @@ open class MainActivity : FragmentActivity() {
                 pasteSecret = { readAndClearClipboard(this, 400) },
                 haptics = { controller.prefs.haptics },
                 pickProfilePhoto = { walletId, callback ->
-                    // The picker may background the app; return to the profile only after fresh biometric or PIN authentication.
-                    controller.profilePhotoReturnWalletId = walletId
+                    // The system gallery is a picker over the wallet, not a departure: the session is kept within the
+                    // same bounded LW-02 ceiling as the document picker (abandoned ⇒ locked by the watchdog).
+                    controller.beginProfilePhotoPick(walletId)
                     onProfilePhotoPicked.value = { bytes -> callback(bytes) }
                     try {
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     } catch (_: Exception) {
                         onProfilePhotoPicked.value = null
+                        controller.endProfilePhotoPick()
                         controller.profilePhotoReturnWalletId = null
                         callback(null)
                     }

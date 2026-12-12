@@ -170,7 +170,7 @@ class MainUiTest {
         rule.onNodeWithTag("home-receive").assertExists()
         rule.onNodeWithTag("asset-sol").assertExists()
         rule.onNodeWithTag("home-receive").performClick()
-        rule.onNodeWithTag("qr").assertExists()
+        rule.onNodeWithTag("qr-open").assertExists()
         rule.onNodeWithTag("copy").performScrollTo().performClick(); rule.waitForIdle()
         assertEquals(listOf(c.wallets.first().address.toBase58()), copied)
     }

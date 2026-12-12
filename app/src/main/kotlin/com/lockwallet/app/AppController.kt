@@ -380,9 +380,27 @@ class AppController(
     val canUseBiometric: Boolean get() =
         bioReady && !biometricPolicyRefreshing && !finalizingManualLock && !manualLockFailClosed
 
-    /** The photo picker returns to this wallet's profile only after fresh authentication. */
+    /** Wallet whose profile opened the photo picker; after a lock it returns there once authenticated again. */
     var profilePhotoReturnWalletId: String? = null
         internal set
+
+    /** The gallery opens over the wallet: keep the session (bounded by the LW-02 watchdog) instead of locking mid-pick. */
+    fun beginProfilePhotoPick(walletId: String) {
+        profilePhotoReturnWalletId = walletId
+        externalPicker = true
+    }
+
+    /**
+     * The gallery returned (or failed to open). Drops the picker flag. Returns the wallet that asked so a result
+     * arriving after an activity recreation is still applied. While the session is still open the post-unlock
+     * return target is not needed and is cleared; after a watchdog lock it is kept for the next unlock.
+     */
+    fun endProfilePhotoPick(): String? {
+        externalPicker = false
+        val id = profilePhotoReturnWalletId
+        if (unlocked) profilePhotoReturnWalletId = null
+        return id
+    }
 
     /** Durable KDF status is derived from each authenticated local envelope, not a transient UI flag. */
     var legacyKdfWalletCount by mutableStateOf(-1)
@@ -1031,7 +1049,7 @@ class AppController(
     private fun finished(info: WalletInfo) {
         val upload = draft?.let { it.cloudAuto && it.cloudCreate } == true && cloud.hasPendingUpload
         discardDraft(); unlocked = true; refresh()
-        if (upload) { go(Screen.CloudOnboard); cloud.uploadPending() } else go(Screen.Detail(info.id))
+        if (upload) { go(Screen.CloudOnboard); cloud.uploadPending(info.id) } else go(Screen.Detail(info.id))
     }
 
     private suspend fun passBiometric(ticket: KekTicket, title: String): Boolean {
@@ -1230,6 +1248,7 @@ class AppController(
                 try { io { provider.removeWallet(s) } } finally { s.close() }
                 // The wallet's local profile photo goes with it.
                 io { runCatching { prefs.profilePhotos.remove(purpose.walletId) } }
+                prefs.setCloudBinding(purpose.walletId, null)
                 // Security review: re-select so no balance/activity of the deleted wallet stays on screen.
                 closeOpened(); refresh(); chain.wallet()?.let { chain.select(it.id) }; go(Screen.Home)
             }

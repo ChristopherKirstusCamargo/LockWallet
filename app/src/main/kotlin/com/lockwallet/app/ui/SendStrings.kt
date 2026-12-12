@@ -2,6 +2,21 @@ package com.lockwallet.app.ui
 
 /** Send, review, transaction status and confidential-balance copy. All 10 supported languages. */
 object SS {
+    val PUBLIC_PILL get() = tr("Public", "公开", "सार्वजनिक", "Público", "عام", "Public", "পাবলিক", "Público", "Publik", "عوامی")
+    val UNDERSTOOD get() = tr("Understood", "知道了", "समझ गया", "Entendido", "فهمت", "Compris", "বুঝেছি", "Entendi", "Mengerti", "سمجھ گیا")
+    val FEE_LOW_TITLE get() = tr("Limit below the network fee", "上限低于网络费", "सीमा नेटवर्क शुल्क से कम है", "Límite por debajo de la comisión de red", "الحد أقل من رسوم الشبكة", "Plafond sous les frais réseau", "সীমা নেটওয়ার্ক ফি-র চেয়ে কম", "Limite abaixo da taxa da rede", "Batas di bawah biaya jaringan", "حد نیٹ ورک فیس سے کم ہے")
+    val FEE_LOW_BODY get() = tr(
+        "Solana charges a fixed base fee of 5,000 lamports per signature. With a lower limit, transactions are stopped before signing and nothing is sent.",
+        "Solana 对每个签名收取固定的 5,000 lamports 基础费用。上限更低时，交易会在签名前被拦截，不会发送任何内容。",
+        "Solana हर हस्ताक्षर पर 5,000 lamports का तय मूल शुल्क लेता है। इससे कम सीमा पर लेनदेन हस्ताक्षर से पहले रोक दिए जाते हैं और कुछ नहीं भेजा जाता।",
+        "Solana cobra una comisión base fija de 5.000 lamports por firma. Con un límite menor, las transacciones se detienen antes de firmar y no se envía nada.",
+        "تفرض Solana رسومًا أساسية ثابتة قدرها 5,000 lamports لكل توقيع. مع حد أقل، تُوقف المعاملات قبل التوقيع ولا يُرسل أي شيء.",
+        "Solana facture des frais de base fixes de 5 000 lamports par signature. Avec un plafond inférieur, les transactions sont arrêtées avant la signature et rien n’est envoyé.",
+        "Solana প্রতি স্বাক্ষরে ৫,০০০ lamports নির্দিষ্ট মূল ফি নেয়। এর চেয়ে কম সীমায় লেনদেন স্বাক্ষরের আগেই থামানো হয় এবং কিছুই পাঠানো হয় না।",
+        "A Solana cobra uma taxa base fixa de 5.000 lamports por assinatura. Com um limite menor, as transações são barradas antes da assinatura e nada é enviado.",
+        "Solana mengenakan biaya dasar tetap 5.000 lamports per tanda tangan. Dengan batas lebih rendah, transaksi dihentikan sebelum ditandatangani dan tidak ada yang dikirim.",
+        "Solana ہر دستخط پر 5,000 lamports کی مقررہ بنیادی فیس لیتا ہے۔ اس سے کم حد پر ٹرانزیکشنز دستخط سے پہلے روک دی جاتی ہیں اور کچھ نہیں بھیجا جاتا۔",
+    )
     val OVER_BALANCE get() = tr("Exceeds available balance.", "超过可用余额。", "उपलब्ध शेष से अधिक।", "Supera el saldo disponible.", "يتجاوز الرصيد المتاح.", "Dépasse le solde disponible.", "উপলব্ধ ব্যালেন্সের বেশি।", "Acima do saldo disponível.", "Melebihi saldo yang tersedia.", "دستیاب بیلنس سے زیادہ۔")
     val SEND get() = tr("Send", "发送", "भेजें", "Enviar", "إرسال", "Envoyer", "পাঠান", "Enviar", "Kirim", "بھیجیں")
     val PREPARING get() = tr("Preparing and testing…", "正在准备并测试…", "तैयार और जाँच की जा रही है…", "Preparando y probando…", "جارٍ التحضير والاختبار…", "Préparation et test…", "প্রস্তুত ও পরীক্ষা করা হচ্ছে…", "Preparando e testando…", "Menyiapkan dan menguji…", "تیاری اور جانچ ہو رہی ہے…")

@@ -39,7 +39,7 @@ class CuratedOrderTest {
         // 0 % with 99 % credits beats 5 % with 100 %, which beats 2 % with 90 %.
         val got = order(listOf(live(L[0], 0, listOf(990L, 990L, 990L, 1L)), live(L[2], 5), live(L[4], 2, listOf(900L, 900L, 900L, 1L)),
             live(L[1], 0), live(L[3], 0), live(L[5], 0)))
-        assertEquals(listOf(L[1], L[3], L[5], L[0], L[2], L[4]), got) // L1/L3/L5 tie at 100 % → list order
+        assertEquals(listOf(L[1], L[3], L[5], L[0], L[2], L[4]), got.take(6)) // L1/L3/L5 tie at 100 % → list order
     }
 
     @Test fun safetyAlwaysWinsOverReturn() {

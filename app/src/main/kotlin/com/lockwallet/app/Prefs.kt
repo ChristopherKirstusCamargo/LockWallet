@@ -76,6 +76,11 @@ class Prefs(context: Context, private val records: SealedRecords? = null) {
         set(v) { sp.edit().putString("wallet", v).apply() }
 
     /** Wallet ids with a verified off-device backup (LWRP export read back and opened). Phrase wallets need none. */
+    /** Cloud provider/account a wallet's backup is linked to (no token, no password; the account key is hashed). */
+    fun cloudBinding(walletId: String): CloudBinding? = CloudBinding.decode(sp.getString("cloudBind.$walletId", null))
+    fun setCloudBinding(walletId: String, b: CloudBinding?) {
+        if (b == null) sp.edit().remove("cloudBind.$walletId").apply() else sp.edit().putString("cloudBind.$walletId", b.encode()).apply()
+    }
     var backedUp: Set<String>
         get() = sp.getStringSet("backedUp", emptySet())!!.toSet()
         set(v) { sp.edit().putStringSet("backedUp", v).apply() }
@@ -216,7 +221,7 @@ internal fun decodeFeePreference(tierName: String?, capRaw: Long): com.lockwalle
         null -> com.lockwallet.data.rpc.FeeTier.STANDARD
         else -> com.lockwallet.data.rpc.FeeTier.entries.firstOrNull { it.name == tierName } ?: com.lockwallet.data.rpc.FeeTier.MINIMUM
     }
-    val range = com.lockwallet.data.rpc.FeePreference.MIN_TOTAL_LAMPORTS..com.lockwallet.data.rpc.FeePreference.MAX_TOTAL_LAMPORTS
+    val range = com.lockwallet.data.rpc.FeePreference.MIN_CAP_LAMPORTS..com.lockwallet.data.rpc.FeePreference.MAX_TOTAL_LAMPORTS
     val cap = when {
         capRaw == 0L -> null
         capRaw in range -> capRaw

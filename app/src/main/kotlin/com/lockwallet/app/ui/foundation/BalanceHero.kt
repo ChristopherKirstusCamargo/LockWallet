@@ -189,10 +189,6 @@ fun BalanceHero(
         Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(labels.caption, color = C.dim, fontSize = HeroMetrics.Caption, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("hero-caption"))
-            if (state.canToggle && state.fiatCode != null) {
-                Spacer(Modifier.width(8.dp))
-                UnitSwitch(state.fiatCode, state.unit, onSelect = { u -> if (u != state.unit) { haptic(Haptic.TICK); onToggleUnit() } })
-            }
         }
         Spacer(Modifier.height(6.dp))
 
@@ -298,25 +294,6 @@ fun BalanceHero(
         if (container == HeroContainer.Baseline) {
             Spacer(Modifier.height(16.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.glassBorder).testTag("hero-baseline"))
-        }
-    }
-}
-
-/** Fiat | SOL segmented chip (Phantom style): selected = filled light chip, the other = dim text. */
-@Composable
-private fun UnitSwitch(fiatCode: String, unit: HeroUnit, onSelect: (HeroUnit) -> Unit) {
-    Row(Modifier.clip(CircleShape).background(C.glass).border(1.dp, C.glassBorder, CircleShape).padding(2.dp).testTag("hero-unit"),
-        verticalAlignment = Alignment.CenterVertically) {
-        for ((u, label) in listOf(HeroUnit.FIAT to fiatCode, HeroUnit.SOL to "SOL")) {
-            val sel = u == unit
-            val bg by animateColorAsState(if (sel) C.text else Color.Transparent, LwMotion.fadeIn(LwMotion.SHORT), label = "unitBg")
-            val fg by animateColorAsState(if (sel) C.bg else C.dim, LwMotion.fadeIn(LwMotion.SHORT), label = "unitFg")
-            Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                modifier = Modifier.clip(CircleShape).background(bg)
-                    .semantics { role = Role.Tab; selected = sel }
-                    .pressable(haptic = null) { onSelect(u) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                    .testTag("hero-unit-${u.name.lowercase()}"))
         }
     }
 }

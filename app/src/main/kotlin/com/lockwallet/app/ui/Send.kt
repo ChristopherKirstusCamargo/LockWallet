@@ -71,8 +71,8 @@ import com.lockwallet.data.rpc.TxKind
 fun SendSol(c: AppController, p: Platform) {
     var to by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
-    var scanning by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { if (c.scanOnOpen) { c.scanOnOpen = false; c.requestCamera { scanning = true } } }
+    val openScanner = rememberQrScanSheet(c) { to = it; if (c.error != null) c.error = null }
+    LaunchedEffect(Unit) { if (c.scanOnOpen) { c.scanOnOpen = false; c.requestCamera { openScanner() } } }
     val w = c.chain.wallet()
     val v = valuation(c)
     val avail = v.lamports
@@ -107,6 +107,7 @@ fun SendSol(c: AppController, p: Platform) {
                 it.name, it.id, "Solana",
                 solAvailLine,
                 subtitle = if (!c.hideBalance && v.liquidValue != null && v.fiat != null) formatFiat(v.liquidValue, v.fiat) else null,
+                photoPath = c.profilePhotoPath(it.id), photoRevision = c.profilePhotoRevision,
             ) {
                 SolLogo(42.dp, Modifier.shared("logo-sol"))
             }
@@ -121,10 +122,8 @@ fun SendSol(c: AppController, p: Platform) {
             quickActions = quickFractions,
             onMax = { if (to.isNotBlank()) c.chain.reviewSol(to, "", max = true) else c.error = S.MAX_NEEDS_DEST },
         )
-        AddressField(to, { to = it; if (c.error != null) c.error = null }, "send-to", c, p) { scanning = true }
-        if (scanning) QrScanner(onAddress = { to = it; scanning = false }, onMessage = { c.error = it; scanning = false }, onClose = { scanning = false })
+        AddressField(to, { to = it; if (c.error != null) c.error = null }, "send-to", c, p) { openScanner() }
         FeeSelector(c, to)
-        PrivacyDisclosureCard()
     }
 }
 
@@ -161,18 +160,41 @@ fun PrivacyDisclosureCard(review: Boolean = false) {
     }
 }
 
+/** Glass "Public" pill on the send card; a tap explains why a traditional transfer is public. */
 @Composable
-fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle: String? = null, logo: @Composable () -> Unit) =
+fun PublicPill() {
+    val sheets = LocalSheets.current
+    Text(SS.PUBLIC_PILL, color = C.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+        modifier = Modifier.clip(CircleShape).background(C.glass).border(1.dp, C.glassBorder, CircleShape)
+            .pressable(haptic = Haptic.TICK) {
+                sheets.show {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).surface(CircleShape, hi = true), contentAlignment = Alignment.Center) { Icon(Ic.GLOBE, size = 18.dp) }
+                        Spacer(Modifier.width(12.dp))
+                        Text(SS.VISIBILITY_TITLE, color = C.text, fontSize = Type.headline, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    }
+                    Body(SS.VIS_GENERAL + SS.VIS_HINT)
+                    Primary(SS.UNDERSTOOD, tag = "public-info-ok") { sheets.dismiss() }
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 6.dp).testTag("public-pill"))
+}
+
+@Composable
+fun FromCard(name: String, id: String, asset: String, balance: String?, subtitle: String? = null,
+             photoPath: String? = null, photoRevision: Int = 0, logo: @Composable () -> Unit) =
     Column(Modifier.fillMaxWidth().surface(LwShape.lg).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             logo(); Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 WordSafeText(asset, TextStyle(color = C.text, fontSize = 16.sp, fontWeight = FontWeight.Bold), maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Avatar(name, 16.dp, Modifier)
+                    Avatar(name, 20.dp, Modifier, photoPath, photoRevision)
                     Text(name, color = C.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            Spacer(Modifier.width(8.dp))
+            PublicPill()
         }
         // Balance on its own full-width line: big or long amounts shrink instead of being cut ("4,20 bi SOL dis…").
         Row(Modifier.fillMaxWidth().clip(LwShape.sm).background(C.surfaceHi).padding(horizontal = 12.dp, vertical = 10.dp),

@@ -1098,9 +1098,25 @@ fun Avatar(
         if (photo != null) {
             ProfilePictureView(photo)
         } else {
-            Text(name.trim().take(1).uppercase().ifEmpty { "L" }, color = C.text, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
+            // Tight metrics: no font padding and a line exactly one em tall, so small discs never clip the letter.
+            val em = (size.value * 0.44f).sp
+            Text(avatarInitial(name), color = C.text, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+                style = TextStyle(fontSize = em, lineHeight = em, fontWeight = FontWeight.Bold,
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                        androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
         }
     }
+}
+
+/** First visible character of a name (a whole grapheme such as an emoji or accented letter), uppercased; "L" when blank. */
+internal fun avatarInitial(name: String): String {
+    val t = name.trim()
+    if (t.isEmpty()) return "L"
+    val it = java.text.BreakIterator.getCharacterInstance()
+    it.setText(t)
+    val end = it.next().takeIf { e -> e > 0 } ?: 1
+    return t.substring(0, end).uppercase()
 }
 
 @Composable

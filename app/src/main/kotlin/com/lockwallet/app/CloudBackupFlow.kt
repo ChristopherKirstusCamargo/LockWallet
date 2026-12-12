@@ -54,6 +54,34 @@ sealed interface GoogleAuthResult {
  * Session-only cloud backup state. The access token, the PKCE session and the account/photo live in memory and
  * are dropped on [disconnect], on lock and when the app process dies. Nothing here is persisted.
  */
+/**
+ * Where a wallet's cloud backup lives: one provider and (when the provider reports one) one account. Stored per
+ * wallet in local preferences; [keyHash] is a SHA-256 of the provider's account id, never the id, a token or a password.
+ */
+data class CloudBinding(val provider: CloudProviderId, val keyHash: String?, val label: String?) {
+    fun encode(): String = listOf(provider.name, keyHash.orEmpty(), label.orEmpty().replace("\n", " ").take(64)).joinToString("\n")
+
+    /** True if [account] (provider + id) is the bound one. An unknown id on either side falls back to the provider. */
+    fun matches(provider: CloudProviderId, accountKey: String?): Boolean {
+        if (provider != this.provider) return false
+        val bound = keyHash ?: return true
+        val k = accountKey ?: return false
+        return hashKey(k) == bound
+    }
+
+    companion object {
+        fun of(account: CloudAccount): CloudBinding = CloudBinding(account.provider, account.accountKey?.let { hashKey(it) }, account.displayName)
+        fun hashKey(k: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(k.trim().toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        fun decode(raw: String?): CloudBinding? {
+            val parts = raw?.split("\n") ?: return null
+            if (parts.size != 3) return null
+            val p = CloudProviderId.entries.firstOrNull { it.name == parts[0] } ?: return null
+            return CloudBinding(p, parts[1].takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }, parts[2].ifEmpty { null })
+        }
+    }
+}
+
 class CloudBackupFlow(
     private val c: AppController,
     internal var onedriveClientId: String,
@@ -95,6 +123,12 @@ class CloudBackupFlow(
      */
     internal var epoch = 0L
         private set
+
+    /** Set by the settings backup screen: the link of the wallet being backed up (null = not linked yet). */
+    var binding by mutableStateOf<CloudBinding?>(null)
+
+    /** Providers ever offered in the app. OneDrive is not offered anywhere. */
+    fun userProviders(): List<CloudProviderId> = USER_PROVIDERS.filter { p -> binding?.let { it.provider == p } ?: true }
 
     fun available(p: CloudProviderId): Boolean = when (p) {
         // Native Play services authorization; Google matches the app by package + signing certificate, the client id
@@ -195,6 +229,10 @@ class CloudBackupFlow(
             val st = storage()
             val acct = c.io { st.account(t) }
             if (started != epoch) return // disconnected meanwhile: disconnect() already wiped the token
+            val bound = binding
+            if (bound != null && !bound.matches(acct.provider, acct.accountKey)) {
+                disconnect(); message = CS.BOUND_MISMATCH; return
+            }
             account = acct
             val photo = acct.avatarBytes() ?: c.io { AvatarFetcher().fetch(acct.avatarUrl) }
             if (started != epoch) return
@@ -218,6 +256,9 @@ class CloudBackupFlow(
     /** Seals [session] with [password] (ownership taken and wiped), uploads a new object and verifies it. */
     fun backup(session: UnlockedWallet, password: CharArray) {
         val t = token ?: run { password.fill('\u0000'); fail(CS.ERR_AUTH); return }
+        val acct = account
+        val bound = c.prefs.cloudBinding(session.info.id)
+        if (acct == null || (bound != null && !bound.matches(acct.provider, acct.accountKey))) { password.fill('\u0000'); fail(CS.BOUND_MISMATCH); return }
         state = CloudState.WORKING; message = null
         c.scope.launch {
             try {
@@ -229,6 +270,7 @@ class CloudBackupFlow(
                     }
                 }
                 if (r.state == CloudUploadState.VERIFIED) {
+                    if (bound == null) c.prefs.setCloudBinding(session.info.id, CloudBinding.of(acct)).also { binding = CloudBinding.of(acct) }
                     state = CloudState.VERIFIED; message = CS.VERIFIED
                     backups = runCatching { c.io { storage().list(t) } }.getOrDefault(backups)
                 } else fail(r.error?.let { errorMessage(it) } ?: CS.FAILED)
@@ -269,6 +311,10 @@ class CloudBackupFlow(
                 val blob = c.io { CloudBackupCoordinator(storage()).download(t, b) }
                 val ok = c.io { c.provider.verifyCloudBackup(blob.bytes(), password, expected) }
                 state = if (ok) CloudState.VERIFIED else CloudState.FAILED
+                val acct = account
+                if (ok && acct != null) c.wallets.firstOrNull { it.address == expected }?.let { w ->
+                    if (c.prefs.cloudBinding(w.id) == null) c.prefs.setCloudBinding(w.id, CloudBinding.of(acct))
+                }
                 message = if (ok) CS.VERIFY_OK else CS.VERIFY_BAD
             } catch (e: CloudBackupException) {
                 fail(errorMessage(e.error))
@@ -289,8 +335,9 @@ class CloudBackupFlow(
      * The package itself was opened with the password in custody before the password was wiped, so byte equality
      * proves the cloud copy opens too. A result arriving after a lock or disconnect is dropped.
      */
-    fun uploadPending() {
+    fun uploadPending(walletId: String? = null) {
         val pkg = pendingUpload ?: return
+        val acct = account
         val t = token ?: run { fail(CS.ERR_AUTH); return }
         val e = epoch
         state = CloudState.WORKING; message = null
@@ -306,6 +353,7 @@ class CloudBackupFlow(
                 if (e != epoch) return@launch
                 if (r.state == CloudUploadState.VERIFIED) {
                     pendingUpload = null
+                    if (walletId != null && acct != null) c.prefs.setCloudBinding(walletId, CloudBinding.of(acct))
                     state = CloudState.VERIFIED; message = CS.VERIFIED
                 } else fail(r.error?.let { errorMessage(it) } ?: CS.FAILED)
             } catch (ex: CloudBackupException) {
@@ -350,6 +398,8 @@ class CloudBackupFlow(
 
     companion object {
         const val REDIRECT_ONEDRIVE = "lockwallet://oauth/onedrive"
+        /** The only providers shown to the user (backup, restore and the welcome pill). */
+        val USER_PROVIDERS = listOf(CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GITHUB_GIST)
         /** Google access tokens last about an hour; the in-app copy is treated as expired well before that. */
         const val GOOGLE_TOKEN_LIFETIME_MS = 50L * 60_000L
 

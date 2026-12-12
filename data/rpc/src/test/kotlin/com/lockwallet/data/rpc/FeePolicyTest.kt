@@ -134,7 +134,8 @@ class FeePolicyTest {
     @Test fun capParsing() {
         assertEquals(5_000L, FeePreference.parseCap("5000"))
         assertEquals(7_800L, FeePreference.parseCap(" 7.800 "))
-        assertNull(FeePreference.parseCap("4999"))
+        assertEquals(4_999L, FeePreference.parseCap("4999"))
+        assertNull(FeePreference.parseCap("0"))
         assertNull(FeePreference.parseCap(""))
         assertNull(FeePreference.parseCap("-1"))
         assertNull(FeePreference.parseCap("1e9"))
@@ -143,5 +144,8 @@ class FeePolicyTest {
         assertEquals(FeePreference.MAX_TOTAL_LAMPORTS, FeePreference.parseCap(FeePreference.MAX_TOTAL_LAMPORTS.toString()))
     }
 
-    @Test(expected = IllegalArgumentException::class) fun ceilingBelowBaseFeeIsRejected() { FeePreference(FeeTier.MINIMUM, 4_999L) }
+    @Test(expected = IllegalArgumentException::class) fun zeroCeilingIsRejected() { FeePreference(FeeTier.MINIMUM, 0L) }
+
+    /** 5.XIX: a ceiling below the base fee is the user's choice; every transaction is then refused before signing. */
+    @Test fun ceilingBelowBaseFeeIsAcceptedButNeverSigns() { assertEquals(4_999L, FeePreference(FeeTier.MINIMUM, 4_999L).maxTotalLamports) }
 }

@@ -27,10 +27,11 @@ class GoogleDriveBackupStorage internal constructor(
     }
 
     override fun account(token: AccessToken): CloudAccount {
-        val r = http.execute("GET", "$apiBase/drive/v3/about?fields=user(displayName,photoLink)", token, maxBody = SecureHttp.JSON_MAX)
+        val r = http.execute("GET", "$apiBase/drive/v3/about?fields=user(displayName,photoLink,permissionId,emailAddress)", token, maxBody = SecureHttp.JSON_MAX)
         check(r)
         val user = J.obj(r.body)["user"] as? Map<*, *>
-        return CloudAccount(descriptor.id, user?.let { J.str(it, "displayName") }, user?.let { J.str(it, "photoLink") }, null)
+        val key = user?.let { J.str(it, "permissionId") ?: J.str(it, "emailAddress")?.lowercase() }
+        return CloudAccount(descriptor.id, user?.let { J.str(it, "displayName") }, user?.let { J.str(it, "photoLink") }, null, key)
     }
 
     override fun list(token: AccessToken): List<RemoteBackup> {

@@ -34,7 +34,7 @@ class Hardening514Test {
     }
 
     @Test fun damagedCeilingNeverOpens() {
-        for (bad in listOf(-1L, 1L, FeePreference.MIN_TOTAL_LAMPORTS - 1, FeePreference.MAX_TOTAL_LAMPORTS + 1, Long.MAX_VALUE, Long.MIN_VALUE)) {
+        for (bad in listOf(-1L, FeePreference.MAX_TOTAL_LAMPORTS + 1, Long.MAX_VALUE, Long.MIN_VALUE)) {
             assertEquals(FeePreference.MIN_TOTAL_LAMPORTS, decodeFeePreference("FAST", bad).maxTotalLamports)
         }
     }

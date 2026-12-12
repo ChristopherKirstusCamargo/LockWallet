@@ -13,20 +13,26 @@ enum class FeeTier { MINIMUM, STANDARD, FAST }
 
 /** User fee choice: a [tier] and an optional hard ceiling on the total network fee in lamports. */
 data class FeePreference(val tier: FeeTier = FeeTier.STANDARD, val maxTotalLamports: Long? = null) {
-    init { require(maxTotalLamports == null || maxTotalLamports >= MIN_TOTAL_LAMPORTS) }
+    init { require(maxTotalLamports == null || maxTotalLamports in MIN_CAP_LAMPORTS..MAX_TOTAL_LAMPORTS) }
 
     companion object {
         /** Real minimum a single-signature transaction can cost: the protocol base fee. */
         const val MIN_TOTAL_LAMPORTS = FeeMath.LAMPORTS_PER_SIGNATURE
+        /**
+         * Lowest ceiling the user may type. A ceiling below [MIN_TOTAL_LAMPORTS] is allowed on purpose (the user decides);
+         * since no transaction can pay less than the base fee, every transaction is then refused before signing
+         * (FEE_OVER_CAP), so nothing is ever sent or charged. The app warns about it when such a ceiling is entered.
+         */
+        const val MIN_CAP_LAMPORTS = 1L
         /** Highest ceiling the user may type (0.001 SOL priority + base fee), matching [TxCoordinator.MAX_OWN_PRIORITY]. */
         const val MAX_TOTAL_LAMPORTS = TxCoordinator.MAX_OWN_PRIORITY + FeeMath.LAMPORTS_PER_SIGNATURE
         val DEFAULT = FeePreference()
 
-        /** Parses a user ceiling; null for blank, invalid, below the base fee or above [MAX_TOTAL_LAMPORTS]. */
+        /** Parses a user ceiling; null for blank, invalid, zero or above [MAX_TOTAL_LAMPORTS]. */
         fun parseCap(text: String): Long? {
             val t = text.trim().replace(".", "").replace(",", "").replace(" ", "")
             if (t.isEmpty() || t.length > 12 || !t.all { it in '0'..'9' }) return null
-            return t.toLong().takeIf { it in MIN_TOTAL_LAMPORTS..MAX_TOTAL_LAMPORTS }
+            return t.toLong().takeIf { it in MIN_CAP_LAMPORTS..MAX_TOTAL_LAMPORTS }
         }
     }
 }

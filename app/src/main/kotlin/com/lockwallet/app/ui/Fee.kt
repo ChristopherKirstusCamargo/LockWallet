@@ -23,6 +23,9 @@ import com.lockwallet.core.solana.tx.FeeMath
 import com.lockwallet.data.rpc.FeePreference
 import com.lockwallet.data.rpc.FeeTier
 
+/** True when a fee ceiling cannot cover the protocol base fee of a single signature. */
+internal fun feeCapBelowBase(cap: Long?): Boolean = cap != null && cap < FeePreference.MIN_TOTAL_LAMPORTS
+
 internal fun feeTierLabel(t: FeeTier): String = when (t) {
     FeeTier.MINIMUM -> tr("Minimum", "最低", "न्यूनतम", "Mínima", "الأدنى", "Minimum", "সর্বনিম্ন", "Mínima", "Minimum", "کم سے کم")
     FeeTier.STANDARD -> tr("Standard", "标准", "सामान्य", "Estándar", "عادي", "Standard", "সাধারণ", "Padrão", "Standar", "معیاری")
@@ -50,6 +53,20 @@ fun FeeSelector(c: AppController, to: String) {
     val dest = to.trim().takeIf { it.length >= 32 }
     LaunchedEffect(dest, fv) { c.chain.refreshSendFeeBudgets(dest) }
     val budgets = c.chain.sendFeeBudgets
+    // A ceiling under the protocol base fee is allowed but explained once per value, after typing pauses.
+    val sheets = LocalSheets.current
+    var acknowledgedLow by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(capText) {
+        val cap = FeePreference.parseCap(capText) ?: return@LaunchedEffect
+        if (!feeCapBelowBase(cap) || cap == acknowledgedLow) return@LaunchedEffect
+        kotlinx.coroutines.delay(1_100)
+        acknowledgedLow = cap
+        sheets.show {
+            Text(SS.FEE_LOW_TITLE, color = C.text, fontSize = Type.headline, fontWeight = FontWeight.Bold)
+            Body(SS.FEE_LOW_BODY)
+            Primary(SS.UNDERSTOOD, tag = "fee-low-ok") { sheets.dismiss() }
+        }
+    }
     // Same card anatomy as the amount and recipient cards above it: label inside, 24 dp corners, 16 dp padding.
     Column(
         Modifier.fillMaxWidth().surface(LwShape.lg).padding(16.dp).testTag("fee-selector"),
@@ -104,16 +121,16 @@ fun FeeSelector(c: AppController, to: String) {
             if (capText.isNotEmpty() && FeePreference.parseCap(capText) == null) {
                 Text(
                     tr(
-                        "Between ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} and ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
-                        "范围：${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} 至 ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}。",
-                        "${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} से ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)} के बीच।",
-                        "Entre ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} y ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
-                        "بين ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} و${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
-                        "Entre ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} et ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
-                        "${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} থেকে ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}।",
-                        "Entre ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} e ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
-                        "Antara ${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} dan ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
-                        "${feeLamports(FeePreference.MIN_TOTAL_LAMPORTS)} سے ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)} تک۔",
+                        "Between ${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} and ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
+                        "范围：${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} 至 ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}。",
+                        "${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} से ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)} के बीच।",
+                        "Entre ${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} y ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
+                        "بين ${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} و${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
+                        "Entre ${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} et ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
+                        "${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} থেকে ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}।",
+                        "Entre ${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} e ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
+                        "Antara ${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} dan ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)}.",
+                        "${feeLamports(FeePreference.MIN_CAP_LAMPORTS)} سے ${feeLamports(FeePreference.MAX_TOTAL_LAMPORTS)} تک۔",
                     ),
                     color = C.warn, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("fee-cap-invalid"),
                 )

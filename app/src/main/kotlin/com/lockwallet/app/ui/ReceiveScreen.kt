@@ -76,7 +76,11 @@ fun Receive(c: AppController, p: Platform) {
         }
         val address = w.address.toBase58()
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-            QrTile(address, minOf(maxWidth, 288.dp))
+            val sheets = LocalSheets.current
+            val side = minOf(maxWidth, 288.dp)
+            Box(Modifier.clip(LwShape.xl).pressable(haptic = Haptic.TICK) { sheets.show { QrPopupContent(address) } }.testTag("qr-open")) {
+                QrTile(address, side)
+            }
         }
         // Whose address this is: avatar + name, centred under the code (X profile identity, small).
         val roomy = androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.3f
@@ -113,12 +117,16 @@ private fun CopyPill(address: String, p: Platform) {
 }
 
 /** White rounded QR tile with rounded modules and a black lock badge in the middle; settles in once. */
+/** The bare QR code (white tile, rounded modules, lock badge) at [side], without the entry animation. */
 @Composable
-private fun QrTile(address: String, side: Dp) {
+fun QrImage(address: String, side: Dp) = QrTile(address, side, animate = false)
+
+@Composable
+private fun QrTile(address: String, side: Dp, animate: Boolean = true) {
     val matrix = remember(address) {
         QRCodeWriter().encode(address, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))
     }
-    val appear = remember(address) { Animatable(if (Motion.reduced) 1f else 0f) }
+    val appear = remember(address) { Animatable(if (Motion.reduced || !animate) 1f else 0f) }
     LaunchedEffect(address) { appear.animateTo(1f, LwMotion.settle()) }
     Box(
         Modifier.size(side).graphicsLayer { val s = 0.96f + 0.04f * appear.value; scaleX = s; scaleY = s; alpha = appear.value }

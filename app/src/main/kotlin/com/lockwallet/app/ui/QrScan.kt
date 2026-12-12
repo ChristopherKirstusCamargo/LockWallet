@@ -15,6 +15,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +37,36 @@ import java.util.concurrent.atomic.AtomicBoolean
  * No Google Play services, no network; frames never leave the analyzer. CAMERA is requested only when the user
  * taps "Ler QR". Only an address is returned; Solana Pay transaction requests are refused.
  */
+/**
+ * Opens the QR reader as a clean in-window popup (the shared sheet host, never a separate Dialog window, so
+ * FLAG_SECURE and obscured-touch filtering still apply): only the camera viewfinder, dismissed by a tap outside,
+ * a drag or Back. A valid address fills the field and closes the popup at once.
+ */
+@Composable
+fun rememberQrScanSheet(c: com.lockwallet.app.AppController, onAddress: (String) -> Unit): () -> Unit {
+    val sheets = LocalSheets.current
+    val latest = androidx.compose.runtime.rememberUpdatedState(onAddress)
+    return androidx.compose.runtime.remember(sheets, c) {
+        {
+            sheets.show {
+                QrScanner(
+                    onAddress = { a -> sheets.dismiss(); latest.value(a) },
+                    onMessage = { m -> sheets.dismiss(); c.error = m },
+                    onClose = { sheets.dismiss() },
+                )
+            }
+        }
+    }
+}
+
+/** Full-size QR of [address] in the same clean popup: just the code, nothing else. */
+@Composable
+fun QrPopupContent(address: String) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        QrImage(address, minOf(maxWidth, 360.dp))
+    }
+}
+
 @Composable
 fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose: () -> Unit) {
     val owner = LocalLifecycleOwner.current
@@ -44,7 +75,7 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
     val boundProvider = androidx.compose.runtime.remember { java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>(null) }
     val executor = androidx.compose.runtime.remember { Executors.newSingleThreadExecutor() }
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-      androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(300.dp).clip(LwShape.xl)) {
+      androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(340.dp).clip(LwShape.xl).testTag("qr-scanner")) {
         AndroidView(factory = { c ->
             val view = PreviewView(c)
             val future = ProcessCameraProvider.getInstance(c)
@@ -93,7 +124,7 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
                 }
             }, ContextCompat.getMainExecutor(c))
             view
-        }, modifier = Modifier.fillMaxWidth().height(300.dp))
+        }, modifier = Modifier.fillMaxWidth().height(340.dp))
         // Viewfinder brackets (white over the camera image in both themes).
         androidx.compose.foundation.Canvas(Modifier.matchParentSize().padding(36.dp)) {
             val l = size.minDimension * 0.18f; val w = 4.dp.toPx(); val col = androidx.compose.ui.graphics.Color.White
@@ -105,8 +136,6 @@ fun QrScanner(onAddress: (String) -> Unit, onMessage: (String) -> Unit, onClose:
             }
         }
       }
-        Body(S.QR_HINT)
-        Secondary(OS.CLOSE_CAMERA, icon = Ic.CLOSE) { onClose() }
     }
     DisposableEffect(Unit) {
         onDispose {

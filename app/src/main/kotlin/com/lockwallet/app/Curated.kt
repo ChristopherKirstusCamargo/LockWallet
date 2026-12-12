@@ -34,13 +34,19 @@ object Curated {
     /** Rise over the recorded baseline (percentage points) that counts as a "commission jump". */
     const val JUMP_POINTS = 2
 
-    /** Verified on-chain 2026-11-19 (epoch 1091) via getVoteAccounts — see docs/adr/0022-validadores-curados.md. */
+    /**
+     * Widely known operators, verified on-chain 2026-12-12 (epoch 1112) via getVoteAccounts (vote account, node identity,
+     * commission, active and non-delinquent) and cross-checked against each node's on-chain validator-info name and
+     * published website. Baselines are the commission observed then; "since" is the first epoch with stake.
+     */
     val LIST = listOf(
-        CuratedValidator("Shinobi Systems", "BLADE1qNA1uNjRgER6DtUFf7FU3c1TWLLdpPeEcKatZ2", "Ninja1spj6n9t5hVYgF3PdnYz2PLnkt7rvaw3firmjs", 0, "since epoch 160"),
-        CuratedValidator("Solana Compass", "EARNynHRWg6GfyJCmrrizcZxARB3HVzcaasvNa8kBS72", "CMPSSdrTnRQBiBGTyFpdCc3VMNuLWYWaSkE8Zh5z6gbd", 0, "since epoch 242"),
-        CuratedValidator("Chainflow", "CAf8jfgqhia5VNrEF4A7Y9VLD3numMq9DVSceq7cPhNY", "2mMGsb5uy1Q4Dvezr8HK2E8SJoChcb2X7b61tJPaVHHd", 5, "since epoch 67"),
-        CuratedValidator("Overclock", "AS3nKBQfKs8fJ8ncyHrdvo4FDT6S8HMRhD75JjCcyr1t", "C1ocKDYMCm2ooWptMMnpd5VEB2Nx4UMJgRuYofysyzcA", 0, "since epoch 318"),
-        CuratedValidator("Stakeconomy", "GNZ1PAAS33davY4Q1BMEpZEpVBtRtGvSpcTH5wYVkkVt", "4QNekaDqrLmUENqkVhGCJrgHziPxkX9kridbKwunx9su", 2, "since epoch 174"),
+        CuratedValidator("Helius", "he1iusunGwqrNtafDtLdhsUQDFvo13z9sUa36PauBtk", "HEL1USMZKAL2odpNBj2oCjffnFGaYwmbGmyewGv1e2TU", 0, "since epoch 595"),
+        CuratedValidator("Jupiter", "CatzoSMUkTRidT5DwBxAC2pEtnwMBTpkCepHkFgZDiqb", "JUPiTERkf97eKN222JwY7bkpWuJnwqKtT44fsbJfhkr", 5, "since epoch 590"),
+        CuratedValidator("Jito", "J1to1yufRnoWn81KYg1XkTWzmKjnYSnmE2VY8DGUJ9Qv", "2X5yarNUWGyyiJDtRoPATvJYeNecvWG7zCkBrY2J1to1", 4, "since epoch 325"),
+        CuratedValidator("Anza", "anza1Vgz2kcN9Qo6ECvf43v8RxBzQ7UpvxFoxJtLmGz", "anza1rXDVhy1NfVNtsbT3kSBh2jgB1BGZUKuUibSAJd", 0, "since epoch 776"),
+        CuratedValidator("Solflare", "48Za4qpPrYz7v7aDhPhjHZwh7ahtWkye8vjqDYEUy9iV", "LwXL9d7Ug3fYPABPLGqw2irN2HJtKVXuVz4zi7DXxTs", 5, "since epoch 1070"),
+        CuratedValidator("Laine", "GE6atKoWiQ2pt3zL7N13pjNHjdLVys8LinG8qeJLcAiL", "LA1NEzryoih6CQW3gwQqJQffK2mKgnXcjSQZSRpM3wc", 5, "since epoch 217"),
+        CuratedValidator("Everstake", "9QU2QSxhb24FUX3Tu2FpczXjpK3VYrvRudywSZaM29mF", "EvnRmnMrd69kFdbLMxWkTn1icZ7DCceRhvmb2SJXqDo4", 7, "since epoch 84"),
         CuratedValidator("Nansen", "2NxEEbhqqj1Qptq5LXLbDTP5tLa9f7PqkU8zNgxbGU9P", "CoG8d9Fp2TFJRkAmrPMiPsGhQWHzdTTVoegEp9svRgmJ", 0, "since epoch 302"),
     )
 

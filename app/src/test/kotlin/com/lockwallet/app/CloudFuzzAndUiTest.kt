@@ -149,7 +149,8 @@ class CloudUiSmokeTest {
 
     @Test fun blankClientIdsRenderDisabledProvidersWithoutCrashing() {
         val (c, opened) = open()
-        for (tag in listOf("cloud-google_drive", "cloud-microsoft_onedrive", "cloud-github_gist")) rule.onNodeWithTag(tag).assertExists()
+        for (tag in listOf("cloud-google_drive", "cloud-github_gist")) rule.onNodeWithTag(tag).assertExists()
+        rule.onNodeWithTag("cloud-microsoft_onedrive").assertDoesNotExist()
         rule.onNodeWithTag("cloud-github_gist").performScrollTo().performClick(); rule.mainClock.advanceTimeBy(800)
         rule.onNodeWithText(CS.GH_TITLE).assertDoesNotExist()
         assertTrue(opened.isEmpty()); assertEquals(CloudState.DISCONNECTED, c.cloud.state)

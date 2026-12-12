@@ -12,6 +12,8 @@ class CloudAccount(
     val avatarUrl: String?,
     /** Avatar bytes when the provider serves the photo only with the token (OneDrive), bounded to 256 KiB. */
     avatarBytes: ByteArray? = null,
+    /** Stable, non-secret account identifier used only to keep a wallet's backup on one account (null = unknown). */
+    val accountKey: String? = null,
 ) {
     private val avatar = avatarBytes?.copyOf()
     fun avatarBytes(): ByteArray? = avatar?.copyOf()
