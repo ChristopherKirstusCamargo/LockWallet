@@ -41,10 +41,10 @@ What we do **not** claim: there has been **no independent third-party security a
 ## Screens
 
 <p align="center">
-  <img src="docs/assets/screens.png" alt="Lock Wallet: home, stake, confidential balance, transaction review, Lightning Send and lock screen" width="100%">
+  <img src="docs/assets/screens.png" alt="Lock Wallet screens: welcome, home, stake, send, transaction review, Lightning Send, Lightning Send settings and lock screen" width="100%">
 </p>
 
-<sub>UI renders from the project's Robolectric suite with placeholder data, so glass blur is not shown. The interface language follows the device locale (these captures use pt-BR).</sub>
+<sub>UI renders from the project's Robolectric suite with placeholder data, so glass blur is not shown. The interface language follows the device locale (these captures use en-US).</sub>
 
 ## Features
 
