@@ -125,4 +125,17 @@ object TxText {
         "confirmed" -> state(TransactionState.CONFIRMED)
         else -> state(TransactionState.PROCESSED)
     }
+
+    /**
+     * Localized reason for an on-chain failure. The node's error is raw technical JSON (e.g. an InstructionError
+     * tuple); it is never shown verbatim. Unknown errors add nothing: the explorer link holds the full detail.
+     */
+    fun failure(err: String?): String? {
+        val e = err ?: return null
+        return when {
+            "InsufficientFundsForRent" in e -> S.NET_RENT
+            "InsufficientFunds" in e || "AccountNotFound" in e -> S.NET_INSUFFICIENT
+            else -> null
+        }
+    }
 }

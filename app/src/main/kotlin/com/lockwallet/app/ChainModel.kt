@@ -1695,13 +1695,17 @@ internal object PrivacyErrors {
         is ChainModel.UserError -> e.message ?: com.lockwallet.app.ui.RV.CONF_PREPARE_FAILED
         is com.lockwallet.data.rpc.PrivacyPrepBlockedException -> com.lockwallet.app.ui.TxText.blocker(e.blocker)
         is com.lockwallet.data.rpc.RpcException ->
-            if (e.kind == com.lockwallet.data.rpc.RpcException.Kind.RPC_ERROR) refused(e.message.orEmpty()) else S.rpc(e)
+            if (e.kind == com.lockwallet.data.rpc.RpcException.Kind.RPC_ERROR) refused(e) else S.rpc(e)
         is com.lockwallet.custody.local.CustodyException -> S.reason(e.reason)
         is org.json.JSONException -> com.lockwallet.app.ui.RV.CONF_BAD_RESPONSE
         else -> native(e.message.orEmpty(), scanning)
     }
 
-    private fun refused(m: String): String = when {
+    private fun refused(e: com.lockwallet.data.rpc.RpcException): String = refused(e.message.orEmpty(), e.rpcCode)
+
+    /** Coordinator refusals carry no JSON-RPC code; a node's own error (with a code) goes through [S.refused]. */
+    private fun refused(m: String, code: Long?): String = when {
+        code != null -> S.refused(code, m)
         "simula" in m -> com.lockwallet.app.ui.TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.SIMULATION_FAILED)
         "blockhash" in m -> S.BLOCKHASH_EXPIRED
         "reconcilia" in m -> com.lockwallet.app.ui.TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.BUSY)

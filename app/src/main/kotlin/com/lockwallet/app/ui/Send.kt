@@ -595,7 +595,7 @@ fun TxStatus(c: AppController, p: Platform, sig: String) {
         when (r.state) {
             TransactionState.UNKNOWN -> Notice(S.TX_UNKNOWN, Ic.CLOCK, Help.EXPIRY)
             TransactionState.EXPIRED -> Notice(S.TX_EXPIRED, Ic.INFO, Help.EXPIRY)
-            TransactionState.FAILED -> Notice(S.TX_FAILED + (r.detail?.let { " ($it)" } ?: ""), Ic.X_CIRCLE)
+            TransactionState.FAILED -> Notice(S.TX_FAILED + (TxText.failure(r.detail)?.let { " $it" } ?: ""), Ic.X_CIRCLE)
             else -> {}
         }
         Label(SS.SIGNATURE)

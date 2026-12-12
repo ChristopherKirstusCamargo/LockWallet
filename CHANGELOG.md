@@ -2,7 +2,7 @@
 
 All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD format. The app keeps its clean-interface rule (no version numbers on the main screens) and uses a SemVer `versionName` plus a monotonic `versionCode` in the Android manifest for safe *in-place* updates.
 
-## [5.XX] - 2026-12-12 - confidential balance audit: no UI freezes, localized errors, the fee limit honoured and a clean exit from failed authorizations (versionCode 41)
+## [5.XX] - 2026-12-12 - confidential balance audit fixes, cleaner Lightning Send screens and translated network errors (versionCode 41)
 
 An end-to-end audit of the confidential balance (Solana Privacy Rings, Default Ring): lifecycle and lock wiping, the native session bridge, V1 transaction preparation and the confidential screen. Every finding was checked against the code; the confirmed bugs below are fixed and covered by tests.
 
@@ -14,6 +14,18 @@ An end-to-end audit of the confidential balance (Solana Privacy Rings, Default R
 - **No dead end after a failed confidential authorization:** when the confirmation PIN was accepted but the operation could not be signed (validity expired, a send protection blocked it, or the review was gone), the app stayed on the PIN screen, where typing the PIN again could only fail. It now returns to the confidential screen to prepare again, or to Home when the confidential session has ended, with the reason shown.
 - **Checked and confirmed working:** wallet and network switches and locks wipe the session and pending review; the review is bound to the exact operation, amount and destination, and the native layer re-verifies the exact message and hash before custody signs; signing requires a PIN session; message, hash and signature buffers are wiped; the public-wallet loss guard, dual-RPC simulation and validity bounds hold; withdrawal destination protections apply; the confidential screen respects hidden balances and screenshot protection; the "Public" pill appears only on public sends.
 - Covered by the new `ConfidentialBalanceAuditTest` and `ConfidentialSessionCloseTest`, a new `CoordinatorTest` case and the updated version test.
+
+### Lightning Send
+
+- **A cleaner send screen:** the screen now follows the regular Send layout: the account card, the centred amount with SOL shown once, one recipient card and one speed card. The recipient card shows the selected trusted address in full before confirmation; when several addresses are saved, they appear as compact chips in the same card instead of a separate list. The speed card holds the 2x–5x selector and a single network fee line. Removed: the five-line fee breakdown (base fee, priority, impact versus 2x, estimated total and quote source), the Compute Budget note, the repeated "Authentication" line, the no-biometrics banner (the 0.5 SOL cap stays as one line above the confirm button and as the amount warning) and the fee preview on the empty state, which now shows only a short title, one line and the setup button.
+- **A cleaner settings screen:** the default speed uses the same speed card. Saved addresses are listed first, followed by the form to add a new one. The explanatory paragraphs were replaced by one short cue ("PIN + biometrics · one new address per hour"), which becomes a countdown while the one-hour interval is active. The address field gained a QR scan button, and the in-screen help text was shortened to three plain sentences.
+- **Security unchanged:** opening and changing Lightning settings still requires the PIN; the 10 SOL custody ceiling, the 0.5 SOL limit without biometrics, contacts-only mode, the daily limit, the one-hour interval between new addresses, the integrity check of saved addresses, screenshot protection and the resume-after-unlock exclusion all work as before.
+
+### Network errors
+
+- **Translated network refusals:** when a Solana RPC node returned a JSON-RPC error on the regular path (balance, tokens, staking, preparing a send), the app showed "Network refused:" followed by the node's raw message, which was English or technical in every language and let any endpoint put its own words on screen. The node's message is now classified by its standard error code and never shown. Instead, a clear reason appears in all 10 languages: blockhash expired, not enough SOL, minimum balance (rent), simulation failed, node out of sync, or a generic refusal. Node errors that reach the confidential balance path use the same mapping.
+- **No raw error JSON after a failed transaction:** the failure notice appended the node's raw error (for example an InstructionError tuple). It now adds a translated reason when it is known (not enough SOL, minimum balance) and nothing otherwise. The explorer link still holds the full detail.
+- Covered by the new `LightningRedesignAndNetErrorsTest`.
 
 ## [5.XIX] - 2026-12-12 - clean QR popups, a public-transfer pill, flexible fee limits, trusted validators and single-account cloud backups (versionCode 40)
 
