@@ -94,7 +94,7 @@ fun QuietSwitch(checked: Boolean, tag: String? = null, onChange: (Boolean) -> Un
 fun QuietToggleRow(title: String, checked: Boolean, icon: Ic? = null, subtitle: String? = null, help: HelpTopic? = null, tag: String? = null, onChange: (Boolean) -> Unit) =
     ListRow(title, icon, subtitle, help = help, chevron = false, trailing = { QuietSwitch(checked, tag, onChange) })
 
-/** Outlined status pill (hairline ring, no fill): "Pronto", "Configuração pendente". */
+/** Outlined status pill (hairline ring, no fill): "Ready", "Setup pending". */
 @Composable
 fun StatusPill(text: String, icon: Ic? = null, modifier: Modifier = Modifier) =
     Row(modifier.clip(CircleShape).border(1.dp, C.hairline, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),

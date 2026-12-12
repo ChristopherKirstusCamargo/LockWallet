@@ -1,5 +1,5 @@
 // :data:rpc — JSON-RPC over HTTPS, Network Manager (Devnet/Testnet, genesis check, custom RPC), transaction
-// coordinator + journal, chain queries (Phase D/E/F). No secrets ever cross this module (spec §12.1).
+// coordinator + journal, chain queries. No secrets ever cross this module (spec §12.1).
 plugins {
     alias(libs.plugins.kotlin.jvm)
 }

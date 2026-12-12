@@ -71,7 +71,7 @@ sealed interface AuthPurpose {
     data class SetLightningMultiplier(val multiplier: com.lockwallet.data.rpc.LightningMultiplier) : AuthPurpose
     /** Sign a prepared Envio Relâmpago transfer in PIN-only mode (devices without biometrics; 0.5 SOL cap). */
     data class LightningSign(val walletId: String) : AuthPurpose
-    /** V-02 CTSW (red team 5.6.0, nota 7,2): the contact book IS a send protection — creating, renaming or
+    /** V-02 CTSW (red-team review 5.6.0): the contact book IS a send protection — creating, renaming or
      *  removing a contact changes where money can go, so it always requires the PIN, exactly like loosening
      *  any other protection (a biometric view session must never rewrite the address book). */
     data class AddContact(val address: String, val name: String) : AuthPurpose
@@ -178,7 +178,7 @@ class AppController(
     val prefs: Prefs,
     private val price: PriceService?,
     private val biometric: suspend (Cipher, String) -> Boolean,
-    /** Null = offline (tests): every chain call reports "sem conexão"; nothing is invented. */
+    /** Null = offline (tests): every chain call reports "no connection"; nothing is invented. */
     transport: com.lockwallet.data.rpc.RpcTransport? = null,
     dataDir: java.io.File? = null,
 ) {
@@ -218,16 +218,32 @@ class AppController(
     }
     fun tickPrice() { price?.let { priceState = it.state() } }
 
-    fun setDarkTheme(dark: Boolean) { prefs.dark = dark; com.lockwallet.app.ui.C.dark = dark }
-    fun setPriceOn(on: Boolean) { prefs.priceEnabled = on; priceEnabled = on; if (!on) priceState = PriceState.Unavailable }
-    fun setFiatPref(f: Fiat) { prefs.fiat = f; fiat = f }
+    fun setDarkTheme(dark: Boolean) {
+        prefs.dark = dark
+        com.lockwallet.app.ui.C.dark = dark
+    }
+    fun setPriceOn(on: Boolean) {
+        prefs.priceEnabled = on
+        priceEnabled = on
+        if (!on) priceState = PriceState.Unavailable
+    }
+    fun setFiatPref(f: Fiat) {
+        prefs.fiat = f
+        fiat = f
+    }
     var hideBalance by mutableStateOf(prefs.hideBalance)
         private set
-    fun setHideBalancePref(on: Boolean) { prefs.hideBalance = on; hideBalance = on }
+    fun setHideBalancePref(on: Boolean) {
+        prefs.hideBalance = on
+        hideBalance = on
+    }
 
     var balanceInSol by mutableStateOf(prefs.balanceInSol)
         private set
-    fun setBalanceInSolPref(on: Boolean) { prefs.balanceInSol = on; balanceInSol = on }
+    fun setBalanceInSolPref(on: Boolean) {
+        prefs.balanceInSol = on
+        balanceInSol = on
+    }
     fun toggleBalanceUnit() = setBalanceInSolPref(!balanceInSol)
 
     var animations by mutableStateOf(prefs.animations)
@@ -240,8 +256,16 @@ class AppController(
         com.lockwallet.app.ui.Compact.enabled = prefs.compactAmounts
         if (prefs.languageTag != null) com.lockwallet.app.ui.I18n.applyLanguage(prefs.languageTag, null)
     }
-    fun setCompactAmountsPref(on: Boolean) { prefs.compactAmounts = on; compactAmounts = on; com.lockwallet.app.ui.Compact.enabled = on }
-    fun setAnimationsPref(on: Boolean) { prefs.animations = on; animations = on; com.lockwallet.app.ui.Motion.enabled = on }
+    fun setCompactAmountsPref(on: Boolean) {
+        prefs.compactAmounts = on
+        compactAmounts = on
+        com.lockwallet.app.ui.Compact.enabled = on
+    }
+    fun setAnimationsPref(on: Boolean) {
+        prefs.animations = on
+        animations = on
+        com.lockwallet.app.ui.Motion.enabled = on
+    }
     fun setLanguagePref(tag: String?, context: android.content.Context? = null) {
         val normalized = com.lockwallet.app.ui.AppLanguage.fromTag(tag)?.tag
         prefs.languageTag = normalized
@@ -311,7 +335,10 @@ class AppController(
     }
     var haptics by mutableStateOf(prefs.haptics)
         private set
-    fun setHapticsPref(on: Boolean) { prefs.haptics = on; haptics = on }
+    fun setHapticsPref(on: Boolean) {
+        prefs.haptics = on
+        haptics = on
+    }
     var backedUp by mutableStateOf(prefs.backedUp)
         private set
     /** True when this wallet has no recovery outside this device yet (imported key without a verified LWRP export). */
@@ -325,7 +352,7 @@ class AppController(
     var unlocked by mutableStateOf(false)
     /**
      * Set while the system document picker / permission dialog / OS installer screen is in front, so onStop does
-     * not lock mid-export/import. V-05 EXTU (red team 5.6.0, nota 7,8): the two update-flow buttons raised this
+     * not lock mid-export/import. V-05 EXTU (red-team review 5.6.0): the two update-flow buttons raised this
      * flag and nothing cleared it on return, so one cancelled install left the wallet forever without background
      * or inactivity locking. Now the raise time is tracked: [onResume] always drops the flag (any external screen
      * is over once we are back) and [checkIdle] stops honouring it after [EXTERNAL_PICKER_STALE_MS] in the
@@ -601,7 +628,18 @@ class AppController(
     }
 
     /** RF-01 (audit 5.9.0): going home must not carry the pending export secrets (password + LWRP bytes). */
-    fun home() { discardDraft(); closeOpened(); clearExport(); cloud.disconnect(); dropCloudPreview(); chain.leavePrivacy(); chain.cancelLightning(); lightningSettingsAuthorized = false; go(Screen.Home); refresh() }
+    fun home() {
+        discardDraft()
+        closeOpened()
+        clearExport()
+        cloud.disconnect()
+        dropCloudPreview()
+        chain.leavePrivacy()
+        chain.cancelLightning()
+        lightningSettingsAuthorized = false
+        go(Screen.Home)
+        refresh()
+    }
 
     /**
      * Where the next successful view unlock returns to. Holds a navigation target only (wallet id, token account,
@@ -684,7 +722,11 @@ class AppController(
 
     var idleLockMinutes by mutableStateOf(prefs.idleLockMinutes)
         private set
-    fun setIdleLockPref(min: Int) { prefs.idleLockMinutes = min; idleLockMinutes = min; touch() }
+    fun setIdleLockPref(min: Int) {
+        prefs.idleLockMinutes = min
+        idleLockMinutes = min
+        touch()
+    }
     @Volatile private var lastInteraction = android.os.SystemClock.elapsedRealtime()
     @Volatile private var phraseScreenEnteredAtMs = 0L
     /** Any real touch or key on the window. */
@@ -714,14 +756,20 @@ class AppController(
         if (now - lastInteraction >= idleLockMinutes * 60_000L) { lockNow(); touch() }
     }
 
-    fun onPause() { foreground = false; if (!authPromptActive) lockForBackground() }
-    fun onStop() { foreground = false; if (!authPromptActive) lockForBackground() }
+    fun onPause() {
+        foreground = false
+        if (!authPromptActive) lockForBackground()
+    }
+    fun onStop() {
+        foreground = false
+        if (!authPromptActive) lockForBackground()
+    }
 
     /**
      * True while the app's own BiometricPrompt is on screen. On some ROMs the system prompt pauses the
      * activity; that is not a user departure, so the in-flight authorization is not invalidated.
      *
-     * V-14 ARPS (red team 5.6.0, nota 5,8): if a ROM bug leaves the prompt callback undelivered and the user
+     * V-14 ARPS (red-team review 5.6.0): if a ROM bug leaves the prompt callback undelivered and the user
      * left the app with the prompt up, nothing ever locked the vault. A watchdog now locks it after
      * [AUTH_PROMPT_BG_WATCHDOG_MS] off-screen: a late biometric success cannot restore the session because
      * lockNow() bumps [lifecycleEpoch].
@@ -809,8 +857,14 @@ class AppController(
         externalPicker = false
     }
 
-    fun discardDraft() { draft?.discard(); draft = null }
-    private fun closeOpened() { opened?.session?.close(); opened = null }
+    fun discardDraft() {
+        draft?.discard()
+        draft = null
+    }
+    private fun closeOpened() {
+        opened?.session?.close()
+        opened = null
+    }
     /** RF-01 (audit 5.9.0): wipes the pending export secrets in place — the encrypted LWRP bytes too, not just the password. */
     fun clearExport() { pendingExport?.first?.fill(0); pendingExport?.second?.fill('\u0000'); pendingExport = null }
 
@@ -838,7 +892,11 @@ class AppController(
 
     // ---------------------------------------------------------------- create / restore
 
-    fun startFlow(mode: FlowMode) { discardDraft(); draft = Draft(mode); go(if (mode == FlowMode.CREATE) Screen.Length else Screen.RestoreMethod) }
+    fun startFlow(mode: FlowMode) {
+        discardDraft()
+        draft = Draft(mode)
+        go(if (mode == FlowMode.CREATE) Screen.Length else Screen.RestoreMethod)
+    }
 
     fun generatePhrase() = launchOp {
         val d = draft ?: return@launchOp
@@ -957,7 +1015,10 @@ class AppController(
     }
 
     /** Assigns an explicitly selected derived address to a draft; the restore UI uses only the default account. */
-    fun chooseAccount(a: DiscoveredAccount) { draft?.account = a; go(Screen.Name) }
+    fun chooseAccount(a: DiscoveredAccount) {
+        draft?.account = a
+        go(Screen.Name)
+    }
 
     /** Sign-in page in the external browser; the session survives off-screen only within the LW-02 ceiling. */
     internal fun openCloudSignIn(url: String) {
@@ -993,7 +1054,10 @@ class AppController(
         go(Screen.Name)
     }
 
-    fun dropCloudPreview() { cloudPreview?.material?.close(); cloudPreview = null }
+    fun dropCloudPreview() {
+        cloudPreview?.material?.close()
+        cloudPreview = null
+    }
 
     /** Encrypts the opened wallet for the cloud; the password is wiped by the flow. */
     fun cloudBackup(password: CharArray) {
@@ -1085,7 +1149,7 @@ class AppController(
                 }
                 val ticket = io { if (walletId != null) provider.beginUnlock(walletId) else provider.beginUnlockAny() }
                 if (!passBiometric(ticket, S.PROMPT_UNLOCK)) return@launchOp
-                // Hygiene (red team 5.6.0, auditoria de regressão): keep a single source of truth so a future
+                // Hygiene (red-team review 5.6.0, regression pass): keep a single source of truth so a future
                 // admin purpose can never be added to one list and forgotten in the other.
                 val isLightningAdmin = purpose.isLightningAdminPurpose()
                 if (isLightningAdmin && !ticket.needsBiometric && bioCapable && bioEnabled && canUseBiometric) {
@@ -1176,7 +1240,11 @@ class AppController(
 
     /** Auto prompt only once per lock/authorize screen: cancelling it must leave the PIN pad, not re-prompt in a loop. */
     private var bioAutoPrompted = false
-    fun autoBiometric(purpose: AuthPurpose?) { if (bioAutoPrompted) return; bioAutoPrompted = true; submitBiometric(purpose) }
+    fun autoBiometric(purpose: AuthPurpose?) {
+        if (bioAutoPrompted) return
+        bioAutoPrompted = true
+        submitBiometric(purpose)
+    }
 
     /** Current max hours without the PIN (null = biometrics off). Read off the main thread in [refreshBiometric]. */
     var bioWindowHours by mutableStateOf<Int?>(null)

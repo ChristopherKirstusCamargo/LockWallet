@@ -149,7 +149,7 @@ object C {
  * [fadeIn]/[fadeOut] so enter and exit stay a matched pair.
  */
 object Motion {
-    /** User preference "Animações": off ⇒ every transition snaps (no movement, no fades). */
+    /** User preference "Animations": off ⇒ every transition snaps (no movement, no fades). */
     var enabled = true
     /** System "Remove animations" (animator duration scale 0). Refreshed by the activity on create/resume. */
     @Volatile var systemOff = false
@@ -325,7 +325,7 @@ fun AmbientBackground() {
     }
 }
 
-/** Haptic vocabulary (respects the user's "Vibração" setting). */
+/** Haptic vocabulary (respects the user's "Haptics" setting). */
 enum class Haptic { TICK, CONFIRM, REJECT, PRESS, SOFT }
 
 val LocalHaptics = staticCompositionLocalOf<(Haptic) -> Unit> { {} }

@@ -251,7 +251,13 @@ class CloudBackupFlow(
         }
     }
 
-    fun cancelAuthorization() { poller?.cancel(); poller = null; deviceCode = null; pkce = null; if (state == CloudState.AUTHORIZING) disconnect() }
+    fun cancelAuthorization() {
+        poller?.cancel()
+        poller = null
+        deviceCode = null
+        pkce = null
+        if (state == CloudState.AUTHORIZING) disconnect()
+    }
 
     /** Seals [session] with [password] (ownership taken and wiped), uploads a new object and verifies it. */
     fun backup(session: UnlockedWallet, password: CharArray) {
@@ -394,7 +400,10 @@ class CloudBackupFlow(
         provider = null; state = CloudState.DISCONNECTED
     }
 
-    private fun fail(msg: String) { state = CloudState.FAILED; message = msg }
+    private fun fail(msg: String) {
+        state = CloudState.FAILED
+        message = msg
+    }
 
     companion object {
         const val REDIRECT_ONEDRIVE = "lockwallet://oauth/onedrive"

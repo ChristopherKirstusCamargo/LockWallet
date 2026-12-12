@@ -81,7 +81,7 @@ data class PrivacyReviewInfo(
     val lastValidBlockHeight: Long,
     val typedCounterparty: String? = null,
     val shieldedCounterparty: String? = null,
-    /** V-17 WDLQ (red team 5.6.0, nota 4,8): the withdrawal runs the SAME destination defences as a normal
+    /** V-17 WDLQ (red-team review 5.6.0): the withdrawal runs the SAME destination defences as a normal
      *  send — lookalike warning, new-destination acknowledgement and the typed tail. */
     val warnings: List<String> = emptyList(),
     val ackText: String? = null,
@@ -91,7 +91,7 @@ data class PrivacyReviewInfo(
 data class Activity(val signature: String, val title: String, val amount: String?, val status: String, val timeMs: Long?, val url: String?, val failed: Boolean, val local: TxRecord?)
 
 /**
- * Chain-facing state of the app (Phase D/E/F): network, balances, activity, prepared transaction and records.
+ * Chain-facing state of the app: network, balances, activity, prepared transaction and records.
  * All network work runs on Dispatchers.IO; Compose state is assigned on the caller (main) side.
  */
 /** How long a validator snapshot stays fresh on screen before it is re-read. */
@@ -152,7 +152,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     var stakes by mutableStateOf<Loadable<Pair<List<StakeView>, EpochInfo>>>(Loadable.Idle)
     var validators by mutableStateOf<Loadable<List<ValidatorInfo>>>(Loadable.Idle)
     val records = mutableStateMapOf<String, TxRecord>()
-    /** mint → symbol, from verified on-chain metadata only (Phase E). */
+    /** mint → symbol, from verified on-chain metadata only. */
     val tokenSymbols = mutableStateMapOf<String, String>()
     val tokenLabel: (SolanaPublicKey) -> String = { m -> tokenSymbols[m.toBase58()] ?: (m.toBase58().take(4) + "…") }
     private var retry: (suspend () -> Unit)? = null
@@ -171,8 +171,19 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     @Volatile var generation = 0
         private set
 
-    fun select(id: String) { leavePrivacy(); generation++; prefs.selectedWallet = id; balance = Loadable.Idle; activity = emptyList(); tokens = Loadable.Idle; stakes = Loadable.Idle; validators = Loadable.Idle; details.clear(); onSelect() }
-    /** Hook for token/stake state reset (Phase E/F). */
+    fun select(id: String) {
+        leavePrivacy()
+        generation++
+        prefs.selectedWallet = id
+        balance = Loadable.Idle
+        activity = emptyList()
+        tokens = Loadable.Idle
+        stakes = Loadable.Idle
+        validators = Loadable.Idle
+        details.clear()
+        onSelect()
+    }
+    /** Hook for token/stake state reset. */
     internal var onSelect: () -> Unit = {}
 
     fun onLock() {
@@ -726,7 +737,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     /**
-     * V-02 CTSW (red team 5.6.0, nota 7,2): a contact only counts as "known" outside its freshness window.
+     * V-02 CTSW (red-team review 5.6.0): a contact only counts as "known" outside its freshness window.
      * A contact created or renamed in the last 24 h (or whose time was never anchored to the verified network
      * clock — [com.lockwallet.app.policy.SendPolicy.UNANCHORED_CONTACT_TIME] — or when no verified clock is
      * available right now) is still a NEW destination: the review demands the acknowledgement and the typed
@@ -748,12 +759,19 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         policy.contact(address)?.let { listOf(com.lockwallet.app.ui.PR.CONTACT to it.name) } ?: emptyList()
 
     /** Tightening changes: immediate, no PIN. */
-    fun enableAllowlist() { policy.enableAllowlist(); policyVersion++; notice = null }
+    fun enableAllowlist() {
+        policy.enableAllowlist()
+        policyVersion++
+        notice = null
+    }
     fun setConfirmNewAddress(on: Boolean) {
         if (on) { policy.confirmNewAddress = true; policyVersion++ }
         else c.go(Screen.Authorize(AuthPurpose.LoosenPolicy(PolicyChange.ConfirmNewOff)))
     }
-    fun cancelPolicyChange() { policy.cancelPending(); policyVersion++ }
+    fun cancelPolicyChange() {
+        policy.cancelPending()
+        policyVersion++
+    }
 
     /** Daily limit from the settings sheet: lower/enable now; raise/remove asks for the PIN first. */
     fun requestDailyLimit(text: String) = c.launchOp {
@@ -850,7 +868,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     }
 
     /** Applies the removal after PIN. Removing only tightens the policy. */
-    internal fun applyRemoveContact(address: String) { policy.removeContact(address); policyVersion++ }
+    internal fun applyRemoveContact(address: String) {
+        policy.removeContact(address)
+        policyVersion++
+    }
 
     // ------------------------------------------------------------------ send SOL
 
@@ -869,7 +890,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     /** Current fee choice for traditional transactions (Minimum / Standard / Fast + optional ceiling). */
     fun feePreference(): com.lockwallet.data.rpc.FeePreference = prefs.feePreference
 
-    fun setFeePreference(p: com.lockwallet.data.rpc.FeePreference) { prefs.feePreference = p; coordinator.feePreference = p; feeVersion++ }
+    fun setFeePreference(p: com.lockwallet.data.rpc.FeePreference) {
+        prefs.feePreference = p
+        coordinator.feePreference = p
+        feeVersion++
+    }
 
     var feeVersion by mutableStateOf(0)
         private set
@@ -1043,7 +1068,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val netNow = try {
             policyNow()
         } catch (e: UserError) {
-            // V-15 CDFB (red team 5.6.0, nota 3,8): the request-time fallback is floored by the highest verified
+            // V-15 CDFB (red-team review 5.6.0): the request-time fallback is floored by the highest verified
             // network time seen in this session, so it can never anchor the 1 h cooldown in the past.
             if (fallbackNetworkMs > 0L) maxOf(fallbackNetworkMs, lastNetworkTimeMs) else throw e
         }
@@ -1307,7 +1332,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         notice = S.URL_SAVED
     }
 
-    fun resetEndpoints() { applyConfig(NetworkConfig.MAINNET_DEFAULT); notice = S.URL_RESET }
+    fun resetEndpoints() {
+        applyConfig(NetworkConfig.MAINNET_DEFAULT)
+        notice = S.URL_RESET
+    }
 
     /** Privacy Rings endpoint (Helius HTTPS + api-key). Never the app-wide primary (ADR 0023, decision 6):
      *  /v1/spr traffic (indexer, prover) uses the dedicated, Mainnet-verified service and fails closed. */
@@ -1328,7 +1356,11 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         notice = S.SPR_SAVED
     }
 
-    fun resetSprEndpoint() { leavePrivacy(); prefs.sprEndpoint = null; notice = S.SPR_REMOVED }
+    fun resetSprEndpoint() {
+        leavePrivacy()
+        prefs.sprEndpoint = null
+        notice = S.SPR_REMOVED
+    }
 
     private fun applyConfig(cfg: NetworkConfig) {
         leavePrivacy()
@@ -1337,7 +1369,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         balance = Loadable.Idle; tokens = Loadable.Idle; stakes = Loadable.Idle; validators = Loadable.Idle; details.clear(); onSelect()
     }
 
-    // ------------------------------------------------------------------ Phase E: SPL / Token-2022
+    // ------------------------------------------------------------------ SPL / Token-2022
 
     fun holding(account: String): TokenHolding? = tokens.valueOrNull()?.firstOrNull { it.account.toBase58() == account }
     fun tokenName(h: TokenHolding) = h.symbol ?: h.name ?: (h.state.mint.toBase58().take(4) + "…" + h.state.mint.toBase58().takeLast(4))
@@ -1469,7 +1501,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         prepare(intent, info) { doReviewClose(account) }
     }
 
-    // ------------------------------------------------------------------ Phase F: native staking (never liquid)
+    // ------------------------------------------------------------------ native staking (never liquid)
 
     suspend fun refreshStakes() {
         val w = wallet() ?: return

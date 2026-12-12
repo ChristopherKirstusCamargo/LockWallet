@@ -87,7 +87,7 @@ data class BalanceHeroState(
     val unit: HeroUnit = HeroUnit.FIAT,
     /** "BRL", "USD"…; null = no quote, so the unit switch is not offered. */
     val fiatCode: String? = null,
-    /** Line under the number: the other unit ("≈ 28,30 SOL") or a status ("Cotação desligada"). */
+    /** Line under the number: the other unit ("≈ 28.30 SOL") or a status ("Price off"). */
     val secondary: String? = null,
     val change: HeroChange? = null,
     val stale: Boolean = false,

@@ -3,6 +3,10 @@ package com.lockwallet.data.price
 /**
  * Minimal strict JSON reader for small, untrusted price responses (RFC 8259 subset: objects, arrays,
  * strings, numbers kept as text, true/false/null). Bounded depth and size; numbers never become floating point.
+ *
+ * Each data module keeps its own copy on purpose. :data:backup and :data:price must not depend on any other project
+ * module (module-boundary guard in the root build.gradle.kts); a shared JSON module would widen the dependency surface
+ * of the cloud-backup transport and the price feed. Apply any parser fix to every copy.
  */
 internal object MiniJson {
     class JsonException(msg: String) : Exception(msg)

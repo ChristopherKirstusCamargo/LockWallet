@@ -134,7 +134,7 @@ private fun VisibilityRow(ic: Ic, title: String, sub: String) =
         }
     }
 
-// ======================================================================= Ajustes > Segurança > Proteções de envio
+// ======================================================================= Settings > Security > Send protections
 
 /** Optional send protections, one block. Tightening is immediate; loosening asks for the PIN and waits 24 h. */
 @Composable

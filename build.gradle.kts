@@ -153,7 +153,7 @@ tasks.register("verificationCampaign") {
 
 tasks.register("ciCheck") {
     group = "verification"
-    description = "Everything CI must pass (Phases A–C)."
+    description = "Everything CI must pass."
     dependsOn(
         verifyModuleBoundaries, verifyForbiddenApis,
         ":core:crypto:test", ":core:solana:test", ":data:rpc:test", ":data:price:test", ":data:backup:test",

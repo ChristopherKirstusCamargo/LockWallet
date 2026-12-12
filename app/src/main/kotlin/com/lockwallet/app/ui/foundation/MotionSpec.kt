@@ -51,7 +51,7 @@ import kotlinx.coroutines.delay
  *     once, in exactly one place at a time, by [com.lockwallet.app.ui.foundation.CollapsingHeaderScaffold] or a
  *     `SharedTransitionLayout` keyed by [SharedKeys]; it morphs bounds with [bounds] and never leaves its parent's
  *     clip, so it can not cover the list below it.
- *  6. Reduced motion ([Motion.reduced]: "Animações" off or the system removed animations): every spec snaps,
+ *  6. Reduced motion ([Motion.reduced]: "Animations" off or the system removed animations): every spec snaps,
  *     loops show a still frame and entrances start where they end.
  *  7. Direction follows the reading direction: in RTL languages forward pushes come from the left.
  */

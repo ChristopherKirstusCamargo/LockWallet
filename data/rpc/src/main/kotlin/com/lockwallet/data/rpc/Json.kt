@@ -3,6 +3,9 @@ package com.lockwallet.data.rpc
 /**
  * Minimal strict JSON reader for untrusted RPC responses (RFC 8259 subset: objects, arrays,
  * strings, numbers kept as text, true/false/null). Bounded depth and size; numbers never become floating point.
+ *
+ * :data:backup and :data:price keep their own copies on purpose: they must not depend on this module (module-boundary
+ * guard in the root build.gradle.kts). The copies differ only in package and nesting limit; apply any parser fix to all.
  */
 internal object MiniJson {
     class JsonException(msg: String) : Exception(msg)
