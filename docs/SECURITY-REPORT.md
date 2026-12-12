@@ -129,7 +129,7 @@ The focus of this version was the **more transparent look** and the **new stakin
 
 ## 6. Attacks attempted — final round
 
-Focus: everything again, from an attacker's point of view, plus the weak points flagged in the previous assessment (score 6.5/10) that could be attacked in the code.
+Focus: everything again, from an attacker's point of view, plus the weak points flagged in the previous assessment that could be attacked in the code.
 
 | # | Attack | How we tried it | Result | Protection that exists today |
 |---|---|---|---|---|

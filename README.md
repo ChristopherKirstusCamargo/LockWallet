@@ -21,7 +21,9 @@
   <a href="#build-from-source">Build</a>
 </p>
 
-Lock Wallet is an open-source, self-custody Solana wallet for Android. Seeds and private keys never leave the device in plaintext, every transaction is decoded and simulated locally before it can be signed, and there is no backend, account, analytics or advertising. It is local-first by default: the optional encrypted cloud backup stays off until you connect a provider yourself.
+Lock Wallet is a minimalist, local-first Solana vault wallet for Android, built to eliminate blind signing. It is deliberately **not** a general-purpose DeFi wallet: there is no embedded dApp browser, no swaps or bridges, and a strict program-and-instruction allowlist decides what can be signed. Every transaction is decoded and simulated locally before it can be signed.
+
+Custody is local-first: seeds and private keys are generated, stored and used on the device and never leave it in plaintext. There is no backend, account, analytics or advertising. Client-side encrypted cloud backup (Google Drive or GitHub) is strictly opt-in and stays off until you connect a provider yourself.
 
 ## Built with AI. Yes, we know how that sounds.
 
@@ -49,7 +51,7 @@ What we do **not** claim: there has been **no independent third-party security a
 ## Features
 
 - **Self-custody.** BIP-39 recovery phrase (12 or 24 words) and SLIP-0010 Ed25519 derivation (`m/44'/501'/n'/0'`). Seeds and keys stay on the device. Restore and export through standard formats, plus an encrypted `.lwrp` backup ([ADR 0004](docs/adr/0004-lwrp-v1.md)).
-- **Optional encrypted cloud backup.** Earlier versions listed "zero cloud backup" as a feature, and for anyone who never connects a provider it still is: nothing is synced, uploaded or scheduled automatically. For people who would rather not depend on a single sheet of paper, 5.XV added an opt-in copy stored in the user's own Google Drive hidden app folder (native Android sign-in), OneDrive app folder or a secret GitHub Gist. The first screen can also continue straight from a Google or GitHub account: an existing backup there is restored, otherwise a new wallet is created on the device and its encrypted copy is uploaded once the wallet is sealed locally. Only a client-side encrypted LWRP v2 package (Argon2id 64 MiB + AES-256-GCM) leaves the device; plaintext seeds and private keys never do, and the vault file (LWLE v2) is never uploaded. No servers of our own, no `client_secret` in the APK, access tokens held in memory only ([ADR 0026](docs/adr/0026-backup-em-nuvem-opcional.md), [setup](docs/cloud-backup-setup.md)).
+- **Opt-in encrypted cloud backup.** Nothing is synced, uploaded or scheduled unless you connect a provider yourself. For people who would rather not depend on a single sheet of paper, the wallet can keep a client-side encrypted copy in the user's own Google Drive hidden app folder (native Android sign-in) or a secret GitHub Gist. The first screen can also continue straight from a Google or GitHub account: an existing backup there is restored, otherwise a new wallet is created on the device and its encrypted copy is uploaded once the wallet is sealed locally. Only a client-side encrypted LWRP v2 package (Argon2id 64 MiB + AES-256-GCM) leaves the device; plaintext seeds and private keys never do, and the vault file (LWLE v2) is never uploaded. No servers of our own, no `client_secret` in the APK, access tokens held in memory only ([ADR 0026](docs/adr/0026-backup-em-nuvem-opcional.md), [setup](docs/cloud-backup-setup.md)).
 - **Solana mainnet only.** SOL, SPL Token and Token-2022 (allowlisted), native staking with a curated validator list, and a transaction history journal. No embedded dApp browser, no Mobile Wallet Adapter, no swaps or bridges.
 - **No blind signing.** A closed program-and-instruction allowlist decides what can be signed. The hash reviewed on screen is the hash that gets signed, and a prior simulation is mandatory ([ADR 0006](docs/adr/0006-parser-allowlist.md), [ADR 0018](docs/adr/0018-analisador-allowlist-def.md)).
 - **Hostile-network aware.** RPC endpoints are checked against the Solana mainnet genesis hash, critical reads cross two independent endpoints, and custom RPC hosts are resolved and pinned to public IPs to resist DNS rebinding ([ADR 0019](docs/adr/0019-rede-rpc-coordenador.md)).
@@ -118,13 +120,11 @@ The signing certificate SHA-256 must be exactly:
 1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a
 ```
 
-The app pins the same value. Latest signed release **LockWallet 5.XVI** (`v5.XVI`, `versionCode` 37), APK SHA-256:
+The app pins the same value. Latest signed release [**LockWallet 5.XX**](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/tag/v5.XX) (`v5.XX`, `versionCode` 41), `LockWallet.apk` SHA-256:
 
 ```text
-aec8bcdd5dbc21b2cfc1b323f8839b03d2e2e5dd1ce6efdc37c8016e38332812
+32e55399ea586cdec345a3fa7859b724635e1f58556957b508eb07451a58a69a
 ```
-
-The previous signed release, **LockWallet 5.XV** (`v5.XV`, `versionCode` 36), has APK SHA-256 `40d4cef578eae5f9be5ac4b0060119aebf99a342f28ec56a7e14a65760abe45d`.
 
 The signing key is kept offline and is never part of the repository, CI or GitHub secrets. To compare a signed APK with the unsigned artifact produced by public CI, follow section 3 of [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 

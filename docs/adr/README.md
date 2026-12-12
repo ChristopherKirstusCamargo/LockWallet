@@ -31,4 +31,4 @@ File names keep their original slugs because source files, build files and exter
 | [0023](0023-privacy-rings-integracao.md) | Solana Privacy Rings: integration, custody, RPC and security gates |
 | [0024](0024-envelope-lwle-v2-e-atualizacao.md) | LWLE v2 envelope (authenticated KDF cost, per-file HKDF) and reversible automatic upgrade |
 | [0025](0025-dados-do-app-selados.md) | Sealed application data (send protections and recipient history) |
-| [0026](0026-backup-em-nuvem-opcional.md) | Optional encrypted cloud backup (LWRP v2 only; Google Drive, OneDrive, GitHub; isolated `:data:backup`) |
+| [0026](0026-backup-em-nuvem-opcional.md) | Opt-in encrypted cloud backup, shipped (LWRP v2 only; Google Drive and GitHub; isolated `:data:backup`) |

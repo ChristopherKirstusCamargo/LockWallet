@@ -1,6 +1,7 @@
 # ADR 0026 — Optional encrypted cloud backup (Secure Cloud Recovery)
 
-- Status: proposed (5.XV, being implemented; experimental until it meets the approval criteria below)
+- Status: accepted and shipped (opt-in; Google Drive and GitHub). Proposed in 5.XV; the checks that are still
+  outstanding are listed under "Remaining validation".
 - Date: 2026-12-11
 - Baseline: `daa9c795dfad87ff2312568aeb694942f10b0015` (5.XIV)
 - Related: ADR 0004 (LWRP), 0007 (no backend/telemetry), 0012 (memory), 0013 (supply chain),
@@ -68,7 +69,7 @@ under Argon2id. Therefore, for cloud copies only:
 | Provider | Scope | Where it lives | Sign-in | Notes |
 |---|---|---|---|---|
 | Google Drive (recommended) | `https://www.googleapis.com/auth/drive.appdata` (non-sensitive) | `appDataFolder`, hidden from the user and other apps | system account picker + `AuthorizationClient` | access token ≠ ID token; photo from the account profile |
-| Microsoft OneDrive | `Files.ReadWrite.AppFolder`, `User.Read` (no `offline_access`) | `approot` (app folder) | external browser / Custom Tabs, code + PKCE S256, public client without a secret | photo via Graph `/me/photo` |
+| Microsoft OneDrive (not shipped) | `Files.ReadWrite.AppFolder`, `User.Read` (no `offline_access`) | `approot` (app folder) | external browser / Custom Tabs, code + PKCE S256, public client without a secret | photo via Graph `/me/photo` |
 | GitHub (not recommended) | `gist` | **secret** Gist | Device Flow in the external browser (no client secret) | mandatory notice before sign-in |
 
 - There is **never** a provider username/password field in the app and **never** a WebView. The return to the app happens through a verified
@@ -119,9 +120,17 @@ sign-in; the `drive` or `drive.file` scopes; `repo` on GitHub; a token-exchange 
 - A secret Gist is accessible by URL; the `gist` scope is broad.
 - Provider-side metadata: the time, IP address and existence of an app file are visible to the provider.
 
-## Criteria for leaving experimental status
-Real adapters and OAuth configured; tests on physical devices (restoring on another device); adversarial review;
-no open critical/high vulnerability; a final manifest with the same protections; maintainer approval.
+## Shipped scope
+The released app offers opt-in, client-side encrypted backup to Google Drive (`appDataFolder`) and GitHub (secret Gist).
+Microsoft OneDrive is not part of the shipped provider set: its adapter remains in the code, is offered only when a
+OneDrive client ID is configured at build time, and is not shown on the welcome screen. Nothing is uploaded unless the
+user connects a provider.
+
+## Remaining validation
+Automated suites (unit, Robolectric and deterministic fuzz/property campaigns) cover the format, password policy,
+provider responses and OAuth return parsing. Restoring on a second physical device across providers and an independent
+third-party security review are still outstanding; until then the residual risks above apply in full and the recovery
+phrase or a manual LWRP export remains the primary recovery path.
 
 ## Verification (Phases 0–2)
 `BackupPasswordPolicyTest` (core:crypto), `CloudBackupTransportTest` (data:backup), `CloudRecoveryTest`
