@@ -29,20 +29,13 @@ class CuratedStakeFlowTest {
             transport = rpc, dataDir = tmp.newFolder()).also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
-
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     // ------------------------------------------------------------------ ADR 0022: curated validators
@@ -60,7 +53,7 @@ class CuratedStakeFlowTest {
         runBlocking { c.chain.loadValidators(force = true) }
         assertEquals(Curated.LIST.size, c.chain.curated.count { it.status == CuratedStatus.OK })
         val e = Curated.LIST.first()
-        c.chain.reviewStakeCreate("1,5", e.vote); c.await()
+        c.chain.reviewStakeCreate("1,5", e.vote); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         val p = c.chain.prepared!!
         assertTrue(p.signable)
@@ -75,7 +68,7 @@ class CuratedStakeFlowTest {
     @Test fun advancedPickGetsNotCuratedWarning() {
         val c = controller(); restore(c)
         rpc.handlers["getMinimumBalanceForRentExemption"] = { b -> if (b.contains("[200")) "2282880" else "890880" }
-        c.chain.reviewStakeCreate("1,5", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"); c.await()
+        c.chain.reviewStakeCreate("1,5", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         assertTrue(c.chain.review!!.warnings.contains(com.lockwallet.app.ui.S.NOT_CURATED))
         c.chain.cancelReview()
@@ -87,9 +80,9 @@ class CuratedStakeFlowTest {
         val (a, b) = Curated.LIST
         rpc.handlers["getVoteAccounts"] = { voteJson(Curated.LIST.drop(2).map { Triple(it.vote, it.node, it.baselineCommission) } +
             Triple(b.vote, b.node, b.baselineCommission + Curated.JUMP_POINTS + 1), delinquent = listOf(Triple(a.vote, a.node, a.baselineCommission))) }
-        c.chain.reviewStakeCreate("1,5", a.vote); c.await()
+        c.chain.reviewStakeCreate("1,5", a.vote); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.curatedBlocked(a.name, CuratedStatus.DELINQUENT), c.error)
-        c.chain.reviewStakeCreate("1,5", b.vote); c.await()
+        c.chain.reviewStakeCreate("1,5", b.vote); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.curatedBlocked(b.name, CuratedStatus.COMMISSION_UP), c.error)
         assertEquals(0, rpc.sent.size)
         runBlocking { c.chain.loadValidators(force = true) }

@@ -94,20 +94,13 @@ class ChainFlowTest {
             transport = rpc, dataDir = tmp.newFolder()).also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
-
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     @Test fun sendSolReviewSignPersistAndConfirm() {
@@ -115,16 +108,16 @@ class ChainFlowTest {
         runBlocking { c.chain.refreshHome() }
         assertEquals(2_000_000_000L, c.chain.balance.valueOrNull())
         val to = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
-        c.chain.reviewSol(to, "0,5", max = false); c.await()
+        c.chain.reviewSol(to, "0,5", max = false); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         val p = c.chain.prepared!!
         assertTrue(p.signable)
         assertNotNull(c.chain.review!!.ackText) // first send to this address
         assertEquals("DBBv", c.chain.review!!.confirmSuffix) // typed tail required on review (default on)
         assertTrue(c.chain.review!!.warnings.isNotEmpty()) // destination is a new account
-        c.chain.authorize(); c.await()
+        c.chain.authorize(); c.awaitIdle()
         assertTrue(c.screen is Screen.Authorize)
-        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), (c.screen as Screen.Authorize).purpose); c.awaitIdle()
         val st = c.screen as Screen.TxStatus
         assertEquals("same bytes to every endpoint", 1, rpc.sent.distinct().size)
         val (sigs, msg) = WireTransaction.split(java.util.Base64.getDecoder().decode(rpc.sent.distinct().single()))
@@ -134,7 +127,7 @@ class ChainFlowTest {
         runBlocking { c.chain.reconcileTick() }
         assertEquals(TransactionState.FINALIZED, c.chain.record(st.signature)!!.state)
         // Same recipient again: no first-send acknowledgement any more.
-        c.chain.reviewSol(to, "0,1", max = false); c.await()
+        c.chain.reviewSol(to, "0,1", max = false); c.awaitIdle()
         assertEquals(null, c.chain.review!!.ackText)
         assertEquals(null, c.chain.review!!.confirmSuffix)
         // The send was counted in the rolling window at network time.
@@ -148,19 +141,19 @@ class ChainFlowTest {
     @Test fun allowlistModeBlocksUnknownAndFreshContactsUntil24h() {
         val c = controller(); restore(c)
         c.chain.enableAllowlist()
-        c.chain.reviewSol(dest, "0,5", false); c.await()
+        c.chain.reviewSol(dest, "0,5", false); c.awaitIdle()
         assertTrue(c.error!!.startsWith("Modo somente contatos"))
         assertEquals(0, rpc.sent.size)
         // V-02 CTSW: adding a contact goes through the PIN (request → Authorize → apply).
-        c.chain.requestAddContact(dest, "Corretora"); c.await()
+        c.chain.requestAddContact(dest, "Corretora"); c.awaitIdle()
         assertTrue(c.screen is Screen.Authorize)
-        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        c.submitPin(pinText.toCharArray(), (c.screen as Screen.Authorize).purpose); c.awaitIdle()
         assertEquals("Corretora", c.chain.policy.contact(dest)?.name)
-        c.chain.reviewSol(dest, "0,5", false); c.await()
+        c.chain.reviewSol(dest, "0,5", false); c.awaitIdle()
         assertTrue(c.error!!.contains("menos de 24 h"))
         rpc.blockTimeSec += 24 * 3600 + 1
         c.error = null
-        c.chain.reviewSol(dest, "0,5", false); c.await()
+        c.chain.reviewSol(dest, "0,5", false); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         // A contact is a known address: no typed tail, and the review names it.
         assertEquals(null, c.chain.review!!.confirmSuffix)
@@ -173,7 +166,7 @@ class ChainFlowTest {
         c.chain.enableAllowlist()
         assertTrue(!AuthPurpose.LoosenPolicy(PolicyChange.AllowlistOff).biometricAllowed())
         val purpose = AuthPurpose.LoosenPolicy(PolicyChange.AllowlistOff)
-        c.go(Screen.Authorize(purpose)); c.submitPin(pinText.toCharArray(), purpose); c.await()
+        c.go(Screen.Authorize(purpose)); c.submitPin(pinText.toCharArray(), purpose); c.awaitIdle()
         val pending = c.chain.policy.pending()!!
         assertEquals(rpc.blockTimeSec * 1000 + 24 * 3600 * 1000L, pending.effectiveAtMs)
         assertTrue("still on until the cooldown ends", c.chain.policy.allowlistOnly)
@@ -187,15 +180,15 @@ class ChainFlowTest {
 
     @Test fun dailyLimitBlocksAboveAllowanceAndRaisingIsDeferred() {
         val c = controller(); restore(c)
-        c.chain.requestDailyLimit("0,3"); c.await()
+        c.chain.requestDailyLimit("0,3"); c.awaitIdle()
         assertEquals(300_000_000L, c.chain.policy.dailyLimitLamports) // lowering/enabling: immediate
-        c.chain.reviewSol(dest, "0,5", false); c.await()
+        c.chain.reviewSol(dest, "0,5", false); c.awaitIdle()
         assertTrue(c.error!!.startsWith("Acima do limite diário"))
         assertEquals(0, rpc.sent.size)
-        c.chain.requestDailyLimit("10"); c.await()
+        c.chain.requestDailyLimit("10"); c.awaitIdle()
         val purpose = (c.screen as Screen.Authorize).purpose
         assertEquals(AuthPurpose.LoosenPolicy(PolicyChange.Limit(10_000_000_000L)), purpose)
-        c.submitPin(pinText.toCharArray(), purpose); c.await()
+        c.submitPin(pinText.toCharArray(), purpose); c.awaitIdle()
         assertEquals(300_000_000L, c.chain.policy.dailyLimitLamports)
         rpc.blockTimeSec += 24 * 3600
         runBlocking { c.chain.settlePolicy() }
@@ -204,22 +197,22 @@ class ChainFlowTest {
 
     @Test fun policyFailsClosedWithoutNetworkTime() {
         val c = controller(); restore(c)
-        c.chain.requestDailyLimit("1"); c.await()
+        c.chain.requestDailyLimit("1"); c.awaitIdle()
         rpc.handlers.remove("getBlockTime")
-        c.chain.reviewSol(dest, "0,5", false); c.await()
+        c.chain.reviewSol(dest, "0,5", false); c.awaitIdle()
         assertTrue(c.error!!.contains("horário da rede"))
         assertEquals(0, rpc.sent.size)
     }
 
     @Test fun badInputsAndInsufficientFundsNeverReachReview() {
         val c = controller(); restore(c)
-        c.chain.reviewSol("not-an-address", "1", false); c.await()
+        c.chain.reviewSol("not-an-address", "1", false); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.BAD_ADDRESS, c.error)
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "1e3", false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "1e3", false); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.BAD_AMOUNT, c.error)
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "5", false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "5", false); c.awaitIdle()
         assertTrue(c.error!!.startsWith("Saldo insuficiente"))
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,0001", false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,0001", false); c.awaitIdle()
         assertTrue(c.error!!.contains("conta nova"))
         assertEquals(0, rpc.sent.size)
     }
@@ -227,23 +220,23 @@ class ChainFlowTest {
     @Test fun simulationFailureShowsBlockedReviewWithoutSignButton() {
         rpc.handlers["simulateTransaction"] = { """{"context":{"slot":1},"value":{"err":{"InstructionError":[0,{"Custom":1}]},"logs":["x"],"unitsConsumed":0,"accounts":null}}""" }
         val c = controller(); restore(c)
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,5", false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,5", false); c.awaitIdle()
         assertEquals(Screen.Review, c.screen)
         assertTrue(!c.chain.prepared!!.signable)
-        c.chain.authorize(); c.await()
+        c.chain.authorize(); c.awaitIdle()
         assertEquals(Screen.Review, c.screen)
     }
 
     @Test fun customRpcMustBeHttpsAndMainnetAndCanBeReset() {
         val c = controller(); restore(c)
-        c.chain.saveEndpoints("http://insecure.example", ""); c.await()
+        c.chain.saveEndpoints("http://insecure.example", ""); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.URL_BAD, c.error)
         rpc.handlers["getGenesisHash"] = { "\"${Cluster.DEVNET.genesisHash}\"" }
-        c.chain.saveEndpoints("https://test-cluster.example", ""); c.await()
+        c.chain.saveEndpoints("https://test-cluster.example", ""); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.urlOther(Cluster.DEVNET), c.error)
         assertEquals(com.lockwallet.data.rpc.NetworkConfig.MAINNET_DEFAULT.primaryUrl, c.chain.config.primaryUrl)
         rpc.handlers["getGenesisHash"] = { "\"${Cluster.MAINNET.genesisHash}\"" }
-        c.chain.saveEndpoints("https://my-node.example", ""); c.await()
+        c.chain.saveEndpoints("https://my-node.example", ""); c.awaitIdle()
         assertEquals(c.error, "https://my-node.example", c.chain.config.primaryUrl)
         assertTrue(c.prefs.customRpc)
         c.chain.resetEndpoints()
@@ -254,7 +247,7 @@ class ChainFlowTest {
     /** Own transactions carry a compute budget (they would not land on mainnet without one) and the fee shown covers it. */
     @Test fun ownSendCarriesComputeBudgetAndShowsItsFee() {
         val c = controller(); restore(c)
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,5", false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "0,5", false); c.awaitIdle()
         val pt = c.chain.prepared!!
         val msg = pt.analysis.message!!
         val cb = com.lockwallet.core.solana.ProgramIds.COMPUTE_BUDGET
@@ -288,20 +281,20 @@ class ChainFlowTest {
         assertTrue(b.verdict.reasons.single().startsWith("TransferHook"))
         // Send 1.5 A to a wallet without an ATA: CreateIdempotent + TransferChecked, shown in the review.
         val bob = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
-        c.chain.reviewToken(myAta.toBase58(), bob, "1,5"); c.await()
+        c.chain.reviewToken(myAta.toBase58(), bob, "1,5"); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         val p = c.chain.prepared!!
         assertTrue(p.blockers.toString() + p.analysis.findings, p.signable)
         assertEquals(listOf("CreateAta", "TokenTransfer"), p.analysis.ops.map { it::class.simpleName }.filterNot { it!!.startsWith("ComputeUnit") })
         assertTrue(c.chain.review!!.warnings.any { it.contains("será criada") })
         c.chain.cancelReview()
-        c.chain.reviewToken(myAta.toBase58(), bob, "6"); c.await()
+        c.chain.reviewToken(myAta.toBase58(), bob, "6"); c.awaitIdle()
         assertTrue(c.error!!.startsWith("Saldo insuficiente"))
-        c.chain.reviewToken(myB.toBase58(), bob, "1"); c.await()
+        c.chain.reviewToken(myB.toBase58(), bob, "1"); c.awaitIdle()
         assertTrue(c.error!!.startsWith(com.lockwallet.app.ui.S.TOKEN_BLOCKED))
         // Close an empty account: deposit back to the wallet.
         rpc.accounts[myAta.toBase58()] = Triple(P.SPL_TOKEN_LEGACY.toBase58(), 2_039_280, TokenImages.account(mintA.toByteArray(), me.toByteArray(), 0))
-        c.chain.reviewClose(myAta.toBase58()); c.await()
+        c.chain.reviewClose(myAta.toBase58()); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         assertTrue(c.chain.prepared!!.signable)
         assertEquals("TokenClose", c.chain.prepared!!.analysis.ops.last()::class.simpleName)
@@ -323,17 +316,17 @@ class ChainFlowTest {
         val vote = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
         rpc.handlers["getMinimumBalanceForRentExemption"] = { b -> if (b.contains("[200")) "2282880" else "890880" }
         // Create + initialize + delegate.
-        c.chain.reviewStakeCreate("0,5", vote); c.await()
+        c.chain.reviewStakeCreate("0,5", vote); c.awaitIdle()
         assertTrue(c.error!!.contains("mínimo de delegação"))
-        c.chain.reviewStakeCreate("1,5", "11111111111111111111111111111112"); c.await()
+        c.chain.reviewStakeCreate("1,5", "11111111111111111111111111111112"); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.UNKNOWN_VALIDATOR, c.error)
-        c.chain.reviewStakeCreate("1,5", vote); c.await()
+        c.chain.reviewStakeCreate("1,5", vote); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         val p = c.chain.prepared!!
         assertTrue(p.blockers.toString() + p.analysis.findings, p.signable)
         assertEquals(listOf("CreateAccountWithSeed", "StakeInitialize", "StakeDelegate"), p.analysis.ops.map { it::class.simpleName }.filterNot { it!!.startsWith("ComputeUnit") })
-        c.chain.authorize(); c.await()
-        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), (c.screen as Screen.Authorize).purpose); c.await()
+        c.chain.authorize(); c.awaitIdle()
+        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), (c.screen as Screen.Authorize).purpose); c.awaitIdle()
         assertTrue(c.screen is Screen.TxStatus)
         assertEquals("same bytes to every endpoint", 1, rpc.sent.distinct().size)
         runBlocking { c.chain.reconcileTick() }
@@ -349,14 +342,14 @@ class ChainFlowTest {
         val list = c.chain.stakes.valueOrNull()!!.first
         assertEquals(listOf("ACTIVE", "INACTIVE", "INITIALIZED"), list.map { it.lifecycle.name })
         fun ops() = c.chain.prepared!!.let { assertTrue(it.blockers.toString() + it.analysis.findings, it.signable); it.analysis.ops.map { o -> o::class.simpleName }.filterNot { o -> o!!.startsWith("ComputeUnit") } }
-        c.chain.reviewDeactivate(s0); c.await(); assertEquals(listOf("StakeDeactivate"), ops()); c.chain.cancelReview()
-        c.chain.reviewWithdraw(s0); c.await(); assertEquals(com.lockwallet.app.ui.S.STAKE_NOT_INACTIVE, c.error)
-        c.chain.reviewWithdraw(s1); c.await(); assertEquals(listOf("StakeWithdraw"), ops()); c.chain.cancelReview()
-        c.chain.reviewSplit(s0, "1"); c.await(); assertEquals(listOf("CreateAccountWithSeed", "StakeSplit"), ops()); c.chain.cancelReview()
-        c.chain.reviewSplit(s0, "2,5"); c.await(); assertTrue(c.error!!.startsWith("Valor alto demais"))
+        c.chain.reviewDeactivate(s0); c.awaitIdle(); assertEquals(listOf("StakeDeactivate"), ops()); c.chain.cancelReview()
+        c.chain.reviewWithdraw(s0); c.awaitIdle(); assertEquals(com.lockwallet.app.ui.S.STAKE_NOT_INACTIVE, c.error)
+        c.chain.reviewWithdraw(s1); c.awaitIdle(); assertEquals(listOf("StakeWithdraw"), ops()); c.chain.cancelReview()
+        c.chain.reviewSplit(s0, "1"); c.awaitIdle(); assertEquals(listOf("CreateAccountWithSeed", "StakeSplit"), ops()); c.chain.cancelReview()
+        c.chain.reviewSplit(s0, "2,5"); c.awaitIdle(); assertTrue(c.error!!.startsWith("Valor alto demais"))
         assertEquals(listOf(s2), c.chain.mergeCandidates(list[1], me).map { it.address.toBase58() })
-        c.chain.reviewMerge(s1, s2); c.await(); assertEquals(listOf("StakeMerge"), ops()); c.chain.cancelReview()
-        c.chain.reviewMerge(s0, s1); c.await(); assertEquals(com.lockwallet.app.ui.S.MERGE_INCOMPATIBLE, c.error)
+        c.chain.reviewMerge(s1, s2); c.awaitIdle(); assertEquals(listOf("StakeMerge"), ops()); c.chain.cancelReview()
+        c.chain.reviewMerge(s0, s1); c.awaitIdle(); assertEquals(com.lockwallet.app.ui.S.MERGE_INCOMPATIBLE, c.error)
         assertEquals("same bytes to every endpoint", 1, rpc.sent.distinct().size)
     }
 }

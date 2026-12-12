@@ -116,6 +116,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Optional: LW_SHOTS=/dir writes RenderSmokeTest screenshots for manual design review (off in CI).
         unitTests.all {
+            // Robolectric keeps per-SDK sandboxes alive for the whole run and the custody tests allocate 64 MiB Argon2id
+            // buffers. With Gradle's 512 MiB default test heap, late tests in a full run slowed down under GC pressure
+            // until polling waits expired on shared CI runners.
+            it.maxHeapSize = "2g"
             it.jvmArgs("-Duser.language=pt", "-Duser.country=BR")
             it.systemProperty("user.language", "pt")
             it.systemProperty("user.country", "BR")

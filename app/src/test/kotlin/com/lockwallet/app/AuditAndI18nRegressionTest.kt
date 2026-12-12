@@ -107,13 +107,6 @@ class AuditAndI18nRegressionTest {
         I18n.resetForTests(listOf(Locale.forLanguageTag("pt-BR")), null)
     }
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(20)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertFalse("operation timed out", c.busy)
-    }
-
     private fun newController(
         dataDir: File = tmp.newFolder(),
         custodyDir: File = tmp.newFolder(),
@@ -142,12 +135,12 @@ class AuditAndI18nRegressionTest {
             RestoreKind.PHRASE,
             "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray(),
         )
-        await(c)
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Principal")
         c.setNewPin(pin.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        await(c)
+        c.awaitIdle()
         c.home()
     }
 
@@ -220,13 +213,13 @@ class AuditAndI18nRegressionTest {
         // Open Lightning settings (PIN + Biometric) with ZERO trusted addresses registered.
         c1.openLightningSettings()
         c1.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings)
-        await(c1)
+        c1.awaitIdle()
         assertTrue(c1.lightningSettingsAuthorized)
         assertTrue(c1.chain.lightningPolicy.trustedAddresses().isEmpty())
 
         // §3.4: Fee breakdown across 2x, 3x, 4x, 5x loads cleanly even with 0 trusted addresses!
         kotlinx.coroutines.runBlocking { c1.chain.refreshLightningAllEstimates() }
-        await(c1)
+        c1.awaitIdle()
         val est = c1.chain.lightningAllBudgets
         assertEquals(4, est.size)
         assertTrue(est.getValue(LightningMultiplier.X2).totalFeeLamports <= est.getValue(LightningMultiplier.X3).totalFeeLamports)
@@ -235,14 +228,14 @@ class AuditAndI18nRegressionTest {
 
         // §3.1: Selecting 4x inside authorized Lightning settings updates and persists without kicking back to Authorize.
         c1.setLightningMultiplierInSettings(LightningMultiplier.X4)
-        await(c1)
+        c1.awaitIdle()
         assertEquals(LightningMultiplier.X4, c1.chain.lightningPolicy.multiplier())
         assertEquals(Screen.Settings(SettingsSection.LIGHTNING), c1.screen)
 
         // Reload controller from disk -> 4x remains persisted!
         val c2 = newController(dataDir, custodyDir, rpc, bio, kek)
         c2.submitPin(pin.toCharArray(), null)
-        await(c2)
+        c2.awaitIdle()
         assertEquals(LightningMultiplier.X4, c2.chain.lightningPolicy.multiplier())
     }
 
@@ -250,12 +243,12 @@ class AuditAndI18nRegressionTest {
         val c = newController()
         onboard(c)
         c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Cofre frio"))
-        await(c)
+        c.awaitIdle()
 
         // LW-RT-01: Biometric prompt receives explicit SOL amount, trusted label, and full grouped 44-char address.
         // Production builds: sub = "<amount> SOL → <label>", desc = "<grouped address>\nTaxa: <fee> SOL".
         c.chain.sendLightningSol(trusted1, "0,25", LightningMultiplier.X3)
-        await(c)
+        c.awaitIdle()
         val ctxPair = c.lastLightningPromptContext
         assertNotNull(ctxPair)
         assertTrue(ctxPair!!.first.contains("0,25") || ctxPair.first.contains("0.25"))
@@ -268,7 +261,7 @@ class AuditAndI18nRegressionTest {
         val sentBefore = c.chain.lightningPrepared
         assertNull(sentBefore)
         c.chain.sendLightningSol(trusted1, "0,10", LightningMultiplier.X2)
-        await(c)
+        c.awaitIdle()
         assertNotNull(c.error)
     }
 
@@ -277,7 +270,7 @@ class AuditAndI18nRegressionTest {
         onboard(c)
         assertTrue(c.unlocked)
         c.lockdown()
-        await(c)
+        c.awaitIdle()
         assertTrue(c.locked)
         assertFalse("manual lockdown must fail-closed biometric unlock until PIN is entered", c.canUseBiometric)
     }

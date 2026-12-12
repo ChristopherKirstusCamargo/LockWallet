@@ -1,5 +1,6 @@
 package com.lockwallet.app.design
 
+import com.lockwallet.app.awaitIdle
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import androidx.activity.compose.setContent
@@ -79,12 +80,6 @@ abstract class PolishTourBase(private val label: String, private val huge: Boole
         override fun fetch() = if (huge) mapOf(Fiat.USD to BigDecimal("98765.43"), Fiat.BRL to BigDecimal("532198.77"))
             else mapOf(Fiat.USD to BigDecimal("73.965"), Fiat.BRL to BigDecimal("436.24"))
     }), { 0L }, change = CoinbaseChange { _, _ -> """{"open":"70","last":"73.5"}""".toByteArray() })
-
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-    }
 
     private fun settle(frames: Int = 10, stepMs: Long = 140) {
         repeat(frames) { rule.mainClock.advanceTimeBy(stepMs); rule.waitForIdle() }
@@ -205,10 +200,10 @@ abstract class PolishTourBase(private val label: String, private val huge: Boole
         onUi { c.startFlow(FlowMode.RESTORE) }; settle()
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle()
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
-        await(c); settle()
+        c.awaitIdle(); settle()
         onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle()
         onUi { c.setNewPin(pin.toCharArray()) }; settle()
-        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
+        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; c.awaitIdle()
         onUi { c.home() }; settle(6)
         seedHoldings(c)
         settle(12)

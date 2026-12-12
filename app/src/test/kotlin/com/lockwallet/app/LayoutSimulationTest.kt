@@ -112,13 +112,6 @@ class LayoutSimulationTest {
     private val trusted2 = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
     private val shotsDir = File(System.getenv("LOCKWALLET_SHOTS") ?: "build/layout-shots")
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assert(!c.busy) { "operation timed out (busy)" }
-    }
-
     /** Same capture as the design suite (decorView.draw): the whole window incl. glass layers. */
     private fun shot(name: String) {
         rule.waitForIdle()
@@ -166,12 +159,12 @@ class LayoutSimulationTest {
     private fun onboard(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
         c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
-        await(c)
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Principal")
         c.setNewPin(pin.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        await(c)
+        c.awaitIdle()
         c.home()
     }
 
@@ -191,9 +184,9 @@ class LayoutSimulationTest {
         shot("03-length")
         onUi { c.go(Screen.Warning) }; settle()
         shot("04-warning")
-        onUi { c.generatePhrase() }; await(c); settle()
+        onUi { c.generatePhrase() }; c.awaitIdle(); settle()
         shot("05-show-phrase")
-        onUi { c.beginQuiz() }; await(c); settle()
+        onUi { c.beginQuiz() }; c.awaitIdle(); settle()
         shot("06-quiz")
 
         // ---------- Phase 2: restore-flow screens (this is the wallet we keep) ----------
@@ -204,13 +197,13 @@ class LayoutSimulationTest {
         onUi {
             c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
         }
-        await(c); settle()
+        c.awaitIdle(); settle()
         shot("09-name")
         onUi { c.submitName("Principal"); c.go(Screen.PinCreate) }; settle()
         shot("10-pin-create")
         onUi { c.setNewPin(pin.toCharArray()) }; settle()
         shot("11-bio-choice")
-        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
+        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; c.awaitIdle()
         onUi { c.home() }; settle(12)
 
         // ---------- Phase 3: main tabs ----------
@@ -233,7 +226,7 @@ class LayoutSimulationTest {
         onUi { c.go(Screen.Send()) }; settle()
         shot("18-send")
         shotScrolled("18b-send-bottom")
-        onUi { c.chain.reviewSol(trusted1, "0.25", max = false) }; await(c); settle()
+        onUi { c.chain.reviewSol(trusted1, "0.25", max = false) }; c.awaitIdle(); settle()
         shot("19-review")
         shotScrolled("19b-review-bottom")
         onUi { c.chain.cancelReview() }; settle(6)
@@ -243,12 +236,12 @@ class LayoutSimulationTest {
         shot("20-lightning-send-empty")
         onUi { c.openLightningSettings() }; settle()
         shot("21-lightning-authorize-open")
-        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings) }; await(c); settle()
+        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings) }; c.awaitIdle(); settle()
         shot("22-lightning-settings-empty")
         shotScrolled("22b-lightning-settings-empty-bottom")
-        onUi { c.requestAddLightningAddress(trusted1, "Carteira fria") }; await(c); settle()
+        onUi { c.requestAddLightningAddress(trusted1, "Carteira fria") }; c.awaitIdle(); settle()
         shot("23-lightning-authorize-add")
-        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira fria")) }; await(c); settle()
+        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira fria")) }; c.awaitIdle(); settle()
         shot("24-lightning-settings-filled")
         shotScrolled("24b-lightning-settings-filled-bottom")
         // Manage sheet for a trusted address.
@@ -260,7 +253,7 @@ class LayoutSimulationTest {
         shot("27-lightning-send-filled-light")
         onUi { C.dark = true }; settle(6)
         // Full lightning transfer → transaction status screen.
-        onUi { c.chain.sendLightningSol(trusted1, "0.25", LightningMultiplier.X3) }; await(c); settle()
+        onUi { c.chain.sendLightningSol(trusted1, "0.25", LightningMultiplier.X3) }; c.awaitIdle(); settle()
         shot("28-tx-status")
 
         // ---------- Phase 6: settings sections ----------
@@ -312,13 +305,6 @@ class LayoutStressTest {
     private val pin = listOf(8, 3, 9, 1, 7, 4).joinToString("")
     private val trusted1 = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
     private val shotsDir = File(System.getenv("LOCKWALLET_SHOTS") ?: "build/layout-stress")
-
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assert(!c.busy) { "operation timed out (busy)" }
-    }
 
     /** Same capture as the design suite (decorView.draw): the whole window incl. glass layers. */
     private fun shot(name: String) {
@@ -375,17 +361,17 @@ class LayoutStressTest {
         shot("S03-receive")
         onUi { c.go(Screen.Send()) }; settle()
         shot("S04-send")
-        onUi { c.chain.reviewSol(trusted1, "0.25", max = false) }; await(c); settle()
+        onUi { c.chain.reviewSol(trusted1, "0.25", max = false) }; c.awaitIdle(); settle()
         shot("S05-review")
         onUi { c.chain.cancelReview() }; settle(5)
         onUi { c.go(Screen.LightningSend) }; settle()
         shot("S06-lightning-send-empty")
         onUi { c.openLightningSettings() }; settle()
         shot("S07-lightning-authorize")
-        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings) }; await(c); settle()
-        onUi { c.requestAddLightningAddress(trusted1, "Carteira fria") }; await(c); settle()
+        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings) }; c.awaitIdle(); settle()
+        onUi { c.requestAddLightningAddress(trusted1, "Carteira fria") }; c.awaitIdle(); settle()
         shot("S08-lightning-authorize-add")
-        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira fria")) }; await(c); settle()
+        onUi { c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira fria")) }; c.awaitIdle(); settle()
         shot("S09-lightning-settings-filled")
         onUi { c.go(Screen.LightningSend) }; settle()
         shot("S10-lightning-send-filled")
@@ -401,12 +387,12 @@ class LayoutStressTest {
     private fun onboardStress(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
         c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
-        await(c)
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Principal")
         c.setNewPin(pin.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        await(c)
+        c.awaitIdle()
         c.home()
     }
 }

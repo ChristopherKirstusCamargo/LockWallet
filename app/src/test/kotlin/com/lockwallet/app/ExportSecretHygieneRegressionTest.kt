@@ -48,29 +48,22 @@ class ExportSecretHygieneRegressionTest {
 
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     /** Opens the export session exactly as the UI does (PIN → Authorize(ExportLwrp) → Export screen). */
     private fun openExportSession(c: AppController) {
         val id = c.wallets.first().id
-        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), AuthPurpose.ExportLwrp(id)); c.await()
+        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), AuthPurpose.ExportLwrp(id)); c.awaitIdle()
         assertNotNull("the export session must be open", c.opened)
         assertTrue(c.screen is Screen.Export)
     }
 
     private val exportPassword = "senha forte de exportacao 5.9"
-
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
 
     // ------------------------------------------------------------------ RF-01: picker launch failure
 
@@ -78,7 +71,7 @@ class ExportSecretHygieneRegressionTest {
     @Test fun failedPickerLaunchClearsPendingExportAndFlag() {
         val c = controller(); restore(c); openExportSession(c)
         c.prepareExport(exportPassword.toCharArray()) { _ -> throw android.content.ActivityNotFoundException("no document creator") }
-        c.await()
+        c.awaitIdle()
         assertNull("export secrets must be cleared when the picker fails to launch", c.pendingExport)
         assertFalse("the externalPicker flag must drop with the failed launch", c.externalPicker)
         assertNotNull("the user must see why the export did not start", c.error)
@@ -90,10 +83,10 @@ class ExportSecretHygieneRegressionTest {
     @Test fun hostileWriteFailureClearsPendingExport() {
         val c = controller(); restore(c); openExportSession(c)
         c.prepareExport(exportPassword.toCharArray()) { } // picker "launches" as a no-op in tests
-        c.await()
+        c.awaitIdle()
         assertNotNull("pending export exists before the destination answers", c.pendingExport)
         c.onExportDestination { _, _ -> throw RuntimeException("hostile SAF provider") }
-        c.await()
+        c.awaitIdle()
         assertNull("export secrets must be cleared even when the write throws", c.pendingExport)
         assertNull("no fake success may be reported", c.exportResult)
         assertNotNull("the failure is surfaced to the user", c.error)
@@ -105,7 +98,7 @@ class ExportSecretHygieneRegressionTest {
     @Test fun homeClearsPendingExport() {
         val c = controller(); restore(c); openExportSession(c)
         c.prepareExport(exportPassword.toCharArray()) { }
-        c.await()
+        c.awaitIdle()
         assertNotNull(c.pendingExport)
         c.home()
         assertNull("home() must clear pending export secrets", c.pendingExport)
@@ -120,10 +113,10 @@ class ExportSecretHygieneRegressionTest {
         val id = c.wallets.first().id
         assertFalse(c.backedUp.contains(id))
         c.prepareExport(exportPassword.toCharArray()) { }
-        c.await()
+        c.awaitIdle()
         assertNotNull(c.pendingExport)
         c.onExportDestination { _, _ -> ExportState.VERIFIED }
-        c.await()
+        c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.EXPORT_VERIFIED, c.exportResult)
         assertNull("secrets are cleared after a successful export", c.pendingExport)
         assertTrue("the wallet is marked backed up", c.backedUp.contains(id))

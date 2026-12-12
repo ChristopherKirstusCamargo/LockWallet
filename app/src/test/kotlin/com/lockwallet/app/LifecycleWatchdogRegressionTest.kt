@@ -16,13 +16,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * V-05 EXTU / V-14 ARPS regressions (red team 5.6.0, report Ataques_Aprovados_LockWallet_v5.6.0.pdf).
+ * V-05 EXTU / V-14 ARPS regressions (red-team review 5.6.0).
  *
- * V-05 EXTU (nota 7,8): the update flow raised `externalPicker` before opening the OS installer and nothing
+ * V-05 EXTU: the update flow raised `externalPicker` before opening the OS installer and nothing
  * cleared it on return, so a cancelled install left the wallet forever without background or inactivity
  * locking (lockForBackground and checkIdle both returned early while the flag was up).
  *
- * V-14 ARPS (nota 5,8): if a ROM bug leaves the BiometricPrompt callback undelivered and the user left the
+ * V-14 ARPS: if a ROM bug leaves the BiometricPrompt callback undelivered and the user left the
  * app with the prompt up, nothing ever locked the vault.
  *
  * Every test here fails on the pre-5.8.0 code and passes with the fixes.
@@ -41,18 +41,11 @@ class LifecycleWatchdogRegressionTest {
 
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
-    }
-
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     // ------------------------------------------------------------------ LW-02 (audit 5.XIII)
@@ -90,7 +83,7 @@ class LifecycleWatchdogRegressionTest {
     @Test fun cancelledUpdateFlowCannotKeepTheWalletUnlockedForever() {
         val c = controller(); restore(c)
         assertFalse(c.locked)
-        // The user taps "Autorizar atualização"/"Concluir instalação" and the OS screen opens…
+        // The user taps "Authorize update"/"Finish installation" and the OS screen opens…
         c.externalPicker = true
         c.onPause(); c.onStop()
         // While the system screen is genuinely in front, the session survives (intended).

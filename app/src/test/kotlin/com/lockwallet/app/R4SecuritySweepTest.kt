@@ -33,13 +33,6 @@ class R4SecuritySweepTest {
     private val pin = listOf(8, 3, 9, 1, 7, 4).joinToString("")
     private val trusted1 = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(20)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("operation timed out", !c.busy)
-    }
-
     /** PIN-only device: every Relâmpago transfer goes through the PIN screen (keeps the test free of biometrics). */
     private fun newController(rpc: AppFakeRpc): AppController {
         val bm = ctx.getSystemService(BiometricManager::class.java)
@@ -53,14 +46,14 @@ class R4SecuritySweepTest {
         c.start()
         c.startFlow(FlowMode.RESTORE)
         c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
-        await(c)
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Principal")
         c.setNewPin(pin.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        await(c)
+        c.awaitIdle()
         c.home()
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); c.awaitIdle()
         assertNotNull(c.chain.lightningPolicy.trustedAddress(trusted1))
         return c
     }
@@ -71,7 +64,7 @@ class R4SecuritySweepTest {
         c.chain.policy.enableAllowlist()
 
         // Trusted for Relâmpago but not an aged contact: blocked, nothing prepared or sent.
-        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); c.awaitIdle()
         assertNotNull(c.error)
         assertTrue(c.error!!.contains("contatos"))
         assertEquals(null, c.chain.lightningPrepared)
@@ -79,15 +72,15 @@ class R4SecuritySweepTest {
 
         // Added as a contact: still blocked during the 24 h aging.
         c.chain.policy.addContact(trusted1, "Pessoal", rpc.blockTimeSec * 1000)
-        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); c.awaitIdle()
         assertNotNull(c.error)
         assertEquals(0, rpc.sent.size)
 
         // After 24 h on the network clock the contact is usable, and the transfer goes through the PIN screen.
         rpc.blockTimeSec += 24 * 3600 + 5
-        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); c.awaitIdle()
         assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
-        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); c.awaitIdle()
         assertEquals(1, rpc.sent.distinct().size)
     }
 
@@ -95,11 +88,11 @@ class R4SecuritySweepTest {
         val rpc = AppFakeRpc()
         val c = newController(rpc)
         // Prepared while no protection is on…
-        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X2); c.awaitIdle()
         assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
         // …then contacts-only mode is switched on before the PIN is entered: the signature must be refused.
         c.chain.policy.enableAllowlist()
-        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); c.awaitIdle()
         assertEquals(0, rpc.sent.size)
         assertNotNull(c.error)
     }
@@ -107,8 +100,8 @@ class R4SecuritySweepTest {
     @Test fun lightningStillWorksWithNoProtectionsOn() {
         val rpc = AppFakeRpc()
         val c = newController(rpc)
-        c.chain.sendLightningSol(trusted1, "0,2", LightningMultiplier.X2); await(c)
-        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
+        c.chain.sendLightningSol(trusted1, "0,2", LightningMultiplier.X2); c.awaitIdle()
+        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); c.awaitIdle()
         assertEquals(1, rpc.sent.distinct().size)
     }
 

@@ -81,21 +81,14 @@ class RedTeam590AppRegressionTest {
             dataDir = dataDir,
         ).also { it.start() }
 
-        fun awaitBusy() {
-            val end = System.currentTimeMillis() + 20_000
-            Thread.sleep(30)
-            while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-            assertFalse("busy timed out", c.busy)
-        }
-
         c.startFlow(FlowMode.RESTORE)
         c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
-        awaitBusy()
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Main")
         c.setNewPin("839174".toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        awaitBusy()
+        c.awaitIdle()
         assertTrue(c.vaultPresent)
         assertFalse(c.locked)
 
@@ -109,7 +102,7 @@ class RedTeam590AppRegressionTest {
 
         // BIO-ARPS: watchdog locks even if foreground remained true
         c.submitPin("839174".toCharArray(), null)
-        awaitBusy()
+        c.awaitIdle()
         assertFalse(c.locked)
         AppController.authPromptMaxMs = 60L
         try {

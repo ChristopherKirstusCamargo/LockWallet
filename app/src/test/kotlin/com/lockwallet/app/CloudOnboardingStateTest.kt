@@ -35,6 +35,7 @@ private class ListFailingStorage(private val inner: FakeCloudStorage = FakeCloud
 class CloudOnboardingStateTest {
     @get:Rule val tmp = TemporaryFolder()
     private val ctx = ApplicationProvider.getApplicationContext<Context>()
+    private val ui = UiTurn()
 
     private fun controller(storage: CloudBackupStorage): AppController {
         val p = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
@@ -43,13 +44,8 @@ class CloudOnboardingStateTest {
             it.start()
             it.cloud.googleClientId = "123-test.apps.googleusercontent.com"
             it.cloud.storageFactory = { storage }
-            it.googleAuthorizer = { GoogleAuthResult.Token("google-test-token".toCharArray()) }
+            it.googleAuthorizer = { ui.await(); GoogleAuthResult.Token("google-test-token".toCharArray()) }
         }
-    }
-
-    private fun until(what: String, cond: () -> Boolean) {
-        val end = System.currentTimeMillis() + 20_000
-        while (!cond()) { check(System.currentTimeMillis() < end) { "timed out waiting for $what" }; Thread.sleep(10) }
     }
 
     /** Reads [block] inside a snapshot and returns how many state objects it observed. */
@@ -69,9 +65,9 @@ class CloudOnboardingStateTest {
 
     @Test fun emptyAccountFlipsCloudCreateAndPreparesMaterial() {
         val c = controller(FakeCloudStorage())
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("cloud create decided") { c.draft?.cloudCreate == true }
-        until("material prepared") { c.draft?.material != null && !c.busy }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("cloud create decided") { c.draft?.cloudCreate == true }
+        awaitUntil("material prepared") { c.draft?.material != null && !c.busy }
         assertTrue(c.draft!!.cloudCreate)
         assertNotNull(c.draft!!.material)
         assertEquals(Screen.CloudOnboard, c.screen)
@@ -79,8 +75,8 @@ class CloudOnboardingStateTest {
 
     @Test fun listingFailureAfterAccountEndsInFailedInsteadOfSearching() {
         val c = controller(ListFailingStorage())
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("failure surfaced") { c.cloud.state == CloudState.FAILED }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("failure surfaced") { c.cloud.state == CloudState.FAILED }
         assertNotNull(c.cloud.account)
         assertNotNull(c.cloud.message)
         assertEquals(Screen.CloudOnboard, c.screen)

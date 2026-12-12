@@ -91,13 +91,6 @@ class LightningPolicyAndFlowTest {
     private val trusted1 = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
     private val trusted2 = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(20)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertFalse("operation timed out", c.busy)
-    }
-
     private fun setDeviceBiometrics(available: Boolean) {
         val bm = ctx.getSystemService(BiometricManager::class.java)
         val shadowBm = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(bm)
@@ -138,12 +131,12 @@ class LightningPolicyAndFlowTest {
             RestoreKind.PHRASE,
             "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray(),
         )
-        await(c)
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Principal")
         c.setNewPin(pin.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        await(c)
+        c.awaitIdle()
         c.home()
     }
 
@@ -224,34 +217,34 @@ class LightningPolicyAndFlowTest {
 
         // Refusing biometric prevents opening settings even with PIN.
         bioOk = false
-        c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings); c.awaitIdle()
         assertFalse(c.lightningSettingsAuthorized)
         assertFalse(c.screen == Screen.Settings(SettingsSection.LIGHTNING))
 
         // Granting biometric + PIN unlocks Lightning settings.
         bioOk = true
-        c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings); c.awaitIdle()
         assertTrue(c.lightningSettingsAuthorized)
         assertEquals(Screen.Settings(SettingsSection.LIGHTNING), c.screen)
 
         // Registering address without auth does not add silently; goes through Authorize.
-        c.requestAddLightningAddress(trusted1, "Carteira pessoal"); await(c)
+        c.requestAddLightningAddress(trusted1, "Carteira pessoal"); c.awaitIdle()
         assertTrue(c.screen is Screen.Authorize)
         assertTrue(c.chain.lightningPolicy.trustedAddresses().isEmpty())
 
         // Complete PIN + biometric to register.
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira pessoal")); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira pessoal")); c.awaitIdle()
         assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
         assertEquals("Carteira pessoal", c.chain.lightningPolicy.trustedAddresses().single().label)
 
         // Second address within 1 hour is blocked.
-        c.requestAddLightningAddress(trusted2, "Segunda"); await(c)
+        c.requestAddLightningAddress(trusted2, "Segunda"); c.awaitIdle()
         assertNotNull(c.error)
         assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
 
         // Advance network clock only (monotonic stayed at 10s) -> still blocked!
         rpc.blockTimeSec += 7200L
-        c.requestAddLightningAddress(trusted2, "Segunda"); await(c)
+        c.requestAddLightningAddress(trusted2, "Segunda"); c.awaitIdle()
         assertNotNull(c.error)
     }
 
@@ -267,20 +260,20 @@ class LightningPolicyAndFlowTest {
         val me = c.chain.wallet()!!.address
 
         // Register trusted address.
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); c.awaitIdle()
         assertTrue(c.lightningBiometricReady)
 
         // Attempt send with cancelled biometric -> must NOT send!
         bioOk = false
         prompts.clear()
-        c.chain.sendLightningSol(trusted1, "0,75", LightningMultiplier.X3); await(c)
+        c.chain.sendLightningSol(trusted1, "0,75", LightningMultiplier.X3); c.awaitIdle()
         assertTrue(prompts.isNotEmpty())
         assertEquals(0, rpc.sent.size)
         assertEquals(S.BIO_CANCELLED, c.error)
 
         // Confirm with biometric -> signs and broadcasts without requiring PIN screen!
         bioOk = true
-        c.chain.sendLightningSol(trusted1, "0,75", LightningMultiplier.X3); await(c)
+        c.chain.sendLightningSol(trusted1, "0,75", LightningMultiplier.X3); c.awaitIdle()
         assertEquals(1, rpc.sent.distinct().size)
         assertTrue(c.screen is Screen.TxStatus)
         val msgBytes = WireTransaction.split(Base64.getDecoder().decode(rpc.sent.first())).second
@@ -298,21 +291,21 @@ class LightningPolicyAndFlowTest {
         assertFalse(c.lightningBiometricReady)
 
         // Register trusted address (with PIN).
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); c.awaitIdle()
 
         // Above 0.5 SOL must be blocked in PIN-only mode.
-        c.chain.sendLightningSol(trusted1, "0,51", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted1, "0,51", LightningMultiplier.X2); c.awaitIdle()
         assertNotNull(c.error)
         assertEquals(0, rpc.sent.size)
         assertNull(c.chain.lightningPrepared)
 
         // At 0.5 SOL, prepares and requires PIN screen (AuthPurpose.LightningSign).
-        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted1, "0,5", LightningMultiplier.X2); c.awaitIdle()
         assertEquals(Screen.Authorize(AuthPurpose.LightningSign(c.chain.wallet()!!.id)), c.screen)
         assertEquals(0, rpc.sent.size)
 
         // Enter PIN -> broadcasts.
-        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.LightningSign(c.chain.wallet()!!.id)); c.awaitIdle()
         assertEquals(1, rpc.sent.distinct().size)
         assertTrue(c.screen is Screen.TxStatus)
     }
@@ -321,9 +314,9 @@ class LightningPolicyAndFlowTest {
         setDeviceBiometrics(true)
         val (c, rpc, _) = newController()
         onboard(c)
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); c.awaitIdle()
 
-        c.chain.sendLightningSol(trusted2, "0,1", LightningMultiplier.X2); await(c)
+        c.chain.sendLightningSol(trusted2, "0,1", LightningMultiplier.X2); c.awaitIdle()
         assertNotNull(c.error)
         assertEquals(0, rpc.sent.size)
     }
@@ -340,10 +333,10 @@ class LightningPolicyAndFlowTest {
 
         // Configure Lightning multiplier across 2x, 3x, 4x, 5x and verify Traditional Send stays at 1x (50,000).
         for (mult in LightningMultiplier.entries) {
-            c1.submitPin(pin.toCharArray(), AuthPurpose.SetLightningMultiplier(mult)); await(c1)
+            c1.submitPin(pin.toCharArray(), AuthPurpose.SetLightningMultiplier(mult)); c1.awaitIdle()
             assertEquals(mult, c1.chain.lightningPolicy.multiplier())
 
-            c1.chain.reviewSol(trusted1, "0,2", max = false); await(c1)
+            c1.chain.reviewSol(trusted1, "0,2", max = false); c1.awaitIdle()
             val tradPrice = c1.chain.prepared!!.analysis.ops.filterIsInstance<Op.ComputeUnitPrice>().single().microLamports
             assertEquals("Traditional send contaminated at ${mult.label}", 50_000L, tradPrice)
             c1.chain.cancelReview()
@@ -351,9 +344,9 @@ class LightningPolicyAndFlowTest {
 
         // Restart controller (same directories & persisted Keystore, Lightning still set to 5x).
         val (c2, _, _) = newController(dataDir, custodyDir, rpc = rpc, bioKeys = sharedBioKeys, kek = sharedKek)
-        c2.submitPin(pin.toCharArray(), null); await(c2)
+        c2.submitPin(pin.toCharArray(), null); c2.awaitIdle()
         assertEquals(LightningMultiplier.X5, c2.chain.lightningPolicy.multiplier())
-        c2.chain.reviewSol(trusted1, "0,2", max = false); await(c2)
+        c2.chain.reviewSol(trusted1, "0,2", max = false); c2.awaitIdle()
         val tradAfterRestart = c2.chain.prepared!!.analysis.ops.filterIsInstance<Op.ComputeUnitPrice>().single().microLamports
         assertEquals(50_000L, tradAfterRestart)
     }
@@ -362,11 +355,11 @@ class LightningPolicyAndFlowTest {
         setDeviceBiometrics(true)
         val (c, rpc, _) = newController()
         onboard(c)
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")); c.awaitIdle()
 
         // Priority fee query failure blocks send.
         rpc.handlers["getRecentPrioritizationFees"] = { throw RpcException(RpcException.Kind.TRANSPORT, "fee-down") }
-        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X4); await(c)
+        c.chain.sendLightningSol(trusted1, "0,1", LightningMultiplier.X4); c.awaitIdle()
         assertNotNull(c.error)
         assertEquals(0, rpc.sent.size)
     }

@@ -1,5 +1,6 @@
 package com.lockwallet.app.foundation
 
+import com.lockwallet.app.awaitIdle
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import androidx.activity.compose.setContent
@@ -97,12 +98,6 @@ class OnboardingScreensLayoutHarnessTest(private val widthDp: Int, private val h
         override fun fetch() = mapOf(Fiat.USD to BigDecimal("98765.43"), Fiat.BRL to BigDecimal("532198.77"))
     }), { 0L }, change = CoinbaseChange { _, _ -> """{"open":"70","last":"73.5"}""".toByteArray() })
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-    }
-
     private fun settle(frames: Int = 10, stepMs: Long = 140) = repeat(frames) { rule.mainClock.advanceTimeBy(stepMs); rule.waitForIdle() }
     private fun onUi(block: () -> Unit) = rule.runOnUiThread { block() }
 
@@ -157,18 +152,18 @@ class OnboardingScreensLayoutHarnessTest(private val widthDp: Int, private val h
         onUi { c.go(Screen.SecurityCenter) }; settle(); shot("00b-security-center-first-run")
         onUi { c.startFlow(FlowMode.CREATE) }; settle(); shot("01-length")
         onUi { c.go(Screen.Warning) }; settle(); shot("02-warning"); scrolled("02b-warning-scrolled")
-        onUi { c.generatePhrase() }; await(c); settle(); shot("03-phrase")
+        onUi { c.generatePhrase() }; c.awaitIdle(); settle(); shot("03-phrase")
         rule.onNodeWithTag("reveal-words").performClick(); settle(4); shot("03b-phrase-revealed"); scrolled("03c-phrase-revealed-scrolled")
-        onUi { c.beginQuiz() }; await(c); settle(); shot("04-quiz")
+        onUi { c.beginQuiz() }; c.awaitIdle(); settle(); shot("04-quiz")
         onUi { c.startFlow(FlowMode.RESTORE) }; settle(); shot("05-restore-method")
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle(); shot("06-restore-input")
         onUi { c.go(Screen.RestoreInput(RestoreKind.LWRP)) }; settle(); shot("06b-restore-lwrp")
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle()
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
-        await(c); settle(); shot("07-name")
+        c.awaitIdle(); settle(); shot("07-name")
         onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle(); shot("08-pin-create"); scrolled("08b-pin-create-scrolled")
         onUi { c.setNewPin(pin.toCharArray()) }; settle(); shot("09-bio"); scrolled("09b-bio-scrolled")
-        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
+        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; c.awaitIdle()
         onUi { c.home() }; settle(6)
         onUi { c.go(Screen.Receive) }; settle(); shot("30-receive"); scrolled("30b-receive-scrolled")
         onUi { c.go(Screen.SecurityCenter) }; settle(); shot("39-security-center"); scrolled("39b-security-center-scrolled")

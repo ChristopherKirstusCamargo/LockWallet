@@ -1,5 +1,6 @@
 package com.lockwallet.app.design
 
+import com.lockwallet.app.awaitIdle
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import androidx.activity.compose.setContent
@@ -79,12 +80,6 @@ abstract class DesignTourBase(private val label: String, private val huge: Boole
         override fun fetch() = if (huge) mapOf(Fiat.USD to BigDecimal("98765.43"), Fiat.BRL to BigDecimal("532198.77"))
             else mapOf(Fiat.USD to BigDecimal("73.965"), Fiat.BRL to BigDecimal("436.24"))
     }), { 0L }, change = CoinbaseChange { _, _ -> """{"open":"70","last":"73.5"}""".toByteArray() })
-
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-    }
 
     private fun settle(frames: Int = 10, stepMs: Long = 140) {
         repeat(frames) { rule.mainClock.advanceTimeBy(stepMs); rule.waitForIdle() }
@@ -205,15 +200,15 @@ abstract class DesignTourBase(private val label: String, private val huge: Boole
         onUi { rule.activity.setContent { App(c, Platform({}, {}, {})) } }
         onUi { c.startFlow(FlowMode.CREATE) }; settle(); shot("01-length")
         onUi { c.go(Screen.Warning) }; settle(); shot("02-warning")
-        onUi { c.generatePhrase() }; await(c); settle(); shot("03-phrase")
-        onUi { c.beginQuiz() }; await(c); settle(); shot("04-quiz")
+        onUi { c.generatePhrase() }; c.awaitIdle(); settle(); shot("03-phrase")
+        onUi { c.beginQuiz() }; c.awaitIdle(); settle(); shot("04-quiz")
         onUi { c.startFlow(FlowMode.RESTORE) }; settle(); shot("05-restore-method")
         onUi { c.go(Screen.RestoreInput(RestoreKind.PHRASE)) }; settle(); shot("06-restore-input")
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
-        await(c); settle(); shot("07-name")
+        c.awaitIdle(); settle(); shot("07-name")
         onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle(); shot("08-pin-create")
         onUi { c.setNewPin(pin.toCharArray()) }; settle(); shot("09-bio")
-        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
+        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; c.awaitIdle()
         onUi { c.home() }; settle(6)
         seedHoldings(c)
         settle(12)
@@ -240,7 +235,7 @@ abstract class DesignTourBase(private val label: String, private val huge: Boole
         }
         onUi { c.tab = Tab.HOME; c.go(Screen.Receive) }; settle(); shot("30-receive")
         onUi { c.go(Screen.Send()) }; settle(); shot("31-send")
-        onUi { c.chain.reviewSol(trusted1, "0.25", max = false) }; await(c); settle(); shot("32-review")
+        onUi { c.chain.reviewSol(trusted1, "0.25", max = false) }; c.awaitIdle(); settle(); shot("32-review")
         scrolled("32b-review-scrolled")
         onUi { c.go(Screen.Authorize(AuthPurpose.Sign(c.chain.wallet()!!.id))) }; settle(); shot("33-authorize")
         onUi { c.chain.cancelReview() }; settle(4)

@@ -34,20 +34,13 @@ class Release5XIXTest {
             transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
-
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     @Test fun avatarInitialIsOneWholeCharacter() {

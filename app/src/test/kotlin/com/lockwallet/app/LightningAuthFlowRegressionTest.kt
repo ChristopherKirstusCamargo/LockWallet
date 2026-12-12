@@ -107,13 +107,6 @@ class LightningAuthFlowRegressionTest {
     private val trusted1 = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
     private val trusted2 = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("operation timed out (busy)", !c.busy)
-    }
-
     /** Lets recomposition, LaunchedEffects and AnimatedContent transitions settle across several frames. */
     private fun settle(frames: Int = 8) {
         repeat(frames) { rule.mainClock.advanceTimeBy(150); rule.waitForIdle() }
@@ -134,12 +127,12 @@ class LightningAuthFlowRegressionTest {
     private fun onboard(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
         c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray())
-        await(c)
+        c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Principal")
         c.setNewPin(pin.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        await(c)
+        c.awaitIdle()
         c.home()
     }
 
@@ -147,7 +140,7 @@ class LightningAuthFlowRegressionTest {
         rule.runOnUiThread { c.openLightningSettings() }
         settle()
         rule.runOnUiThread { c.submitPin(pin.toCharArray(), AuthPurpose.OpenLightningSettings) }
-        await(c)
+        c.awaitIdle()
         settle()
         assertTrue(c.lightningSettingsAuthorized)
         assertEquals(Screen.Settings(SettingsSection.LIGHTNING), c.screen)
@@ -167,7 +160,7 @@ class LightningAuthFlowRegressionTest {
         openLightningSettings(c)
 
         rule.runOnUiThread { c.requestAddLightningAddress(trusted1, "Carteira fria") }
-        await(c)
+        c.awaitIdle()
         settle()
 
         // The authorize screen must still carry the ADD purpose, not be clobbered back to OpenLightningSettings.
@@ -178,7 +171,7 @@ class LightningAuthFlowRegressionTest {
 
         // The user types the PIN on the pad: the screen's own purpose is what gets submitted.
         rule.runOnUiThread { c.submitPin(pin.toCharArray(), purpose) }
-        await(c)
+        c.awaitIdle()
         settle()
 
         assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
@@ -195,18 +188,18 @@ class LightningAuthFlowRegressionTest {
         settle()
         openLightningSettings(c)
         rule.runOnUiThread { c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Pessoal")) }
-        await(c)
+        c.awaitIdle()
         settle()
         assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
 
         rule.runOnUiThread { c.requestRenameLightningAddress(trusted1, "Nova identificação") }
-        await(c)
+        c.awaitIdle()
         settle()
         val purpose = (c.screen as Screen.Authorize).purpose
         assertTrue("rename purpose was clobbered: $purpose", purpose is AuthPurpose.RenameLightningAddress)
 
         rule.runOnUiThread { c.submitPin(pin.toCharArray(), purpose) }
-        await(c)
+        c.awaitIdle()
         settle()
         assertEquals("Nova identificação", c.chain.lightningPolicy.trustedAddresses().single().label)
     }
@@ -219,14 +212,14 @@ class LightningAuthFlowRegressionTest {
         onboard(c)
         assertNull(c.pendingLightningForm)
 
-        c.requestAddLightningAddress(trusted1, "Carteira fria"); await(c)
+        c.requestAddLightningAddress(trusted1, "Carteira fria"); c.awaitIdle()
         assertEquals(trusted1 to "Carteira fria", c.pendingLightningForm)
 
         // Force the apply to fail after the PIN: the address is registered behind the controller's back
         // (which also starts the 1 h dual-clock cooldown, as a real registration would).
         val netMs = rpc.blockTimeSec * 1000L
         c.chain.lightningPolicy.addTrustedAddress(trusted1, "Outro", netMs, clock.bootCount(), clock.elapsedRealtimeMs())
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira fria", netMs)); await(c)
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted1, "Carteira fria", netMs)); c.awaitIdle()
         assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
         assertNotNull(c.error)
         assertEquals(trusted1 to "Carteira fria", c.pendingLightningForm)
@@ -234,8 +227,8 @@ class LightningAuthFlowRegressionTest {
         // Past the cooldown (network + monotonic clocks advanced) a new attempt succeeds and clears the form.
         rpc.blockTimeSec += 7_200L
         clock.t += 3_700_000L
-        c.requestAddLightningAddress(trusted2, "Segunda"); await(c)
-        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted2, "Segunda")); await(c)
+        c.requestAddLightningAddress(trusted2, "Segunda"); c.awaitIdle()
+        c.submitPin(pin.toCharArray(), AuthPurpose.AddLightningAddress(trusted2, "Segunda")); c.awaitIdle()
         assertEquals(2, c.chain.lightningPolicy.trustedAddresses().size)
         assertNull(c.pendingLightningForm)
     }
@@ -251,13 +244,13 @@ class LightningAuthFlowRegressionTest {
         onboard(c)
 
         // Validation succeeds while the RPC is healthy; the purpose captures the verified time.
-        c.requestAddLightningAddress(trusted1, "Carteira fria"); await(c)
+        c.requestAddLightningAddress(trusted1, "Carteira fria"); c.awaitIdle()
         val purpose = (c.screen as Screen.Authorize).purpose as AuthPurpose.AddLightningAddress
         assertTrue(purpose.networkMs > 0L)
 
         // The fresh quote after the PIN now fails (429-like); the save must still anchor and persist.
         rpc.failBlockTime = true
-        c.submitPin(pin.toCharArray(), purpose); await(c)
+        c.submitPin(pin.toCharArray(), purpose); c.awaitIdle()
         assertEquals(1, c.chain.lightningPolicy.trustedAddresses().size)
         assertNull(c.error)
     }

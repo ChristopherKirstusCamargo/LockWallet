@@ -1,5 +1,6 @@
 package com.lockwallet.app.foundation
 
+import com.lockwallet.app.awaitIdle
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import androidx.activity.compose.setContent
@@ -108,12 +109,6 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         override fun fetch() = mapOf(Fiat.USD to BigDecimal("98765.43"), Fiat.BRL to BigDecimal("532198.77"))
     }), { 0L }, change = CoinbaseChange { _, _ -> """{"open":"70","last":"73.5"}""".toByteArray() })
 
-    private fun await(c: AppController) {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10)
-    }
-
     private fun settle(frames: Int = 10, stepMs: Long = 140) = repeat(frames) { rule.mainClock.advanceTimeBy(stepMs); rule.waitForIdle() }
     private fun onUi(block: () -> Unit) = rule.runOnUiThread { block() }
 
@@ -191,10 +186,10 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         }
         onUi { c.startFlow(FlowMode.RESTORE) }; settle(4)
         onUi { c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()) }
-        await(c); settle(4)
+        c.awaitIdle(); settle(4)
         onUi { c.submitName("Maximiliano Ribeiro"); c.go(Screen.PinCreate) }; settle(4); shot("01-pin-create")
         onUi { c.setNewPin(pin.toCharArray()) }; settle(4)
-        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; await(c)
+        onUi { c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC) }; c.awaitIdle()
         onUi { c.home() }; settle(6)
         seedHoldings(c); settle(12)
         shot("10-home"); scrolled("10b-home-scrolled")
@@ -213,7 +208,7 @@ class MainScreensLayoutHarnessTest(private val widthDp: Int, private val heightD
         onUi { c.tab = Tab.HOME; c.go(Screen.Receive) }; settle(); shot("30-receive")
         onUi { c.go(Screen.Send()) }; settle(); shot("31-send")
         runCatching { rule.onNodeWithTag("fee-cap").performScrollTo() }; settle(4); shot("31b-send-fee")
-        onUi { c.chain.reviewSol(trusted1, if (lang.usesCommaDecimal) "0,25" else "0.25", max = false) }; await(c); settle(); shot("32-review")
+        onUi { c.chain.reviewSol(trusted1, if (lang.usesCommaDecimal) "0,25" else "0.25", max = false) }; c.awaitIdle(); settle(); shot("32-review")
         onUi { c.go(Screen.Authorize(AuthPurpose.Sign(c.chain.wallet()!!.id))) }; settle(); shot("33-authorize")
         onUi { c.chain.cancelReview() }; settle(4)
         onUi { c.go(Screen.LightningSend) }; settle(); shot("35-lightning")

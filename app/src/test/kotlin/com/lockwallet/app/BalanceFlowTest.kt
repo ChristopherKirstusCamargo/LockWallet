@@ -29,20 +29,13 @@ class BalanceFlowTest {
             transport = rpc, dataDir = tmp.newFolder()).also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
-
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     private fun stakeImage(me: ByteArray, voter: ByteArray, stake: Long): ByteArray {
@@ -68,13 +61,13 @@ class BalanceFlowTest {
         assertEquals(8_002_282_880L, v.staked)
         assertEquals(10_002_282_880L, v.total)
         assertEquals(1_234_567L, v.lastEpochReward)
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "", max = true); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "", max = true); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         val amt = c.chain.prepared!!.intent.amountUnits!!
         assertTrue("max must use only the liquid balance: $amt", amt in 1_900_000_000L until 2_000_000_000L)
         c.chain.cancelReview()
         // More than the liquid balance is refused even though the total is higher.
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "5", max = false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "5", max = false); c.awaitIdle()
         assertTrue(c.screen !is Screen.Review)
     }
 
@@ -116,7 +109,7 @@ class BalanceFlowTest {
         val c = controller(); restore(c)
         runBlocking { c.chain.refreshHome() }
         for (a in listOf("9223372036,854775807", "9223372036", "999999999999", "1000000001")) {
-            c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", a, max = false); c.await()
+            c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", a, max = false); c.awaitIdle()
             assertTrue(a, c.screen !is Screen.Review); assertTrue(a, c.error != null)
         }
     }
@@ -125,10 +118,10 @@ class BalanceFlowTest {
     @Test fun thousandSeparatorAmountIsRefusedAsAmbiguous() {
         val c = controller(); restore(c)
         runBlocking { c.chain.refreshHome() }
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "1.000", max = false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "1.000", max = false); c.awaitIdle()
         assertTrue(c.screen !is Screen.Review)
         assertEquals(com.lockwallet.app.ui.S.AMBIGUOUS_AMOUNT, c.error)
-        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "1,000", max = false); c.await()
+        c.chain.reviewSol("GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv", "1,000", max = false); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
     }
 }

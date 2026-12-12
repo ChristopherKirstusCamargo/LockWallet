@@ -78,10 +78,10 @@ class FinalPassUiTest {
         val c = AppController(p, DeviceSecurityCapabilityManager(ctx, p), CoroutineScope(Dispatchers.Default),
             Prefs(ctx).also { it.hideBalance = false; it.fiat = Fiat.BRL }, price(), { _, _ -> true }, transport = rpc, dataDir = tmp.newFolder()).also { it.start() }
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); await(c)
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first()); c.submitName("Conta 1")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); await(c)
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
         c.home()
         rule.runOnUiThread { rule.activity.setContent { App(c, Platform({}, {}, {})) } }
         rule.waitUntil(10_000) { c.chain.balance is Loadable.Ready }
@@ -89,8 +89,6 @@ class FinalPassUiTest {
         rule.mainClock.advanceTimeBy(1_500)
         return c
     }
-
-    private fun await(c: AppController) { val end = System.currentTimeMillis() + 20_000; Thread.sleep(30); while (c.busy && System.currentTimeMillis() < end) Thread.sleep(10) }
 
     @Test fun homeLabelsTheMarketMoveAndShowsTheLargeCentredBalance() {
         start()
@@ -249,14 +247,14 @@ class FinalPassUiTest {
         val c = start()
         val to = "GcXbfQ5yY3uxCyBNDPBbR5FjumHf89E7YHXuULfGDBBv"
         rule.runOnUiThread { c.go(Screen.Send()) }; rule.mainClock.advanceTimeBy(600)
-        c.chain.reviewSol(to, "0,5", max = false); await(c)
+        c.chain.reviewSol(to, "0,5", max = false); c.awaitIdle()
         assertEquals(c.error, Screen.Review, c.screen)
         rule.mainClock.advanceTimeBy(1_200)
         rule.onNodeWithTag("review-amount").assertExists()
         for (dark in listOf(true, false)) { rule.runOnUiThread { C.dark = dark }; rule.mainClock.advanceTimeBy(900); shot("review-${if (dark) "dark" else "light"}") }
         rule.runOnUiThread { C.dark = true }
-        c.chain.authorize(); await(c)
-        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), (c.screen as Screen.Authorize).purpose); await(c)
+        c.chain.authorize(); c.awaitIdle()
+        c.submitPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray(), (c.screen as Screen.Authorize).purpose); c.awaitIdle()
         assertTrue("${c.screen}", c.screen is Screen.TxStatus)
         for (dark in listOf(true, false)) { rule.runOnUiThread { C.dark = dark }; rule.mainClock.advanceTimeBy(1_200); shot("tracking-${if (dark) "dark" else "light"}") }
         rule.runOnUiThread { C.dark = true }

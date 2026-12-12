@@ -40,26 +40,19 @@ class SprEndpointTest {
             transport = rpc, dataDir = tmp.newFolder()).also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
-
     private fun restore(c: AppController) {
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("").toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
     }
 
     @Test fun savesValidatedHeliusEndpoint() {
         val c = controller(); restore(c)
         val url = "https://mainnet.helius-rpc.com/?api-key=TESTKEY"
-        c.chain.saveSprEndpoint(url); c.await()
+        c.chain.saveSprEndpoint(url); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.SPR_SAVED, c.chain.notice)
         assertEquals(url, c.prefs.sprEndpoint)
         assertTrue(c.prefs.customSpr)
@@ -74,7 +67,7 @@ class SprEndpointTest {
             "https://rpc.helius-rpc.com.evil.io/?api-key=X",
         )
         for (u in bad) {
-            c.chain.saveSprEndpoint(u); c.await()
+            c.chain.saveSprEndpoint(u); c.awaitIdle()
             assertEquals("rejected: $u", com.lockwallet.app.ui.S.SPR_BAD_URL, c.error)
             assertNull("not stored: $u", c.prefs.sprEndpoint)
         }
@@ -83,14 +76,14 @@ class SprEndpointTest {
     @Test fun rejectsUnreachableEndpoint() {
         val c = controller(); restore(c)
         rpc.handlers["getGenesisHash"] = { _: String -> throw RpcException(RpcException.Kind.TRANSPORT, "down") }
-        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=X"); c.await()
+        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=X"); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.SPR_UNREACHABLE, c.error)
         assertNull(c.prefs.sprEndpoint)
     }
 
     @Test fun removesEndpointAndClosesTheRoute() {
         val c = controller(); restore(c)
-        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=X"); c.await()
+        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=X"); c.awaitIdle()
         assertEquals(com.lockwallet.app.ui.S.SPR_SAVED, c.chain.notice)
         c.chain.resetSprEndpoint()
         assertEquals(com.lockwallet.app.ui.S.SPR_REMOVED, c.chain.notice)

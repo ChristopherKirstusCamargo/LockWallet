@@ -113,28 +113,21 @@ class ConfidentialBalanceAuditTest {
             transport = AppFakeRpc(), dataDir = tmp.newFolder()).also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(30)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("timed out", !busy)
-    }
-
     /** A confidential authorization that cannot sign must not strand the user on the PIN screen. */
     @Test fun failedConfidentialAuthorizationLeavesThePinScreen() {
         val c = controller()
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         c.chooseAccount(c.draft!!.material!!.discover(1).first())
         c.submitName("Teste")
         c.setNewPin(pin.toCharArray())
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
         val w = c.chain.wallet()
         assertNotNull(w)
         w!!
         val purpose = AuthPurpose.PrivacySign(w.id)
         c.go(Screen.Authorize(purpose))
-        c.submitPin(pin.toCharArray(), purpose); c.await()
+        c.submitPin(pin.toCharArray(), purpose); c.awaitIdle()
         assertEquals("nothing prepared and no confidential session: back to Home", Screen.Home, c.screen)
         assertEquals(RV.AUTH_MISMATCH, c.error)
     }

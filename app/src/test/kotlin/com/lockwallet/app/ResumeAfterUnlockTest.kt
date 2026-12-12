@@ -34,27 +34,20 @@ class ResumeAfterUnlockTest {
             .also { it.start() }
     }
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(20)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("operation timed out", !busy)
-    }
-
     private fun createWallet(c: AppController): String {
         c.startFlow(FlowMode.CREATE)
         c.draft!!.words = 12
-        c.generatePhrase(); c.await()
-        c.beginQuiz(); c.await()
+        c.generatePhrase(); c.awaitIdle()
+        c.beginQuiz(); c.awaitIdle()
         c.quizPassed()
         c.submitName("Main")
         c.setNewPin(pinText.toCharArray())
         c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        c.await()
+        c.awaitIdle()
         return (c.screen as Screen.Detail).walletId
     }
 
-    private fun AppController.unlockWithPin() { submitPin(pinText.toCharArray(), null); await() }
+    private fun AppController.unlockWithPin() { submitPin(pinText.toCharArray(), null); awaitIdle() }
 
     @Test fun safeScreensAreRestoredAfterLockAndUnlock() {
         val c = controller()
@@ -111,7 +104,7 @@ class ResumeAfterUnlockTest {
         val c = controller()
         val id = createWallet(c)
         c.go(Screen.Authorize(AuthPurpose.RevealPhrase(id)))
-        c.submitPin(pinText.toCharArray(), AuthPurpose.RevealPhrase(id)); c.await()
+        c.submitPin(pinText.toCharArray(), AuthPurpose.RevealPhrase(id)); c.awaitIdle()
         assertEquals(Screen.Reveal(id), c.screen)
         assertNotNull(c.opened)
         c.pendingExport = ByteArray(8) { 7 } to "secret".toCharArray()

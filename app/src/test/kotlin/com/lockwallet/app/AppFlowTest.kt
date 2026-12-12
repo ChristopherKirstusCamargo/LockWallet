@@ -87,20 +87,13 @@ class AppFlowTest {
     }
     private var kek: SoftKek? = null
 
-    private fun AppController.await() {
-        val end = System.currentTimeMillis() + 20_000
-        Thread.sleep(20)
-        while (busy && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertTrue("operation timed out", !busy)
-    }
-
     private fun pin(s: String) = s.toCharArray()
 
     @Test fun controllerRejectsLegacyPinOnlyForNewWallets() {
         val c = controller()
         c.startFlow(FlowMode.CREATE)
         c.sealNewVault(AuthMode.PIN_ONLY)
-        c.await()
+        c.awaitIdle()
         assertTrue("legacy PIN-only mode must never create a new app wallet", !c.provider.hasVault())
         assertTrue(c.wallets.isEmpty())
     }
@@ -110,10 +103,10 @@ class AppFlowTest {
         c.startFlow(FlowMode.CREATE)
         assertEquals(Screen.Length, c.screen)
         c.draft!!.words = words
-        c.generatePhrase(); c.await()
+        c.generatePhrase(); c.awaitIdle()
         assertEquals(Screen.ShowPhrase, c.screen)
         assertEquals(words, c.draft!!.material!!.words().size)
-        c.beginQuiz(); c.await()
+        c.beginQuiz(); c.awaitIdle()
         assertEquals(Screen.Quiz, c.screen)
         val m = c.draft!!.material!!
         for (q in c.draft!!.quiz) assertEquals(1, q.options.count { m.isWordAt(q.position, it) })
@@ -129,7 +122,7 @@ class AppFlowTest {
             assertEquals(Screen.BioChoice, c.screen)
             c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
         }
-        c.await()
+        c.awaitIdle()
         assertNull(c.error)
         val s = c.screen as Screen.Detail
         assertNull(c.draft)
@@ -158,7 +151,7 @@ class AppFlowTest {
         c.onStart()
         assertTrue(c.locked) // returning to foreground never unlocks by itself
         c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null)
-        c.await()
+        c.awaitIdle()
         assertTrue(c.unlocked)
     }
 
@@ -169,7 +162,7 @@ class AppFlowTest {
         assertEquals(1, c.wallets.size)
         c.lockNow()
         assertEquals(Screen.Lock, c.screen)
-        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.awaitIdle()
         // 5.XVIII: the wallet detail the user was on (public, no secret) is restored after unlock.
         assertEquals(Screen.Detail(id), c.screen)
         // Second wallet: PIN verification (prompt 1) + seal (prompt 2).
@@ -179,7 +172,7 @@ class AppFlowTest {
         assertEquals(2, c.wallets.size)
         // Re-view phrase requires authorisation and yields an opened session.
         c.go(Screen.Authorize(AuthPurpose.RevealPhrase(id)))
-        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), AuthPurpose.RevealPhrase(id)); c.await()
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), AuthPurpose.RevealPhrase(id)); c.awaitIdle()
         assertEquals(Screen.Reveal(id), c.screen)
         assertEquals(24, c.opened!!.session.words().size)
         c.home()
@@ -188,7 +181,7 @@ class AppFlowTest {
 
     // ---- wallet delete (security review)
     private fun delete(c: AppController, id: String, pinText: String = listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")) {
-        c.go(Screen.Authorize(AuthPurpose.DeleteWallet(id))); c.submitPin(pin(pinText), AuthPurpose.DeleteWallet(id)); c.await()
+        c.go(Screen.Authorize(AuthPurpose.DeleteWallet(id))); c.submitPin(pin(pinText), AuthPurpose.DeleteWallet(id)); c.awaitIdle()
     }
     private fun envelopes() = (java.io.File(tmp.root, "envelopes").listFiles() ?: emptyArray()).filter { it.name.endsWith(".lwle") }
 
@@ -211,7 +204,7 @@ class AppFlowTest {
         val c = controller()
         val a = createWallet(c)
         assertTrue(!AuthPurpose.DeleteWallet(a).biometricAllowed())
-        c.submitBiometric(AuthPurpose.DeleteWallet(a)); c.await()
+        c.submitBiometric(AuthPurpose.DeleteWallet(a)); c.awaitIdle()
         assertEquals(1, c.wallets.size)
         delete(c, a, "111111")
         assertEquals(1, c.wallets.size); assertEquals(1, envelopes().size)
@@ -241,26 +234,26 @@ class AppFlowTest {
         val c = controller()
         val id = createWallet(c)
         c.lockNow()
-        repeat(4) { c.submitPin(pin("000001"), null); c.await() }
+        repeat(4) { c.submitPin(pin("000001"), null); c.awaitIdle() }
         assertNotNull(c.lockMessage)
-        c.submitPin(pin("000001"), null); c.await()
+        c.submitPin(pin("000001"), null); c.awaitIdle()
         c.refreshLockout()
         assertEquals(3_600_000L, c.lockoutMs)
-        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.awaitIdle()
         assertEquals(Screen.Lock, c.screen) // locked out even with the right PIN
         clock.t += 3_600_000L
         biometricOk = false
-        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.awaitIdle()
         assertEquals(Screen.Lock, c.screen)
         biometricOk = true
-        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.await()
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), null); c.awaitIdle()
         assertEquals(Screen.Detail(id), c.screen)
     }
 
     @Test fun restoreByPhraseSelectsOnePrimaryAccountAndPreparesExport() {
         val c = controller()
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "Neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "Neither lonely flavor argue grass remind eye tag avocado spot unusual intact".toCharArray()); c.awaitIdle()
         assertEquals(Screen.Name, c.screen)
         val restored = c.draft!!.account!!
         assertEquals(AccountProfile.PRIMARY, restored.profile)
@@ -268,14 +261,14 @@ class AppFlowTest {
         assertEquals(c.draft!!.material!!.account(AccountProfile.PRIMARY, 0), restored)
         c.submitName("Restaurada")
         c.setNewPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")))
-        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.await()
+        c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC); c.awaitIdle()
         val id = (c.screen as Screen.Detail).walletId
         assertEquals(0, c.wallets.single().accountIndex)
         // Export: authorise, seal LWRP, the destination picker is requested with a .lwrp name.
-        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), AuthPurpose.ExportLwrp(id)); c.await()
+        c.submitPin(pin(listOf(8, 3, 5 + 4, 2 - 1, 14 - 7, 2 * 2).joinToString("")), AuthPurpose.ExportLwrp(id)); c.awaitIdle()
         assertEquals(Screen.Export(id), c.screen)
         var requested: String? = null
-        c.prepareExport("a sufficiently long password".toCharArray()) { requested = it }; c.await()
+        c.prepareExport("a sufficiently long password".toCharArray()) { requested = it }; c.awaitIdle()
         assertTrue(requested!!.endsWith(".lwrp"))
         assertEquals(126, c.pendingExport!!.first.size)
         assertTrue(c.externalPicker)
@@ -290,7 +283,7 @@ class AppFlowTest {
     @Test fun invalidPhraseShowsPtBrError() {
         val c = controller()
         c.startFlow(FlowMode.RESTORE)
-        c.submitRestore(RestoreKind.PHRASE, "abandon abandon".toCharArray()); c.await()
+        c.submitRestore(RestoreKind.PHRASE, "abandon abandon".toCharArray()); c.awaitIdle()
         assertEquals("A frase deve ter 12, 15, 18, 21 ou 24 palavras.", c.error)
     }
 }

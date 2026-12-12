@@ -79,6 +79,7 @@ class CloudOnboardingTest {
     private val ctx = ApplicationProvider.getApplicationContext<Context>()
     private val pin = listOf(8, 3, 9, 1, 7, 4).joinToString("")
     private val pw = "abandon ability able about above absent absorb abstract"
+    private val ui = UiTurn()
 
     private fun controller(storage: FakeCloudStorage, auth: suspend () -> GoogleAuthResult = { GoogleAuthResult.Token("google-test-token".toCharArray()) }): AppController {
         val p = LocalSecureProvider(tmp.newFolder(), SoftKek(), Clock())
@@ -87,13 +88,8 @@ class CloudOnboardingTest {
             it.start()
             it.cloud.googleClientId = "123-test.apps.googleusercontent.com"
             it.cloud.storageFactory = { storage }
-            it.googleAuthorizer = auth
+            it.googleAuthorizer = { ui.await(); auth() }
         }
-    }
-
-    private fun until(what: String, cond: () -> Boolean) {
-        val end = System.currentTimeMillis() + 20_000
-        while (!cond()) { check(System.currentTimeMillis() < end) { "timed out waiting for $what" }; Thread.sleep(10) }
     }
 
     private fun existingBackup(): Pair<ByteArray, String> {
@@ -112,19 +108,19 @@ class CloudOnboardingTest {
         val (bytes, address) = existingBackup()
         storage.objects["old"] = BackupObjectName.random() to bytes
         val c = controller(storage)
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("restore screen") { c.screen == Screen.CloudRestore }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("restore screen") { c.screen == Screen.CloudRestore }
         assertTrue(c.draft!!.cloudAuto); assertFalse(c.draft!!.cloudCreate)
         assertNull(c.draft!!.material) // nothing generated: the account already has a wallet
         c.cloud.restore(c.cloud.backups.single(), pw.toCharArray())
-        until("address preview") { c.cloudPreview != null }
+        awaitUntil("address preview") { c.cloudPreview != null }
         assertEquals(address, c.cloudPreview!!.address.toBase58())
         c.confirmCloudRecovery()
         assertEquals(Screen.Name, c.screen)
         assertEquals(CloudState.DISCONNECTED, c.cloud.state) // token dropped once the material is in the draft
         assertTrue(storage.tokens.all { !it.isUsable(System.currentTimeMillis()) })
         c.submitName("Conta 1"); c.setNewPin(pin.toCharArray()); c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        until("restored wallet") { c.wallets.isNotEmpty() && !c.busy }
+        awaitUntil("restored wallet") { c.wallets.isNotEmpty() && !c.busy }
         assertEquals(address, c.wallets.single().address.toBase58())
         assertEquals(1, storage.objects.size) // restore never uploads
     }
@@ -132,8 +128,8 @@ class CloudOnboardingTest {
     @Test fun emptyAccountCreatesANewWalletAndUploadsItsVerifiedBackup() {
         val storage = FakeCloudStorage()
         val c = controller(storage)
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("new material") { c.draft?.material != null && !c.busy }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("new material") { c.draft?.material != null && !c.busy }
         assertEquals(Screen.CloudOnboard, c.screen)
         assertTrue(c.draft!!.cloudCreate)
         assertEquals(12, c.draft!!.material!!.wordCount)
@@ -141,19 +137,19 @@ class CloudOnboardingTest {
 
         // A weak password is refused before anything is sealed or kept.
         c.setCloudCreatePassword("12345678901234567890".toCharArray())
-        until("weak refusal") { !c.busy }
+        awaitUntil("weak refusal") { !c.busy }
         assertEquals(CS.PW_WEAK, c.error); assertFalse(c.cloud.hasPendingUpload); assertEquals(Screen.CloudOnboard, c.screen)
 
         val generated = CloudBackupPasswords.generate()
         val keep = generated.copyOf()
         c.setCloudCreatePassword(generated)
-        until("naming") { c.screen == Screen.Name }
+        awaitUntil("naming") { c.screen == Screen.Name }
         assertTrue(generated.all { it == '\u0000' }) // ownership taken and wiped
         assertTrue(c.cloud.hasPendingUpload)
         assertTrue(storage.objects.isEmpty()) // nothing leaves the device before the local vault is sealed
 
         c.submitName("Conta 1"); c.setNewPin(pin.toCharArray()); c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
-        until("verified upload") { c.cloud.state == CloudState.VERIFIED }
+        awaitUntil("verified upload") { c.cloud.state == CloudState.VERIFIED }
         assertEquals(Screen.CloudOnboard, c.screen)
         assertNull(c.draft)
         assertEquals(address, c.wallets.single().address)
@@ -170,11 +166,11 @@ class CloudOnboardingTest {
     @Test fun lockWhileCreatingDropsTokenPackageAndDraft() {
         val storage = FakeCloudStorage()
         val c = controller(storage)
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("new material") { c.draft?.material != null && !c.busy }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("new material") { c.draft?.material != null && !c.busy }
         val m = c.draft!!.material!!
         c.setCloudCreatePassword(CloudBackupPasswords.generate())
-        until("naming") { c.screen == Screen.Name }
+        awaitUntil("naming") { c.screen == Screen.Name }
         c.lockNow()
         assertNull(c.draft); assertFalse(c.cloud.hasPendingUpload)
         assertEquals(CloudState.DISCONNECTED, c.cloud.state); assertNull(c.cloud.account)
@@ -186,10 +182,10 @@ class CloudOnboardingTest {
     @Test fun lockDuringTheUploadIsNeverReportedAsVerified() {
         val storage = FakeCloudStorage().apply { gateCreate = CountDownLatch(1); createEntered = CountDownLatch(1) }
         val c = controller(storage)
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("new material") { c.draft?.material != null && !c.busy }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("new material") { c.draft?.material != null && !c.busy }
         c.setCloudCreatePassword(CloudBackupPasswords.generate())
-        until("naming") { c.screen == Screen.Name }
+        awaitUntil("naming") { c.screen == Screen.Name }
         c.submitName("Conta 1"); c.setNewPin(pin.toCharArray()); c.sealNewVault(AuthMode.PIN_AND_BIOMETRIC)
         assertTrue(storage.createEntered!!.await(20, TimeUnit.SECONDS))
         c.lockNow()
@@ -205,7 +201,7 @@ class CloudOnboardingTest {
         val storage = FakeCloudStorage()
         val gate = CompletableDeferred<GoogleAuthResult>()
         val c = controller(storage) { gate.await() }
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
         assertEquals(Screen.CloudOnboard, c.screen); assertEquals(CloudState.AUTHORIZING, c.cloud.state)
         c.lockNow()
         val late = "late-google-token".toCharArray()
@@ -220,12 +216,12 @@ class CloudOnboardingTest {
         val storage = FakeCloudStorage()
         var outcome: GoogleAuthResult = GoogleAuthResult.Cancelled
         val c = controller(storage) { outcome }
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("cancelled") { c.cloud.state == CloudState.DISCONNECTED }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("cancelled") { c.cloud.state == CloudState.DISCONNECTED }
         assertNull(c.cloud.message)
         outcome = GoogleAuthResult.Unavailable
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
-        until("unavailable") { c.cloud.state == CloudState.FAILED }
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
+        awaitUntil("unavailable") { c.cloud.state == CloudState.FAILED }
         assertEquals(CS.GOOGLE_UNAVAILABLE, c.cloud.message)
         assertTrue(storage.tokens.isEmpty())
     }
@@ -234,7 +230,7 @@ class CloudOnboardingTest {
         val storage = FakeCloudStorage()
         val c = controller(storage)
         c.cloud.googleClientId = ""
-        c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE)
+        ui.run { c.startCloudOnboarding(CloudProviderId.GOOGLE_DRIVE) }
         assertEquals(CS.NOT_CONFIGURED, c.cloud.message)
         assertNull(c.draft); assertEquals(Screen.Home, c.screen); assertEquals(CloudState.DISCONNECTED, c.cloud.state)
     }
