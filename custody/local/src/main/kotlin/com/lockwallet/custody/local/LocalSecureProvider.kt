@@ -120,6 +120,8 @@ class UnlockedWallet internal constructor(
     internal var header: ByteArray = header
         private set
     @Volatile private var privacyHandle: Long = 0L
+    /** Set first by [close]; a key session opened concurrently with close is torn down instead of kept. */
+    @Volatile private var privacyClosed = false
 
     /** Opens the Default Ring's in-memory key session using only the TSPP derivation signature. */
     @Synchronized
@@ -195,6 +197,7 @@ class UnlockedWallet internal constructor(
 
     private fun requirePrivacyHandle(): Long {
         requirePin()
+        if (privacyClosed) throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)
         privacyHandle.takeIf { it > 0L }?.let { return it }
         val publicKey = info.address.toByteArray()
         val derivationMessage = PrivacyRingNative.derivationMessage(publicKey)
@@ -207,12 +210,25 @@ class UnlockedWallet internal constructor(
         } finally {
             derivationMessage.fill(0)
         }
-        return try {
+        val opened = try {
+            if (privacyClosed) throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)
             PrivacyRingNative.openWallet(publicKey, derivationSignature).also { privacyHandle = it }
         } finally {
             derivationSignature.fill(0)
         }
+        if (privacyClosed) {
+            closePrivacyHandle()
+            throw CustodyException(CustodyException.Reason.AUTH_REQUIRED)
+        }
+        return opened
     }
+
+    private fun closePrivacyHandle() {
+        val handle = synchronized(privacyHandleLock) { privacyHandle.also { privacyHandle = 0L } }
+        PrivacyRingNative.closeWallet(handle)
+    }
+
+    private val privacyHandleLock = Any()
 
     /** True when opened with the PIN (not with biometrics). */
     val viaPin: Boolean get() = pinKey != null
@@ -328,7 +344,12 @@ class UnlockedWallet internal constructor(
         return pending.use { it.signWith(info.profile, info.accountIndex, info.address, message) }
     }
 
-    override fun close() { synchronized(this) { PrivacyRingNative.closeWallet(privacyHandle); privacyHandle = 0L }; material.close(); pinKey?.close() }
+    /**
+     * Never waits for an in-flight confidential sync or proof (those hold this session's monitor for the whole
+     * network round trip): the native session is flagged closed at once and discards its own output when it
+     * returns, so locking or leaving the app is never delayed by the confidential balance.
+     */
+    override fun close() { privacyClosed = true; closePrivacyHandle(); material.close(); pinKey?.close() }
     override fun toString() = "UnlockedWallet(${info.id}, REDACTED)"
 
     companion object {

@@ -330,6 +330,24 @@ class CoordinatorTest {
         assertTrue(singleErr?.message, singleErr is RpcException)
     }
 
+    /** 5.XX audit: the user's fee limit is a hard ceiling for confidential operations too (refused before signing). */
+    @Test fun privacyPrepareHonoursTheUserFeeLimit() {
+        f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
+        f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":5900}""" }
+        f.on(FakeRpc.B, "getFeeForMessage") { """{"context":{"slot":1},"value":5000}""" }
+        f.on(FakeRpc.B, "simulateTransaction") { """{"context":{"slot":1},"value":{"err":null,"logs":[],"unitsConsumed":150,"accounts":[{"lamports":900,"owner":"11111111111111111111111111111111","data":["","base64"],"executable":false,"rentEpoch":0}]}}""" }
+        for (cap in listOf(1L, 4_999L)) {
+            co.feePreference = FeePreference(FeeTier.STANDARD, cap)
+            val e = runCatching { co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "x", bob.toBase58(), 1_000L, 250L) }.exceptionOrNull()
+            assertEquals("cap $cap", PrepBlocker.FEE_OVER_CAP, (e as? PrivacyPrepBlockedException)?.blocker)
+        }
+        co.feePreference = FeePreference(FeeTier.STANDARD, 5_000L)
+        val p = co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "x", bob.toBase58(), 1_000L, 250L)
+        assertEquals(5_000L, p.feeLamports); co.cancelPrivacy(p)
+        co.feePreference = FeePreference.DEFAULT
+        co.cancelPrivacy(co.preparePrivacyV1(payer, v1Message(), "withdraw_sol", "x", bob.toBase58(), 1_000L, 250L))
+    }
+
     @Test fun privacyPrepareNeedsTheSimulatedPayerBalance() {
         f.on(FakeRpc.A, "getBalance") { """{"context":{"slot":1},"value":1000000}""" }
         f.on(FakeRpc.B, "getBalance") { """{"context":{"slot":1},"value":1000000}""" }

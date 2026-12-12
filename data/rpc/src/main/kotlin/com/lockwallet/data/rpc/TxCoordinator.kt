@@ -74,6 +74,9 @@ data class ComputeBudget(val unitLimit: Long, val microLamportsPerUnit: Long) {
 
 enum class PrepBlocker { BUSY, TOO_LARGE, ANALYZER, FEE_UNAVAILABLE, SIMULATION_FAILED, SIMULATION_UNAVAILABLE, FEE_OVER_CAP }
 
+/** A confidential (Default Ring) preparation refused locally for a [PrepBlocker] reason. Nothing was signed. */
+class PrivacyPrepBlockedException(val blocker: PrepBlocker) : Exception(blocker.name)
+
 /**
  * Prepared Default Ring V1 transaction. Kept separate from PreparedTx so the
  * legacy TransactionAnalyzer never parses versioned transaction bytes.
@@ -399,6 +402,10 @@ class TxCoordinator(private val net: NetworkManager, private val journal: TxJour
         if (fee > MAX_OWN_PRIORITY + 5_000L) {
             throw RpcException(RpcException.Kind.RPC_ERROR, "taxa da operação confidencial excede o limite")
         }
+        // The user's fee limit is a hard ceiling for every wallet transaction, confidential ones included. The
+        // Default Ring message carries its own compute budget, so it cannot be repriced: refuse before signing.
+        val cap = feePreference.maxTotalLamports
+        if (cap != null && fee > cap) throw PrivacyPrepBlockedException(PrepBlocker.FEE_OVER_CAP)
         val unsignedTx = WireTransaction.unsignedV1(message)
         verifyPrivacySimulation(primary, wallet, unsignedTx, operation, amountLamports, fee)
         verifyPrivacySimulation(secondary, wallet, unsignedTx, operation, amountLamports, fee)

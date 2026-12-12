@@ -261,8 +261,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 privacySession = null
                 session.close()
             }
-            val safe = e.message?.takeIf { it.isNotBlank() } ?: com.lockwallet.app.ui.RV.CONF_SYNC_FAILED
-            throw UserError(safe)
+            // Native/RPC failures carry untranslated technical text: show a localized reason instead.
+            throw UserError(PrivacyErrors.localize(e, scanning = true))
         }
     }
 
@@ -274,13 +274,26 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     fun refreshPrivacySol() = c.launchOp {
         val session = privacySession ?: throw UserError(com.lockwallet.app.ui.RV.CONF_SESSION_ENDED)
-        val scanned = JSONObject(net { session.privacyScanSol(sprUrl()) })
-        val amount = scanned.getLong("amountLamports")
-        val count = scanned.getInt("utxoCount")
+        val epoch = privacyLifecycleEpoch.get()
+        val scanned = privacyStep(scanning = true) { JSONObject(net { session.privacyScanSol(sprUrl()) }) }
+        // A lock, wallet switch or exit during the sync already wiped this session: never write its stale result.
+        if (privacyLifecycleEpoch.get() != epoch || privacySession !== session) return@launchOp
+        val amount = privacyStep(scanning = true) { scanned.getLong("amountLamports") }
+        val count = privacyStep(scanning = true) { scanned.getInt("utxoCount") }
         if (amount < 0L || count < 0) throw UserError(com.lockwallet.app.ui.RV.CONF_BAD_RESPONSE)
         privacyBalanceLamports = amount
         privacyUtxoCount = count
         privacyNotice = null
+    }
+
+    /** Runs one confidential step; any non-[UserError] failure becomes a localized reason (nothing is signed here). */
+    private suspend fun <T> privacyStep(scanning: Boolean = false, block: suspend () -> T): T = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (e is UserError) throw e
+        throw UserError(PrivacyErrors.localize(e, scanning))
     }
 
     private fun discardPendingPrivacy(session: UnlockedWallet) {
@@ -296,10 +309,10 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         val session = privacySession ?: throw UserError(com.lockwallet.app.ui.RV.CONF_SESSION_ENDED)
         discardPendingPrivacy(session)
         val w = wallet() ?: throw UserError(S.NO_WALLET)
-        preparePrivacyOperation(
-            session.privacyPrepareDepositSol(sprUrl(), amount),
-            amount, "deposit_sol", expectedCounterparty = w.address.toBase58(),
-        )
+        val spr = sprUrl()
+        // Sync + proof are network/TEE round trips: never on the main thread.
+        val message = privacyStep { net { session.privacyPrepareDepositSol(spr, amount) } }
+        privacyStep { preparePrivacyOperation(message, amount, "deposit_sol", expectedCounterparty = w.address.toBase58()) }
     }
 
     fun preparePrivacyTransfer(recipient: String, amountText: String) = c.launchOp {
@@ -310,14 +323,18 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             ?.takeIf { it.canonicalBase58 == to }
             ?: throw UserError(com.lockwallet.app.ui.RV.CONF_BAD_ADDRESS)
         discardPendingPrivacy(session)
-        preparePrivacyOperation(
-            session.privacyPrepareTransferSol(sprUrl(), parsedShielded.canonicalBase58, amount),
-            amount,
-            "transfer_sol",
-            expectedCounterparty = parsedShielded.embeddedSolanaAddress.toBase58(),
-            expectedShielded = parsedShielded.canonicalBase58,
-            expectedTyped = parsedShielded.canonicalBase58,
-        )
+        val spr = sprUrl()
+        val message = privacyStep { net { session.privacyPrepareTransferSol(spr, parsedShielded.canonicalBase58, amount) } }
+        privacyStep {
+            preparePrivacyOperation(
+                message,
+                amount,
+                "transfer_sol",
+                expectedCounterparty = parsedShielded.embeddedSolanaAddress.toBase58(),
+                expectedShielded = parsedShielded.canonicalBase58,
+                expectedTyped = parsedShielded.canonicalBase58,
+            )
+        }
     }
 
     /** V-17 WDLQ: destination defences for the confidential withdrawal — the SAME rules as a normal send
@@ -340,13 +357,17 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         // novo). Previously only the daily limit / "contacts only" verdict ran on this path.
         val w = wallet() ?: throw UserError(S.NO_WALLET)
         val (withdrawWarnings, withdrawAck, withdrawSuffix) = withdrawProtections(to, w, fetchNetworkTimeOrNull())
-        preparePrivacyOperation(
-            session.privacyPrepareWithdrawSol(sprUrl(), to.toBase58(), amount),
-            amount, "withdraw_sol", expectedCounterparty = to.toBase58(), expectedTyped = to.toBase58(),
-            extraWarnings = withdrawWarnings,
-            extraAck = withdrawAck,
-            extraConfirmSuffix = withdrawSuffix,
-        )
+        val spr = sprUrl()
+        val message = privacyStep { net { session.privacyPrepareWithdrawSol(spr, to.toBase58(), amount) } }
+        privacyStep {
+            preparePrivacyOperation(
+                message,
+                amount, "withdraw_sol", expectedCounterparty = to.toBase58(), expectedTyped = to.toBase58(),
+                extraWarnings = withdrawWarnings,
+                extraAck = withdrawAck,
+                extraConfirmSuffix = withdrawSuffix,
+            )
+        }
     }
 
     /**
@@ -373,7 +394,6 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             val shieldedCounterparty = parsed.optString("shieldedCounterparty").takeIf { it.isNotBlank() }
             // The destination exactly as the user typed it (shielded address), so the review can show it verbatim.
             val typedCounterparty = parsed.optString("counterpartyTyped").takeIf { it.isNotBlank() }
-            val visibility = parsed.getString("visibility")
             val lastValid = parsed.getLong("lastValidBlockHeight")
             if (amount != amountLamports || amount <= 0L) throw UserError(com.lockwallet.app.ui.RV.MISMATCH_AMOUNT)
             if (operation != expectedOperation) throw UserError(com.lockwallet.app.ui.RV.MISMATCH_OP)
@@ -392,6 +412,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 "withdraw_sol" -> com.lockwallet.app.ui.RV.WITHDRAW_SOL
                 else -> throw UserError(com.lockwallet.app.ui.RV.UNKNOWN_OP)
             }
+            // The native review text is not translated; the visibility line comes from the app's own catalogue.
+            val visibility = privacyVisibility(operation)
             val prepared = net {
                 coordinator.preparePrivacyV1(
                     w.address, message, operation, title, counterparty, amount, lastValid,
@@ -454,6 +476,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             session.info.address != prepared.wallet || opened.info.id != session.info.id
         ) {
             session.close()
+            // Never leave the user on a PIN screen that can only fail again.
+            c.go(if (privacySession != null) Screen.Privacy else Screen.Home)
             throw UserError(com.lockwallet.app.ui.RV.AUTH_MISMATCH)
         }
         if (!net { coordinator.stillValidPrivacy(prepared) }) {
@@ -462,6 +486,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             privacyPrepared = null
             privacyReview = null
             privacyShieldedDest = null
+            // Like signAndSubmit(): back to the (still open) confidential screen to prepare again.
+            c.go(Screen.Privacy)
             throw UserError(S.BLOCKHASH_EXPIRED)
         }
         // Re-check optional send protections right before signing, matching signAndSubmit().
@@ -469,6 +495,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             enforcePrivacyPolicy(prepared.operation, prepared.publicCounterparty, shieldedDest, prepared.amountLamports)
         } catch (e: Exception) {
             session.close()
+            c.go(Screen.Privacy)
             throw e
         }
         val signature = try {
@@ -498,7 +525,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             }
         } catch (e: Exception) {
             leavePrivacy()
-            throw e
+            c.go(Screen.Home)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw UserError(PrivacyErrors.localize(e))
         } finally {
             closePrivacySession()
             session.close()
@@ -507,7 +536,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             net { coordinator.submitPrivacyV1(prepared, signature) }
         } catch (e: Exception) {
             leavePrivacy()
-            throw e
+            c.go(Screen.Home)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw UserError(PrivacyErrors.localize(e))
         } finally {
             signature.fill(0)
         }
@@ -1643,5 +1674,52 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
             ), emptyList(), null)
         }
         prepare(intent, info) { doMerge(dest, source) }
+    }
+}
+
+/** Localized visibility line of a confidential operation (the native review text is not translated). */
+internal fun privacyVisibility(operation: String): String = when (operation) {
+    "deposit_sol" -> com.lockwallet.app.ui.PR.DEPOSIT_VIS
+    "transfer_sol" -> com.lockwallet.app.ui.PR.TRANSFER_VIS
+    "withdraw_sol" -> com.lockwallet.app.ui.PR.WITHDRAW_VIS
+    else -> throw ChainModel.UserError(com.lockwallet.app.ui.RV.UNKNOWN_OP)
+}
+
+/**
+ * Maps confidential-balance failures to localized text. The native Default Ring layer and the V1 coordinator
+ * report fixed technical sentences in a single language; they are classified here and never shown verbatim.
+ * Matching uses short ASCII fragments of those fixed sentences.
+ */
+internal object PrivacyErrors {
+    fun localize(e: Throwable, scanning: Boolean = false): String = when (e) {
+        is ChainModel.UserError -> e.message ?: com.lockwallet.app.ui.RV.CONF_PREPARE_FAILED
+        is com.lockwallet.data.rpc.PrivacyPrepBlockedException -> com.lockwallet.app.ui.TxText.blocker(e.blocker)
+        is com.lockwallet.data.rpc.RpcException ->
+            if (e.kind == com.lockwallet.data.rpc.RpcException.Kind.RPC_ERROR) refused(e.message.orEmpty()) else S.rpc(e)
+        is com.lockwallet.custody.local.CustodyException -> S.reason(e.reason)
+        is org.json.JSONException -> com.lockwallet.app.ui.RV.CONF_BAD_RESPONSE
+        else -> native(e.message.orEmpty(), scanning)
+    }
+
+    private fun refused(m: String): String = when {
+        "simula" in m -> com.lockwallet.app.ui.TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.SIMULATION_FAILED)
+        "blockhash" in m -> S.BLOCKHASH_EXPIRED
+        "reconcilia" in m -> com.lockwallet.app.ui.TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.BUSY)
+        "taxa" in m -> com.lockwallet.app.ui.TxText.blocker(com.lockwallet.data.rpc.PrepBlocker.FEE_UNAVAILABLE)
+        else -> com.lockwallet.app.ui.RV.CONF_PREPARE_FAILED
+    }
+
+    private fun native(m: String, scanning: Boolean): String = when {
+        "insuficiente" in m -> com.lockwallet.app.ui.RV.CONF_INSUFFICIENT
+        "provador TEE" in m -> com.lockwallet.app.ui.RV.CONF_PROVER_FAILED
+        "encerrada" in m || "privacy session" in m -> com.lockwallet.app.ui.RV.CONF_SESSION_ENDED
+        "Biblioteca nativa" in m || "privacy state" in m -> com.lockwallet.app.ui.RV.CONF_UNAVAILABLE
+        "api-key" in m || "Endpoint" in m || "endpoint Helius" in m -> S.SPR_BAD_URL
+        "confidencial de destino" in m -> com.lockwallet.app.ui.RV.CONF_BAD_ADDRESS
+        "Solana de destino" in m -> S.BAD_ADDRESS
+        "slot Solana" in m || "sincronizar" in m || "indexador" in m || "blockhash" in m || "rvore" in m ->
+            if (scanning) com.lockwallet.app.ui.RV.CONF_SYNC_FAILED else com.lockwallet.app.ui.RV.CONF_NETWORK_FAILED
+        scanning -> com.lockwallet.app.ui.RV.CONF_SYNC_FAILED
+        else -> com.lockwallet.app.ui.RV.CONF_PREPARE_FAILED
     }
 }
