@@ -98,22 +98,22 @@ fun SecurityCenter(c: AppController) {
             )
         }
         if (c.vaultPresent && c.legacyKdfWalletCount < 0) {
-            Notice(tr("Could not verify PIN protection right now. Try again after next unlock.", "当前无法核验 PIN 保护状态，请在下次解锁后重试。", "अभी PIN सुरक्षा जाँची नहीं जा सकी।", "No se pudo verificar la protección PIN ahora.", "تعذر التحقق من حماية PIN الآن.", "Impossible de vérifier la protection PIN.", "এখন PIN সুরক্ষা যাচাই করা যায়নি।", "Não foi possível verificar a proteção de PIN das carteiras. Tente de novo depois do próximo desbloqueio.", "Gagal memeriksa proteksi PIN saat ini.", "اس وقت PIN تحفظ چیک نہیں ہو سکا۔"), Ic.WARN, strong = true)
+            Notice(tr("Could not verify PIN protection right now. Try again after your next unlock.", "目前无法核验 PIN 保护，请在下次解锁后重试。", "अभी PIN सुरक्षा की जाँच नहीं हो सकी। अगली बार अनलॉक करने के बाद फिर कोशिश करें।", "No se pudo verificar la protección del PIN. Inténtalo de nuevo después del próximo desbloqueo.", "تعذر التحقق من حماية رمز PIN الآن. حاول مرة أخرى بعد إلغاء القفل في المرة المقبلة.", "Impossible de vérifier la protection par code PIN pour le moment. Réessayez après le prochain déverrouillage.", "এখন PIN সুরক্ষা যাচাই করা যায়নি। পরের বার আনলক করার পর আবার চেষ্টা করুন।", "Não foi possível verificar a proteção por PIN agora. Tente novamente após o próximo desbloqueio.", "Proteksi PIN belum dapat diperiksa. Coba lagi setelah membuka kunci berikutnya.", "ابھی PIN کے تحفظ کی تصدیق نہیں ہو سکی۔ اگلی بار ان لاک کرنے کے بعد دوبارہ کوشش کریں۔"), Ic.WARN, strong = true)
         }
         c.migrationWarning?.let { Notice(it, Ic.WARN, strong = true) }
         if (legacyKek) {
             Notice(
                 tr(
-                    "Legacy vault mode: master key does not enforce per-use strong biometrics. Back up, reinstall, and restore to enable hardware biometric gating.",
-                    "旧版保险库：主密钥未强制每次强生物识别。请确认备份后重装恢复以启用完整硬件保护。",
-                    "पुराना वॉल्ट मोड: पूर्ण सुरक्षा हेतु बैकअप लेकर पुनः इंस्टॉल करें।",
-                    "Bóveda heredada: respalda, reinstala y restaura para activar biometría fuerte por uso.",
-                    "خزنة قديمة: انسخ احتياطياً وأعد التثبيت لتفعيل البصمة القوية لكل استخدام.",
-                    "Coffre hérité : sauvegardez et réinstallez pour la biométrie forte par usage.",
-                    "পুরনো ভল্ট মোড: পূর্ণ সুরক্ষায় ব্যাকআপ নিয়ে পুনরায় ইনস্টল করুন।",
-                    "Este cofre foi criado por uma versão anterior: a chave principal não exige biometria forte a cada uso e continua protegida pelo PIN. Essa chave não é migrada automaticamente. Para a proteção atual, confirme a frase ou um backup restaurável, reinstale o app e restaure as carteiras.",
-                    "Brankas lama: cadangkan, instal ulang, dan pulihkan.",
-                    "پرانا والٹ موڈ: بیک اپ لے کر دوبارہ انسٹال کریں۔",
+                    "This vault uses an older master key that does not require strong biometrics for each use. Before reinstalling, make sure you have your recovery phrase or a restorable Recovery Package. Then reinstall and restore to enable current protection.",
+                    "此保险库使用旧版主密钥，每次使用时不强制验证强生物识别。重新安装前，请确认你拥有恢复助记词或可用的恢复包。然后重新安装应用并恢复钱包以启用当前保护。",
+                    "इस पुराने वॉल्ट की मुख्य कुंजी के हर उपयोग पर मज़बूत बायोमेट्रिक सत्यापन अनिवार्य नहीं है। ऐप दोबारा इंस्टॉल करने से पहले अपना रिकवरी वाक्यांश या उपयोग योग्य रिकवरी पैकेज सुनिश्चित करें। फिर वर्तमान सुरक्षा के लिए ऐप इंस्टॉल करके वॉलेट बहाल करें।",
+                    "Esta bóveda usa una clave maestra anterior que no exige biometría fuerte en cada uso. Antes de reinstalar, asegúrate de tener tu frase o un paquete de recuperación utilizable. Reinstala la app y restaura la billetera para activar la protección actual.",
+                    "تستخدم هذه الخزنة مفتاحًا رئيسيًا قديمًا لا يفرض مصادقة بيومترية قوية عند كل استخدام. قبل إعادة التثبيت، تأكد من وجود عبارة الاسترداد أو حزمة استرداد صالحة. ثم أعد التثبيت واستعد المحفظة لتفعيل الحماية الحالية.",
+                    "Ce coffre utilise une ancienne clé principale qui n’exige pas de biométrie forte à chaque utilisation. Avant de réinstaller l’application, vérifiez que vous disposez de votre phrase ou d’un paquet de récupération utilisable. Réinstallez l’application et restaurez le portefeuille pour activer la protection actuelle.",
+                    "এই ভল্টের পুরোনো মূল চাবি প্রতিবার ব্যবহারে শক্তিশালী বায়োমেট্রিক যাচাই চায় না। অ্যাপ আবার ইনস্টল করার আগে নিশ্চিত করুন যে আপনার কাছে পুনরুদ্ধার বাক্যাংশ বা ব্যবহারযোগ্য পুনরুদ্ধার প্যাকেজ আছে। তারপর অ্যাপ ইনস্টল করে ওয়ালেট পুনরুদ্ধার করুন।",
+                    "Este cofre usa uma chave principal antiga que não exige biometria forte a cada uso. Antes de reinstalar, confirme que você tem a frase de recuperação ou um pacote de recuperação restaurável. Depois, reinstale o app e restaure a carteira para ativar a proteção atual.",
+                    "Brankas ini menggunakan kunci utama lama yang tidak mewajibkan biometrik kuat setiap kali digunakan. Sebelum memasang ulang, pastikan Anda memiliki frasa pemulihan atau paket pemulihan yang dapat digunakan. Kemudian pasang ulang aplikasi dan pulihkan dompet untuk mengaktifkan perlindungan saat ini.",
+                    "اس والٹ کی پرانی مرکزی کلید ہر استعمال پر مضبوط بائیومیٹرک تصدیق لازم نہیں کرتی۔ ایپ دوبارہ انسٹال کرنے سے پہلے یقینی بنائیں کہ آپ کے پاس بازیابی کے الفاظ یا قابل استعمال بازیابی پیکیج موجود ہے۔ موجودہ تحفظ کے لیے ایپ دوبارہ انسٹال کریں اور والٹ بحال کریں۔",
                 ),
                 Ic.WARN, strong = true,
             )

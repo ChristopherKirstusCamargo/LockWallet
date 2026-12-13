@@ -155,7 +155,7 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                         Divider()
                         ToggleRow(tr("Unlock with biometrics", "使用生物识别解锁查看", "बायोमेट्रिक से अनलॉक करें", "Desbloquear con huella", "فتح بالبصمة", "Déverrouiller par biométrie", "বায়োমেট্রিকে আনলক", "Desbloquear com digital", "Buka dengan sidik jari", "بائیومیٹرک سے ان لاک"), c.bioEnabled, Ic.FINGER, help = Help.BIO_UNLOCK, tag = "bio-toggle") { c.setBiometricUnlock(it) }
                         if (c.bioEnabled && !c.bioReady) {
-                            Text(tr("Biometrics unavailable right now. Use your PIN.", "当前生物识别不可用，请使用 PIN。", "अभी बायोमेट्रिक अनुपलब्ध है। PIN का उपयोग करें।", "Huella no disponible ahora. Usa el PIN.", "البصمة غير متاحة الآن. استخدم رمز PIN.", "Biométrie indisponible. Utilisez le PIN.", "এখন বায়োমেট্রিক অনুপলব্ধ। PIN ব্যবহার করুন।", "Digital indisponível agora. Use o PIN.", "Sidik jari tidak tersedia saat ini. Gunakan PIN.", "بائیومیٹرک اس وقت دستیاب نہیں۔ PIN استعمال کریں۔"), color = C.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 68.dp, end = 16.dp, bottom = 10.dp))
+                            Text(tr("Biometrics unavailable right now. Use your PIN.", "当前生物识别不可用，请使用 PIN。", "अभी बायोमेट्रिक अनुपलब्ध है। PIN का उपयोग करें।", "Huella no disponible ahora. Usa el PIN.", "البصمة غير متاحة الآن. استخدم رمز PIN.", "Biométrie indisponible. Utilisez le PIN.", "এখন বায়োমেট্রিক অনুপলব্ধ। PIN ব্যবহার করুন।", "Biometria indisponível no momento. Use seu PIN.", "Sidik jari tidak tersedia saat ini. Gunakan PIN.", "بائیومیٹرک اس وقت دستیاب نہیں۔ PIN استعمال کریں۔"), color = C.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 68.dp, end = 16.dp, bottom = 10.dp))
                         }
                         val win = c.bioWindowHours
                         if (c.bioEnabled && win != null) {
@@ -197,16 +197,16 @@ fun SettingsSectionScreen(c: AppController, p: Platform, section: SettingsSectio
                     }
                 }
                 Body(tr(
-                    "Zero telemetry, accounts, or proprietary backend. Lock Wallet connects only to Solana Mainnet and, when live quotes are on, Coinbase or Kraken.",
-                    "无遥测、无账号、无自有服务器。应用仅连接 Solana 主网，并在开启实时行情时连接 Coinbase 或 Kraken。",
-                    "कोई टेलीमेट्री, खाता या निजी सर्वर नहीं। ऐप केवल Solana और Coinbase/Kraken से जुड़ता है।",
-                    "Sin telemetría, cuenta ni servidor propio. La app habla solo con Solana y Coinbase o Kraken.",
-                    "بلا تتبع أو حسابات أو خادم خاص. يتصل التطبيق فقط بشبكة Solana و Coinbase أو Kraken.",
-                    "Aucune télémétrie, aucun compte ni serveur propriétaire.",
-                    "কোনো টেলিমেট্রি, অ্যাকাউন্ট বা নিজস্ব সার্ভার নেই।",
-                    "Sem telemetria, conta ou servidor próprio. O app fala só com a rede Solana e, com a cotação ligada, com Coinbase ou Kraken.",
-                    "Tanpa telemetri, akun, atau server sendiri.",
-                    "کوئی ٹیلی میٹری، اکاؤنٹ یا ذاتی سرور نہیں۔",
+                    "No Lock Wallet account, telemetry, or proprietary backend. Wallet operations use Solana Mainnet. Live quotes, confidential balance, app updates, and cloud backup use external services when you use those features.",
+                    "无需 Lock Wallet 账户，无遥测，也无自有后端。钱包操作使用 Solana 主网。使用实时行情、机密余额、应用更新或云备份功能时，会连接相应的外部服务。",
+                    "Lock Wallet का अपना खाता, टेलीमेट्री या निजी बैकएंड नहीं है। वॉलेट के काम Solana Mainnet पर होते हैं। लाइव भाव, गोपनीय शेष, ऐप अपडेट और क्लाउड बैकअप इस्तेमाल करने पर बाहरी सेवाओं से जुड़ते हैं।",
+                    "Lock Wallet no requiere cuenta propia ni usa telemetría o un servidor propio. Las operaciones de la billetera usan la red principal de Solana. Las cotizaciones en vivo, el saldo confidencial, las actualizaciones y las copias en la nube usan servicios externos cuando utilizas esas funciones.",
+                    "لا حساب مطلوب لـ Lock Wallet ولا تتبع أو خادم خلفي خاص به. تعمل عمليات المحفظة على شبكة Solana الرئيسية. تستخدم الأسعار المباشرة والرصيد السري وتحديثات التطبيق والنسخ السحابي خدمات خارجية عند استخدام هذه الميزات.",
+                    "Lock Wallet ne demande pas de compte et n’utilise ni télémétrie ni serveur propriétaire. Les opérations du portefeuille passent par le réseau principal de Solana. Les cours en direct, le solde confidentiel, les mises à jour et la sauvegarde cloud utilisent des services externes lorsque vous activez ces fonctions.",
+                    "Lock Wallet-এর নিজস্ব অ্যাকাউন্ট, টেলিমেট্রি বা সার্ভার নেই। ওয়ালেটের কার্যক্রম Solana মেইননেটে চলে। লাইভ মূল্য, গোপনীয় ব্যালেন্স, অ্যাপ আপডেট ও ক্লাউড ব্যাকআপ ব্যবহার করলে বাইরের সেবা ব্যবহৃত হয়।",
+                    "A Lock Wallet não exige conta própria nem usa telemetria ou servidor próprio. As operações da carteira usam a Mainnet da Solana. Cotações ao vivo, saldo confidencial, atualizações e backup na nuvem usam serviços externos quando você usa esses recursos.",
+                    "Lock Wallet tidak memerlukan akun sendiri dan tidak memakai telemetri atau server milik sendiri. Operasi dompet memakai mainnet Solana. Harga langsung, saldo rahasia, pembaruan aplikasi, dan cadangan cloud memakai layanan eksternal saat fitur tersebut digunakan.",
+                    "Lock Wallet کے لیے اپنا اکاؤنٹ درکار نہیں اور اس میں ٹیلی میٹری یا اپنا سرور نہیں ہے۔ والیٹ کی کارروائیاں Solana مین نیٹ پر ہوتی ہیں۔ لائیو قیمتیں، خفیہ بیلنس، ایپ اپ ڈیٹس اور کلاؤڈ بیک اپ استعمال کرنے پر بیرونی سروسز سے رابطہ ہوتا ہے۔",
                 ))
             }
             SettingsSection.CURRENCY -> {
@@ -485,7 +485,7 @@ fun Detail(c: AppController, p: Platform, id: String) {
     val photoPreview = rememberProfilePicture(null, pendingPhotoBytes, 0, 88.dp)
     val addPhotoTxt = tr("Add photo", "添加头像", "फ़ोटो जोड़ें", "Añadir foto", "إضافة صورة", "Ajouter une photo", "ছবি যোগ করুন", "Adicionar foto", "Tambah foto", "تصویر شامل کریں")
     val chgPhotoTxt = tr("Change photo", "更换头像", "फ़ोटो बदलें", "Cambiar foto", "تغيير الصورة", "Changer la photo", "ছবি পরিবর্তন করুন", "Alterar foto", "Ubah foto", "تصویر تبدیل کریں")
-    val delWord = tr("DELETE", "DELETE", "DELETE", "ELIMINAR", "حذف", "SUPPRIMER", "DELETE", "EXCLUIR", "HAPUS", "DELETE")
+    val delWord = tr("DELETE", "删除", "हटाएँ", "ELIMINAR", "حذف", "SUPPRIMER", "মুছুন", "EXCLUIR", "HAPUS", "حذف")
 
     val isSelected = c.chain.wallet()?.id == w.id
     val v = if (isSelected) valuation(c) else null
@@ -585,16 +585,16 @@ fun Detail(c: AppController, p: Platform, id: String) {
             if (confirmDelete) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Notice(
                     tr(
-                        "Delete “${w.name}” from this device? On-chain funds remain untouched; restore only via phrase or Recovery Package.",
-                        "确定从此设备删除“${w.name}”？链上资金仍在，之后仅能凭助记词或恢复包恢复。",
-                        "क्या इस डिवाइस से “${w.name}” हटाएँ? फंड ब्लॉकचेन पर सुरक्षित रहते हैं।",
-                        "¿Eliminar “${w.name}” de este dispositivo? Los fondos siguen en la cadena.",
-                        "حذف «${w.name}» من هذا الجهاز؟ تظل الأموال على البلوكشين.",
-                        "Supprimer « ${w.name} » de cet appareil ? Les fonds restent sur la chaîne.",
-                        "এই ডিভাইস থেকে “${w.name}” মুছবেন? ফান্ড ব্লকচেইনে থাকবে।",
-                        "Excluir “${w.name}” deste aparelho? Os fundos continuam na blockchain; ela só volta pela frase ou pelo Recovery Package.",
-                        "Hapus “${w.name}” dari perangkat ini? Dana tetap di blockchain.",
-                        "اس ڈیوائس سے “${w.name}” حذف کریں؟ فنڈز بلاک چین پر موجود رہیں گے۔",
+                        "Delete “${w.name}” from this device? On-chain funds remain untouched. After deletion, you can regain access only with your recovery phrase or Recovery Package.",
+                        "要从此设备删除“${w.name}”吗？链上资金不受影响。删除后，你只能使用恢复助记词或恢复包重新获得访问权限。",
+                        "इस डिवाइस से “${w.name}” हटाएँ? ब्लॉकचेन पर रखी राशि प्रभावित नहीं होगी। हटाने के बाद केवल रिकवरी वाक्यांश या रिकवरी पैकेज से ही दोबारा पहुँच पाएँगे।",
+                        "¿Eliminar «${w.name}» de este dispositivo? Los fondos en la cadena no se verán afectados. Después de eliminarla, solo podrás recuperar el acceso con tu frase o paquete de recuperación.",
+                        "هل تريد حذف «${w.name}» من هذا الجهاز؟ لن تتأثر الأموال على السلسلة. بعد الحذف، لا يمكنك استعادة الوصول إلا بعبارة الاسترداد أو حزمة الاسترداد.",
+                        "Supprimer « ${w.name} » de cet appareil ? Les fonds sur la chaîne ne seront pas affectés. Après la suppression, vous ne pourrez retrouver l’accès qu’avec votre phrase ou votre paquet de récupération.",
+                        "এই ডিভাইস থেকে “${w.name}” মুছবেন? ব্লকচেইনে থাকা তহবিল অপরিবর্তিত থাকবে। মুছে ফেলার পর কেবল পুনরুদ্ধার বাক্যাংশ বা পুনরুদ্ধার প্যাকেজ দিয়ে আবার প্রবেশাধিকার পাবেন।",
+                        "Excluir “${w.name}” deste aparelho? Os fundos na blockchain não serão afetados. Após a exclusão, você só recupera o acesso com a frase ou o pacote de recuperação (Recovery Package).",
+                        "Hapus “${w.name}” dari perangkat ini? Dana di blockchain tidak terpengaruh. Setelah dihapus, akses hanya dapat dipulihkan dengan frasa atau paket pemulihan.",
+                        "کیا اس ڈیوائس سے «${w.name}» حذف کرنا چاہتے ہیں؟ بلاک چین پر موجود فنڈز متاثر نہیں ہوں گے۔ حذف کرنے کے بعد بازیابی کے الفاظ یا بازیابی پیکیج کے بغیر دوبارہ رسائی نہیں ملے گی۔",
                     ),
                     Ic.WARN, Help.DELETE_WALLET, strong = true,
                 )
