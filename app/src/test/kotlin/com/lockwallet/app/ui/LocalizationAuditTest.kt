@@ -1,5 +1,7 @@
 package com.lockwallet.app.ui
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -70,7 +72,8 @@ class LocalizationAuditTest {
     }
 
     private val all by lazy { sources.map { it to trCalls(it) } }
-    private val catalogue by lazy { all.flatMap { it.second.first }.filter { it.args.size == 10 } }
+    private val calls by lazy { all.flatMap { it.second.first } }
+    private val catalogue by lazy { calls.filter { it.args.size == 10 } }
 
     private fun literalText(arg: String): String =
         Regex("\"((?:\\\\.|[^\"\\\\])*)\"").findAll(arg).joinToString(" ") { it.groupValues[1] }
@@ -86,6 +89,77 @@ class LocalizationAuditTest {
     }
 
     @Test fun catalogueIsLarge() { assertTrue("tr calls found: ${catalogue.size}", catalogue.size > 900) }
+
+    @Test fun catalogueCallsProvideTenNonblankArguments() {
+        val quotedWhitespace = Regex("\"(?:\\s|\\\\[nrt])*\"")
+        val rawDelimiter = "\"\"\""
+        val bad = calls.flatMap { call ->
+            if (call.args.size != 10) {
+                listOf("${call.file}:${call.line} has ${call.args.size} translation arguments")
+            } else {
+                call.args.mapIndexedNotNull { index, arg ->
+                    val blank = quotedWhitespace.matches(arg) ||
+                        (arg.startsWith(rawDelimiter) && arg.endsWith(rawDelimiter) &&
+                            arg.removeSurrounding(rawDelimiter).isBlank())
+                    if (blank) "${call.file}:${call.line} has a blank translation in slot $index" else null
+                }
+            }
+        }
+        assertTrue("Incomplete translation calls:\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun contactsDoNotRenderAHardcodedShieldedBadgeOrContactKind() {
+        val (file, audit) = all.single { it.first.name == "Protections.kt" }
+        val source = file.readText()
+        val scanner = Scanner(source)
+        val rawBadge = Regex("""(?i)\s*(?:[·•]\s*)?shielded\s*""")
+        val rawKind = Regex("""\??\.kind\??\.(?:name\b|toString\s*\()""")
+        val executable = StringBuilder(source)
+        while (scanner.i < source.length) {
+            val start = scanner.i
+            when {
+                source.startsWith("//", start) -> scanner.i = source.indexOf('\n', start).takeIf { it >= 0 } ?: source.length
+                source.startsWith("/*", start) -> scanner.i = source.indexOf("*/", start + 2).let { if (it < 0) source.length else it + 2 }
+                source[start] == '"' -> {
+                    val literal = scanner.skipString()
+                    assertFalse(
+                        "Contacts must use a localized shielded badge",
+                        audit.second.none { start in it } &&
+                            rawBadge.matches(literal.removeSurrounding("\"\"\"").removeSurrounding("\"")),
+                    )
+                    assertFalse("Contacts must not interpolate raw contact-kind enum names", rawKind.containsMatchIn(literal))
+                }
+                else -> { scanner.i++; continue }
+            }
+            for (index in start until scanner.i) executable.setCharAt(index, ' ')
+        }
+        assertFalse("Contacts must not show raw contact-kind enum names", rawKind.containsMatchIn(executable))
+    }
+
+    @Test fun translationSelectorRoutesTheExactTenSupportedLocales() {
+        val source = sources.single { it.name == "I18n.kt" }.readText()
+        val expectedTags = linkedMapOf(
+            "EN" to "en", "ZH_HANS" to "zh-Hans", "HI_IN" to "hi-IN", "ES" to "es",
+            "AR" to "ar", "FR" to "fr", "BN_BD" to "bn-BD", "PT_BR" to "pt-BR",
+            "ID_ID" to "id-ID", "UR_PK" to "ur-PK",
+        )
+        val declarations = Regex("""(?m)^\s*([A-Z][A-Z_]*)\("([a-zA-Z-]+)",[^\n]*$""")
+            .findAll(source).toList()
+        assertEquals(expectedTags.entries.map { it.key to it.value },
+            declarations.map { it.groupValues[1] to it.groupValues[2] })
+        assertEquals(setOf("AR", "UR_PK"), declarations
+            .filter { Regex("""\bisRtl\s*=\s*true\b""").containsMatchIn(it.value) }
+            .map { it.groupValues[1] }.toSet())
+
+        val selector = Regex("""fun\s+tr\s*\([^)]*\)\s*:\s*String\s*=\s*when\s*\(I18n\.lang\)\s*\{([^}]*)}""")
+            .find(source)?.groupValues?.get(1) ?: error("Expected an explicit locale selector")
+        val branches = Regex("""(?m)^\s*AppLanguage\.([A-Z_]+)\s*->\s*([a-z]+)\s*$""")
+            .findAll(selector).associate { it.groupValues[1] to it.groupValues[2] }
+        val expectedSlots = expectedTags.mapValues { (_, tag) -> tag.substringBefore('-') }
+        assertEquals(expectedSlots, branches)
+        assertFalse("Supported languages must not fall back to an unrelated slot",
+            Regex("""\belse\s*->""").containsMatchIn(selector))
+    }
 
     @Test fun noMixedScriptWords() {
         val bad = mutableListOf<String>()
