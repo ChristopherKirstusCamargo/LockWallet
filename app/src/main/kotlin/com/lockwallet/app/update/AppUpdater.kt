@@ -154,6 +154,20 @@ object AppUpdater {
         data class Rejected(val reason: String) : BroadcastOutcome
     }
 
+    // Only exceptions created from our localized copy can supply user-visible failure text.
+    private interface LocalizedUpdateFailure {
+        val displayMessage: String
+    }
+
+    private class ReleaseMetadataException(override val displayMessage: String) :
+        IllegalArgumentException(displayMessage), LocalizedUpdateFailure
+
+    private class UpdateIOException(override val displayMessage: String) :
+        IOException(displayMessage), LocalizedUpdateFailure
+
+    private fun Throwable.localizedUpdateMessage(): String? =
+        (this as? LocalizedUpdateFailure)?.displayMessage
+
     /** Live Play Store-style background state observed by Settings / UpdateSheet. */
     var phase by mutableStateOf<Phase>(Phase.Idle)
         internal set
@@ -326,8 +340,7 @@ object AppUpdater {
             }
             status >= PackageInstaller.STATUS_FAILURE -> {
                 activeSessions.remove(sessionId)
-                val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.take(120)
-                val base = tr(
+                val msg = tr(
                     en = "Installation cancelled or refused by Android",
                     zh = "安装已取消或被 Android 拒绝",
                     hi = "इंस्टॉलेशन रद्द किया गया या Android द्वारा अस्वीकार किया गया",
@@ -339,7 +352,6 @@ object AppUpdater {
                     id = "Pemasangan dibatalkan atau ditolak oleh Android",
                     ur = "انسٹالیشن منسوخ کر دی گئی یا Android نے مسترد کر دی",
                 )
-                val msg = if (!detail.isNullOrBlank()) "$base ($detail)" else base
                 latestInstallStatus = msg
                 phase = Phase.Failed(msg)
                 BroadcastOutcome.Accepted
@@ -375,20 +387,7 @@ object AppUpdater {
                         }
                     }
                     .onFailure { err ->
-                        phase = Phase.Failed(
-                            err.message ?: tr(
-                                en = "Could not check updates right now.",
-                                zh = "当前无法查询更新。",
-                                hi = "अभी अपडेट की जाँच नहीं हो सकी।",
-                                es = "No se pudo consultar actualizaciones ahora.",
-                                ar = "تعذر التحقق من التحديثات الآن.",
-                                fr = "Impossible de vérifier les mises à jour.",
-                                bn = "এখন আপডেট দেখা যায়নি।",
-                                pt = "Não foi possível consultar atualizações agora.",
-                                id = "Gagal memeriksa pembaruan saat ini.",
-                                ur = "اس وقت اپ ڈیٹس چیک نہیں ہو سکیں۔",
-                            ),
-                        )
+                        phase = Phase.Failed(err.localizedUpdateMessage() ?: com.lockwallet.app.ui.UP.QUERY_FAILED)
                     }
             } finally {
                 busy.set(false)
@@ -412,7 +411,7 @@ object AppUpdater {
                     try {
                         fetchLatestRelease()
                     } catch (e: Exception) {
-                        phase = Phase.Failed(e.message ?: com.lockwallet.app.ui.UP.QUERY_FAILED)
+                        phase = Phase.Failed(e.localizedUpdateMessage() ?: com.lockwallet.app.ui.UP.QUERY_FAILED)
                         return@launch
                     }
                 }
@@ -441,7 +440,7 @@ object AppUpdater {
                     }
                 }.onFailure { err ->
                     phase = Phase.Failed(
-                        err.message ?: tr(
+                        err.localizedUpdateMessage() ?: tr(
                             en = "Failed to download or verify update.",
                             zh = "下载或验证更新失败。",
                             hi = "अपडेट डाउनलोड या सत्यापित करने में विफल।",
@@ -539,11 +538,12 @@ object AppUpdater {
     fun parseReleaseJson(jsonText: String): ReleaseInfo {
         val root = JSONObject(jsonText)
         val tag = root.optString("tag_name").trim()
-        require(tag.isNotEmpty()) { com.lockwallet.app.ui.UP.NO_TAG }
         // LW2-06: a tag outside the canonical version format is never offered as an update.
-        require(tag.startsWith("v") && isNewerTag(tag, tag.removePrefix("v")) == false) { com.lockwallet.app.ui.UP.NO_TAG }
+        if (!tag.startsWith("v") || isNewerTag(tag, tag.removePrefix("v")) != false) {
+            throw ReleaseMetadataException(com.lockwallet.app.ui.UP.NO_TAG)
+        }
         val assets = root.optJSONArray("assets")
-            ?: throw IllegalArgumentException(com.lockwallet.app.ui.UP.NO_ASSETS)
+            ?: throw ReleaseMetadataException(com.lockwallet.app.ui.UP.NO_ASSETS)
         var apkUrl: String? = null
         var shaUrl: String? = null
         for (i in 0 until assets.length()) {
@@ -551,13 +551,21 @@ object AppUpdater {
             val name = a.optString("name")
             val url = a.optString("browser_download_url")
             // LW2-06: a duplicated official asset name is ambiguous; refuse the release instead of "last one wins".
-            if (name == APK_ASSET_NAME) { require(apkUrl == null) { com.lockwallet.app.ui.UP.DUP_APK }; apkUrl = url }
-            if (name == SHA256_ASSET_NAME) { require(shaUrl == null) { com.lockwallet.app.ui.UP.DUP_SHA }; shaUrl = url }
+            when (name) {
+                APK_ASSET_NAME -> {
+                    if (apkUrl != null) throw ReleaseMetadataException(com.lockwallet.app.ui.UP.DUP_APK)
+                    apkUrl = url
+                }
+                SHA256_ASSET_NAME -> {
+                    if (shaUrl != null) throw ReleaseMetadataException(com.lockwallet.app.ui.UP.DUP_SHA)
+                    shaUrl = url
+                }
+            }
         }
         val validApk = apkUrl?.takeIf { validateUpdateUrl(it) != null && isOfficialAssetUrl(it, tag, APK_ASSET_NAME) }
-            ?: throw IllegalArgumentException(com.lockwallet.app.ui.UP.APK_MISSING)
+            ?: throw ReleaseMetadataException(com.lockwallet.app.ui.UP.APK_MISSING)
         val validSha = shaUrl?.takeIf { validateUpdateUrl(it) != null && isOfficialAssetUrl(it, tag, SHA256_ASSET_NAME) }
-            ?: throw IllegalArgumentException(com.lockwallet.app.ui.UP.SHA_MISSING)
+            ?: throw ReleaseMetadataException(com.lockwallet.app.ui.UP.SHA_MISSING)
         val body = root.optString("body", "").take(1000)
         return ReleaseInfo(tag, validApk, validSha, null, body)
     }
@@ -688,7 +696,7 @@ object AppUpdater {
         val info = parseReleaseJson(json)
         val shaText = downloadText(info.sha256Url, MAX_SHA_BYTES, accept = "application/octet-stream")
         val digest = parseSha256File(shaText)
-            ?: throw IOException(com.lockwallet.app.ui.UP.badFormat(SHA256_ASSET_NAME))
+            ?: throw UpdateIOException(com.lockwallet.app.ui.UP.badFormat(SHA256_ASSET_NAME))
         return info.copy(expectedSha256Hex = digest)
     }
 
@@ -791,7 +799,7 @@ object AppUpdater {
                             if (n < 0) break
                             written += n
                             if (written > expectedLength) {
-                                throw IOException(com.lockwallet.app.ui.UP.SIZE_CHANGED)
+                                throw UpdateIOException(com.lockwallet.app.ui.UP.SIZE_CHANGED)
                             }
                             md.update(buf, 0, n)
                             out.write(buf, 0, n)
@@ -800,7 +808,7 @@ object AppUpdater {
                     }
                 }
                 if (written != expectedLength || !MessageDigest.isEqual(md.digest(), expectedDigest)) {
-                    throw IOException(com.lockwallet.app.ui.UP.INTEGRITY_FAILED)
+                    throw UpdateIOException(com.lockwallet.app.ui.UP.INTEGRITY_FAILED)
                 }
                 pruneExpiredSessions()
                 activeSessions[sessionId] = ActiveSession(
@@ -832,7 +840,7 @@ object AppUpdater {
         var currentUrl = rawUrl
         repeat(MAX_REDIRECTS + 1) {
             val uri = validateUpdateUrl(currentUrl)
-                ?: throw IOException(com.lockwallet.app.ui.UP.HOST_DENIED)
+                ?: throw UpdateIOException(com.lockwallet.app.ui.UP.HOST_DENIED)
             val conn = (URL(uri.toASCIIString()).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -845,16 +853,16 @@ object AppUpdater {
             if (code in 300..399) {
                 val loc = conn.getHeaderField("Location")
                 conn.disconnect()
-                if (loc.isNullOrBlank()) throw IOException(com.lockwallet.app.ui.UP.BAD_REDIRECT)
+                if (loc.isNullOrBlank()) throw UpdateIOException(com.lockwallet.app.ui.UP.BAD_REDIRECT)
                 currentUrl = uri.resolve(loc).toASCIIString()
             } else if (code in 200..299) {
                 return conn
             } else {
                 conn.disconnect()
-                throw IOException(com.lockwallet.app.ui.UP.httpFail(code))
+                throw UpdateIOException(com.lockwallet.app.ui.UP.httpFail(code))
             }
         }
-        throw IOException(com.lockwallet.app.ui.UP.TOO_MANY_REDIRECTS)
+        throw UpdateIOException(com.lockwallet.app.ui.UP.TOO_MANY_REDIRECTS)
     }
 
     private fun downloadText(rawUrl: String, maxBytes: Int, accept: String): String {
@@ -866,7 +874,7 @@ object AppUpdater {
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    if (out.size() + n > maxBytes) throw IOException(com.lockwallet.app.ui.UP.RESPONSE_TOO_BIG)
+                    if (out.size() + n > maxBytes) throw UpdateIOException(com.lockwallet.app.ui.UP.RESPONSE_TOO_BIG)
                     out.write(buf, 0, n)
                 }
             }
@@ -885,7 +893,7 @@ object AppUpdater {
         val conn = openPinnedConnection(rawUrl, "application/octet-stream")
         try {
             val len = conn.contentLengthLong
-            if (len > maxBytes) throw IOException(com.lockwallet.app.ui.UP.APK_TOO_BIG)
+            if (len > maxBytes) throw UpdateIOException(com.lockwallet.app.ui.UP.APK_TOO_BIG)
             val totalExpected = if (len > 0L) len else 0L
             var total = 0L
             var lastReported = 0L
@@ -897,7 +905,7 @@ object AppUpdater {
                         val n = input.read(buf)
                         if (n < 0) break
                         total += n
-                        if (total > maxBytes) throw IOException(com.lockwallet.app.ui.UP.APK_TOO_BIG)
+                        if (total > maxBytes) throw UpdateIOException(com.lockwallet.app.ui.UP.APK_TOO_BIG)
                         out.write(buf, 0, n)
                         if (onProgress != null && (total - lastReported >= 65_536L || total == totalExpected)) {
                             lastReported = total
