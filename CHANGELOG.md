@@ -2,6 +2,14 @@
 
 All notable changes in each **Lock Wallet** release. Dates use the YYYY-MM-DD format. The app keeps its clean-interface rule (no version numbers on the main screens) and uses a SemVer `versionName` plus a monotonic `versionCode` in the Android manifest for safe *in-place* updates.
 
+## [5.XXI] - 2026-12-13 - Helius private balance synchronization (versionCode 42)
+
+- **Test the private service before saving:** a successful Mainnet genesis check only established access to the public RPC. Configuration now also checks both SPR read routes (`getShieldedTransactionsByTags` and `getEncryptedUtxosByTags`) with a fixed public probe tag. No wallet identity or keys are used by the probe. An unavailable private service is rejected before saving; a failed replacement preserves the previous configuration. Existing configurations are checked again when opening the private balance.
+- **Recover from temporary indexer failures:** the pinned SDK's slot poll returned transport, rate-limit and server errors immediately. Private balance scans, their Solana slot reads and the scans before private transfers/withdrawals now retry these read-only requests up to three times with bounded backoff. Every attempt retains the required Solana slot. Exhaustion, stale responses and malformed data remain errors; they never become a fabricated zero balance. Proving, signing and submission are not retried by this change.
+- **Keep RPC and SPR routes separate:** root Helius URLs and `/v1/spr` URLs are normalized into separate root RPC and private-service URLs, preserving the API key encoding. Solana slot/account/blockhash requests no longer accidentally use the SPR path. Duplicate keys, credentials, fragments and unrelated paths are rejected.
+- **Explain the failure:** fixed native codes and translated messages distinguish denied access, unavailable Privacy Rings methods, a busy service and an indexer still behind Solana. Provider text and API keys are never shown in these errors.
+- **Regression coverage:** real SDK scans against a local HTTP indexer cover a 429 followed by recovery, denied access, stale snapshots and bounded retries. JVM/Robolectric tests cover private capability checks, URL normalization, malformed replies, rejected replacements and error translation. Validation does not use the maintainer's live Helius key or move funds.
+
 ## [5.XX] - 2026-12-12 - confidential balance audit fixes, cleaner Lightning Send screens and translated network errors (versionCode 41)
 
 An end-to-end audit of the confidential balance (Solana Privacy Rings, Default Ring): lifecycle and lock wiping, the native session bridge, V1 transaction preparation and the confidential screen. Every finding was checked against the code; the confirmed bugs below are fixed and covered by tests.

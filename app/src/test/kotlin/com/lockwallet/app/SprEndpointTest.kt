@@ -81,6 +81,30 @@ class SprEndpointTest {
         assertNull(c.prefs.sprEndpoint)
     }
 
+    @Test fun publicMainnetSuccessDoesNotAcceptAnUnavailablePrivacyService() {
+        val c = controller(); restore(c)
+        rpc.handlers["getEncryptedUtxosByTags"] = { throw RpcException(RpcException.Kind.RPC_ERROR, "not enabled", -32601) }
+        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=X"); c.awaitIdle()
+        assertEquals(com.lockwallet.app.ui.RV.CONF_SERVICE_UNAVAILABLE, c.error)
+        assertNull(c.prefs.sprEndpoint)
+    }
+
+    @Test fun rejectedReplacementPreservesThePreviouslyWorkingEndpoint() {
+        val c = controller(); restore(c)
+        val old = "https://mainnet.helius-rpc.com/?api-key=OLD"
+        c.chain.saveSprEndpoint(old); c.awaitIdle()
+        rpc.handlers["getShieldedTransactionsByTags"] = { throw RpcException(RpcException.Kind.HTTP, "http 403") }
+        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=NEW"); c.awaitIdle()
+        assertEquals(com.lockwallet.app.ui.RV.CONF_ACCESS_DENIED, c.error)
+        assertEquals(old, c.prefs.sprEndpoint)
+    }
+
+    @Test fun serviceUrlIsSavedAsRootRpcSoSolanaCallsUseTheRightRoute() {
+        val c = controller(); restore(c)
+        c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/v1/spr/?api-key=X"); c.awaitIdle()
+        assertEquals("https://mainnet.helius-rpc.com/?api-key=X", c.prefs.sprEndpoint)
+    }
+
     @Test fun removesEndpointAndClosesTheRoute() {
         val c = controller(); restore(c)
         c.chain.saveSprEndpoint("https://mainnet.helius-rpc.com/?api-key=X"); c.awaitIdle()

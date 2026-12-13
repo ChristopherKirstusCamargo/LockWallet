@@ -82,6 +82,19 @@ class ConfidentialBalanceAuditTest {
         assertEquals(RV.CONF_INSUFFICIENT, PrivacyErrors.localize(IllegalStateException("Saldo confidencial de SOL insuficiente ou indisponível"), scanning = true))
     }
 
+    @Test fun privateServiceFailuresKeepTheirActionableReason() {
+        for ((code, message) in mapOf(
+            "LW_SPR_ACCESS_DENIED" to RV.CONF_ACCESS_DENIED,
+            "LW_SPR_UNSUPPORTED" to RV.CONF_SERVICE_UNAVAILABLE,
+            "LW_SPR_BUSY" to RV.CONF_BUSY,
+            "LW_SPR_BEHIND" to RV.CONF_INDEXER_BEHIND,
+            "LW_SPR_SYNC_FAILED" to RV.CONF_SYNC_FAILED,
+        )) {
+            assertEquals(message, PrivacyErrors.localize(IllegalStateException(code), scanning = true))
+            assertEquals(message, PrivacyErrors.localize(IllegalStateException(code)))
+        }
+    }
+
     @Test fun coordinatorRefusalsAreLocalized() {
         assertEquals(TxText.blocker(PrepBlocker.FEE_OVER_CAP), PrivacyErrors.localize(PrivacyPrepBlockedException(PrepBlocker.FEE_OVER_CAP)))
         assertEquals(TxText.blocker(PrepBlocker.SIMULATION_FAILED),

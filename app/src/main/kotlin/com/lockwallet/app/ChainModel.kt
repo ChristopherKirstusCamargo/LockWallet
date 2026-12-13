@@ -101,7 +101,9 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
     class UserError(message: String) : Exception(message)
 
     private val offline = RpcTransport { _, _, _ -> throw RpcException(RpcException.Kind.TRANSPORT, "offline") }
-    val net = NetworkManager(prefs.network, transport ?: offline)
+    private val rpcTransport = transport ?: offline
+    val net = NetworkManager(prefs.network, rpcTransport)
+    private val privacyEndpoint = com.lockwallet.data.rpc.PrivacyEndpoint(rpcTransport)
     private val journal = TxJournal(
         File(dataDir ?: File(System.getProperty("java.io.tmpdir"), "lw-${System.nanoTime()}"), "tx-journal.json"),
         mac = { payload -> c.provider.transactionJournalMac(payload) },
@@ -244,7 +246,7 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
         try {
             if (config.cluster != Cluster.MAINNET) throw UserError(com.lockwallet.app.ui.RV.CONF_MAINNET_ONLY)
             // Dedicated SPR endpoint (Helius): Mainnet-verified and fail-closed before any SDK RPC/indexer call.
-            val spr = sprUrl()
+            val spr = com.lockwallet.data.rpc.PrivacyEndpoint.rpcUrl(sprUrl()) ?: throw UserError(S.SPR_BAD_URL)
             val endpoint = net { net.check(spr, Cluster.MAINNET) }
             requirePrivacyOpeningCurrent(session, openingEpoch)
             when (val r = endpoint) {
@@ -253,6 +255,8 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
                 EndpointCheck.Unreachable -> throw UserError(S.SPR_UNREACHABLE)
                 is EndpointCheck.OtherNetwork -> throw UserError(S.urlOther(r.known))
             }
+            net { privacyEndpoint.check(spr) }
+            requirePrivacyOpeningCurrent(session, openingEpoch)
             val address = net { session.privacyShieldedAddress() }
             requirePrivacyOpeningCurrent(session, openingEpoch)
             val scanJson = net { session.privacyScanSol(spr) }
@@ -1343,14 +1347,14 @@ class ChainModel(private val c: AppController, private val prefs: Prefs, transpo
 
     /** Validates and stores the dedicated Privacy Rings endpoint; any active confidential session is closed first. */
     fun saveSprEndpoint(url: String) = c.launchOp {
-        val u = url.trim()
-        if (RpcClient.validateUrl(u) == null || !isHeliusSprUrl(u)) throw UserError(S.SPR_BAD_URL)
+        val u = com.lockwallet.data.rpc.PrivacyEndpoint.rpcUrl(url) ?: throw UserError(S.SPR_BAD_URL)
         when (val r = net { net.check(u, Cluster.MAINNET) }) {
             EndpointCheck.Ok -> {}
             EndpointCheck.BadUrl -> throw UserError(S.SPR_BAD_URL)
             EndpointCheck.Unreachable -> throw UserError(S.SPR_UNREACHABLE)
             is EndpointCheck.OtherNetwork -> throw UserError(S.urlOther(r.known))
         }
+        privacyStep(scanning = true) { net { privacyEndpoint.check(u) } }
         leavePrivacy()
         prefs.sprEndpoint = u
         notice = S.SPR_SAVED
@@ -1724,6 +1728,13 @@ internal fun privacyVisibility(operation: String): String = when (operation) {
  */
 internal object PrivacyErrors {
     fun localize(e: Throwable, scanning: Boolean = false): String = when (e) {
+        is com.lockwallet.data.rpc.PrivacyEndpointException -> when (e.reason) {
+            com.lockwallet.data.rpc.PrivacyEndpointException.Reason.ACCESS_DENIED -> com.lockwallet.app.ui.RV.CONF_ACCESS_DENIED
+            com.lockwallet.data.rpc.PrivacyEndpointException.Reason.UNSUPPORTED -> com.lockwallet.app.ui.RV.CONF_SERVICE_UNAVAILABLE
+            com.lockwallet.data.rpc.PrivacyEndpointException.Reason.BUSY -> com.lockwallet.app.ui.RV.CONF_BUSY
+            com.lockwallet.data.rpc.PrivacyEndpointException.Reason.UNREACHABLE -> com.lockwallet.app.ui.RV.CONF_NETWORK_FAILED
+            com.lockwallet.data.rpc.PrivacyEndpointException.Reason.BAD_RESPONSE -> com.lockwallet.app.ui.RV.CONF_BAD_RESPONSE
+        }
         is ChainModel.UserError -> e.message ?: com.lockwallet.app.ui.RV.CONF_PREPARE_FAILED
         is com.lockwallet.data.rpc.PrivacyPrepBlockedException -> com.lockwallet.app.ui.TxText.blocker(e.blocker)
         is com.lockwallet.data.rpc.RpcException ->
@@ -1746,6 +1757,11 @@ internal object PrivacyErrors {
     }
 
     private fun native(m: String, scanning: Boolean): String = when {
+        m == "LW_SPR_ACCESS_DENIED" -> com.lockwallet.app.ui.RV.CONF_ACCESS_DENIED
+        m == "LW_SPR_UNSUPPORTED" -> com.lockwallet.app.ui.RV.CONF_SERVICE_UNAVAILABLE
+        m == "LW_SPR_BEHIND" -> com.lockwallet.app.ui.RV.CONF_INDEXER_BEHIND
+        m == "LW_SPR_BUSY" -> com.lockwallet.app.ui.RV.CONF_BUSY
+        m == "LW_SPR_SYNC_FAILED" -> com.lockwallet.app.ui.RV.CONF_SYNC_FAILED
         "insuficiente" in m -> com.lockwallet.app.ui.RV.CONF_INSUFFICIENT
         "provador TEE" in m -> com.lockwallet.app.ui.RV.CONF_PROVER_FAILED
         "encerrada" in m || "privacy session" in m -> com.lockwallet.app.ui.RV.CONF_SESSION_ENDED

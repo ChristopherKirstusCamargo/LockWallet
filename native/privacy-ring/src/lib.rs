@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use solana_address::Address;
 use solana_pubkey::Pubkey;
 use spr_client::{
-    compile_message, ComputeBudgetConfig, IndexerPollConfig, IndexerRpcConfig,
+    compile_message, ClientError, ComputeBudgetConfig, IndexerPollConfig, IndexerRpcConfig,
     ProofDataSource, ProverClient, Rpc, SignedPrivateTransaction, SolanaRpc,
     SprClient, SprIndexer, Submission, UtxoScan,
 };
@@ -178,26 +178,30 @@ fn lock_wallets() -> Result<std::sync::MutexGuard<'static, HashMap<i64, Arc<Wall
     wallets().lock().map_err(|_| "privacy state unavailable".to_owned())
 }
 
-fn helius_service_url(rpc_url: &str) -> Result<String, String> {
+fn helius_urls(rpc_url: &str) -> Result<(String, String), String> {
     let mut url = url::Url::parse(rpc_url).map_err(|_| "Endpoint do Privacy Rings inválido".to_owned())?;
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    if url.scheme() != "https" || !(host == "helius-rpc.com" || host.ends_with(".helius-rpc.com")) {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some()
+        || !(host == "helius-rpc.com" || host.ends_with(".helius-rpc.com")) {
         return Err("Configure o endpoint Helius HTTPS em Ajustes → Saldo confidencial".to_owned());
     }
-    let has_key = url.query_pairs().any(|(key, value)| key == "api-key" && !value.is_empty());
-    if !has_key {
+    let keys: Vec<_> = url.query_pairs().filter(|(key, _)| key == "api-key").collect();
+    if keys.len() != 1 || keys[0].1.trim().is_empty() {
         return Err("O endpoint Helius precisa conter api-key".to_owned());
     }
     let path = url.path().trim_end_matches('/');
-    if !path.ends_with("/v1/spr") {
-        url.set_path(&format!("{path}/v1/spr"));
+    if path != "" && path != "/v1/spr" {
+        return Err("Endpoint do Privacy Rings inválido".to_owned());
     }
-    Ok(url.to_string())
+    url.set_path("/");
+    let rpc = url.to_string();
+    url.set_path("/v1/spr");
+    Ok((rpc, url.to_string()))
 }
 
 fn make_client(rpc_url: &str) -> Result<SprClient<SolanaRpc, SprIndexer>, String> {
-    let service_url = helius_service_url(rpc_url)?;
-    let rpc = SolanaRpc::new(rpc_url.to_owned());
+    let (rpc_url, service_url) = helius_urls(rpc_url)?;
+    let rpc = SolanaRpc::new(rpc_url);
     let indexer = SprIndexer::new(service_url.clone());
     let prover = ProverClient::new(service_url)
         .with_signed_tee(SignedTeePolicy::for_network(TeeNetwork::Mainnet));
@@ -207,24 +211,60 @@ fn make_client(rpc_url: &str) -> Result<SprClient<SolanaRpc, SprIndexer>, String
 }
 
 fn scan_sol(wallet: &WalletContext, rpc_url: &str) -> Result<(u64, usize), String> {
-    let service_url = helius_service_url(rpc_url)?;
-    let rpc = SolanaRpc::new(rpc_url.to_owned());
+    let (rpc_url, service_url) = helius_urls(rpc_url)?;
+    let rpc = SolanaRpc::new(rpc_url);
     let indexer = SprIndexer::new(service_url);
-    let slot = rpc.get_slot().map_err(|_| "Não foi possível consultar o slot Solana".to_owned())?;
+    let slot = retry_private_read(|| rpc.get_slot()).map_err(|_| "Não foi possível consultar o slot Solana".to_owned())?;
     let config = IndexerRpcConfig {
         poll: IndexerPollConfig::new(30, 250, 1_000),
         require_slot: Some(slot),
     };
-    let result = UtxoScan::new(&wallet.keys, &AssetRegistry::default())
-        .with_indexer_config(config)
-        .fetch(&indexer)
-        .map_err(|_| "Falha ao sincronizar o saldo confidencial com o indexador Helius".to_owned())?;
+    let assets = AssetRegistry::default();
+    let scan = UtxoScan::new(&wallet.keys, &assets).with_indexer_config(config);
+    let result = retry_private_read(|| scan.fetch(&indexer)).map_err(privacy_sync_error)?;
     let balance = result.spendable.balances
         .get_balance(SOL_MINT)
         .map(|asset| asset.amount)
         .unwrap_or(0);
     let count = result.spendable.utxos().count();
     Ok((balance, count))
+}
+
+/// The pinned SDK's slot poll retries lag, but returns transport/429/5xx failures immediately.
+/// Retry only read-only scans and slot reads; never proving, signing or transaction submission here.
+fn retry_private_read<T>(read: impl FnMut() -> Result<T, ClientError>) -> Result<T, ClientError> {
+    retry_private_read_with(read, std::thread::sleep)
+}
+
+fn retry_private_read_with<T>(
+    mut read: impl FnMut() -> Result<T, ClientError>,
+    mut pause: impl FnMut(std::time::Duration),
+) -> Result<T, ClientError> {
+    let mut delays = [250, 750, 1_500].into_iter();
+    loop {
+        match read() {
+            Err(error) if matches!(&error, ClientError::IndexerUnavailable(_) | ClientError::Rpc(_)) => {
+                match delays.next() {
+                    Some(ms) => pause(std::time::Duration::from_millis(ms)),
+                    None => return Err(error),
+                }
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Fixed bridge codes only: never expose a provider response, URL or API key to the UI.
+fn privacy_sync_error(error: ClientError) -> String {
+    match error {
+        ClientError::Indexer(message) if message.starts_with("HTTP response error 401 ")
+            || message.starts_with("HTTP response error 403 ") => "LW_SPR_ACCESS_DENIED",
+        ClientError::UnsupportedRpcMethod(_) => "LW_SPR_UNSUPPORTED",
+        ClientError::Indexer(message) if message.starts_with("HTTP response error 404 ") => "LW_SPR_UNSUPPORTED",
+        ClientError::IndexerNotCaughtUp { .. } | ClientError::IndexerMinimumContextSlot { .. } => "LW_SPR_BEHIND",
+        ClientError::IndexerUnavailable(_) => "LW_SPR_BUSY",
+        _ => "LW_SPR_SYNC_FAILED",
+    }.to_owned()
 }
 
 fn is_v1_signer(v1: &solana_message::v1::Message, index: usize) -> bool {
@@ -706,8 +746,8 @@ fn prepare_deposit_sol(
     if amount == 0 {
         return Err("Informe um valor maior que zero".to_owned());
     }
-    let _service = helius_service_url(rpc_url)?;
-    let rpc = SolanaRpc::new(rpc_url.to_owned());
+    let (rpc_url, _) = helius_urls(rpc_url)?;
+    let rpc = SolanaRpc::new(rpc_url);
 
     // Match the official SDK/CLI default tree selection (tree id 0). Do not
     // confuse ProtocolConfig.next_tree_id (next creation id) with the active
@@ -771,16 +811,16 @@ fn prepare_private_sol(
     let trimmed = recipient.trim();
     let client = make_client(rpc_url)?;
     let payer = Address::new_from_array(wallet.public_key);
-    let slot = client.rpc().get_slot()
+    let slot = retry_private_read(|| client.rpc().get_slot())
         .map_err(|_| "Não foi possível consultar o slot Solana".to_owned())?;
     let scan_config = IndexerRpcConfig {
         poll: IndexerPollConfig::new(30, 250, 1_000),
         require_slot: Some(slot),
     };
-    let spendable = UtxoScan::new(&wallet.keys, &AssetRegistry::default())
-        .with_indexer_config(scan_config)
-        .fetch(client.indexer())
-        .map_err(|_| "Não foi possível sincronizar os UTXOs confidenciais".to_owned())?
+    let assets = AssetRegistry::default();
+    let scan = UtxoScan::new(&wallet.keys, &assets).with_indexer_config(scan_config);
+    let spendable = retry_private_read(|| scan.fetch(client.indexer()))
+        .map_err(privacy_sync_error)?
         .spendable;
     let inputs = select_spend(spendable.utxos(), SOL_MINT, amount)
         .map_err(|_| "Saldo confidencial de SOL insuficiente ou indisponível".to_owned())?;
@@ -1192,6 +1232,135 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey as TestSigningKey};
     use spr_instruction::instruction::{Transact, TransactSolTransferAccounts};
     use spr_interface::instruction::{CircuitId, InputUtxo, OwnerTag, TreeContext};
+
+    fn mock_indexer(replies: Vec<(u16, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/spr?api-key=fixture", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for (status, body) in replies {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline =>
+                            std::thread::sleep(std::time::Duration::from_millis(5)),
+                        Err(e) => panic!("mock indexer did not receive its request: {e}"),
+                    }
+                };
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let count = stream.read(&mut buffer).unwrap();
+                    assert!(count > 0);
+                    request.extend_from_slice(&buffer[..count]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((headers, payload)) = text.split_once("\r\n\r\n") {
+                        let length: usize = headers.lines().find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse().unwrap())
+                        }).unwrap();
+                        if payload.len() >= length { break; }
+                    }
+                }
+                requests.push(String::from_utf8(request).unwrap());
+                write!(stream, "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+            requests
+        });
+        (url, server)
+    }
+
+    fn empty_indexer_page(slot: u64) -> String {
+        json!({"jsonrpc":"2.0", "id":"1", "result":{
+            "context":{"slot":slot,"blockTime":0}, "outputTreeId":0, "data":[], "paginationToken":null
+        }}).to_string()
+    }
+
+    #[test]
+    fn confidential_sync_recovers_from_rate_limiting_without_dropping_the_required_slot() {
+        let (wallet, _) = fixture_wallet();
+        let (url, server) = mock_indexer(vec![
+            (429, "rate limited".to_owned()), (200, empty_indexer_page(100)), (200, empty_indexer_page(100)),
+        ]);
+        let indexer = SprIndexer::new(url);
+        let assets = AssetRegistry::default();
+        let scan = UtxoScan::new(&wallet.keys, &assets).with_indexer_config(IndexerRpcConfig {
+            require_slot: Some(100), poll: IndexerPollConfig::new(0, 0, 0),
+        });
+        let result = retry_private_read_with(|| scan.fetch(&indexer), |_| {}).unwrap();
+        assert_eq!(result.spendable.utxos().count(), 0);
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].starts_with("POST /v1/spr/getShieldedTransactionsByTags?api-key=fixture "));
+        assert!(requests[2].starts_with("POST /v1/spr/getEncryptedUtxosByTags?api-key=fixture "));
+        assert!(requests.iter().all(|request| request.contains("\"minContextSlot\":100")));
+    }
+
+    #[test]
+    fn confidential_sync_refuses_access_denied_and_stale_data_without_returning_zero() {
+        let (wallet, _) = fixture_wallet();
+        for (status, body, expected) in [
+            (403, "provider body with api-key=secret".to_owned(), "LW_SPR_ACCESS_DENIED"),
+            (200, empty_indexer_page(99), "LW_SPR_SYNC_FAILED"),
+            (200, json!({"jsonrpc":"2.0","id":"1","error":{
+                "code":-32016,"message":"Minimum context slot has not been reached","data":{"contextSlot":99}
+            }}).to_string(), "LW_SPR_BEHIND"),
+        ] {
+            let (url, server) = mock_indexer(vec![(status, body)]);
+            let indexer = SprIndexer::new(url);
+            let assets = AssetRegistry::default();
+            let scan = UtxoScan::new(&wallet.keys, &assets).with_indexer_config(IndexerRpcConfig {
+                require_slot: Some(100), poll: IndexerPollConfig::new(0, 0, 0),
+            });
+            let error = retry_private_read_with(|| scan.fetch(&indexer), |_| {}).unwrap_err();
+            let detail = format!("{error:?}");
+            assert_eq!(privacy_sync_error(error), expected, "{detail}");
+            assert_eq!(server.join().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn confidential_sync_retries_only_transient_reads_and_has_a_fixed_budget() {
+        let mut reads = 0;
+        let mut waits = Vec::new();
+        let result: Result<(), _> = retry_private_read_with(|| {
+            reads += 1;
+            Err(ClientError::IndexerUnavailable("offline".to_owned()))
+        }, |delay| waits.push(delay.as_millis()));
+        assert!(result.is_err());
+        assert_eq!(reads, 4);
+        assert_eq!(waits, [250, 750, 1_500]);
+    }
+
+    #[test]
+    fn confidential_slot_read_recovers_before_capturing_the_scans_minimum_slot() {
+        let mut reads = 0;
+        let slot = retry_private_read_with(|| {
+            reads += 1;
+            if reads < 3 { Err(ClientError::Rpc("get_slot: transport error".to_owned())) }
+            else { Ok(123u64) }
+        }, |_| {}).unwrap();
+        assert_eq!(slot, 123);
+        assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn confidential_urls_keep_rpc_and_service_paths_separate() {
+        let rpc = "https://mainnet.helius-rpc.com/?api-key=a%2Bb";
+        let service = "https://mainnet.helius-rpc.com/v1/spr?api-key=a%2Bb";
+        assert_eq!(helius_urls(rpc).unwrap(), (rpc.to_owned(), service.to_owned()));
+        assert_eq!(helius_urls(service).unwrap(), (rpc.to_owned(), service.to_owned()));
+        for bad in [
+            "https://user:pass@mainnet.helius-rpc.com/?api-key=x",
+            "https://mainnet.helius-rpc.com/?api-key=x#fragment",
+            "https://mainnet.helius-rpc.com/?api-key=x&api-key=y",
+            "https://mainnet.helius-rpc.com/other?api-key=x",
+        ] { assert!(helius_urls(bad).is_err()); }
+    }
 
     fn fixture_wallet_with_seed(seed_byte: u8) -> (WalletContext, [u8; 32]) {
         let signing = TestSigningKey::from_bytes(&[seed_byte; 32]);

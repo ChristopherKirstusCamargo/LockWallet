@@ -50,6 +50,8 @@ class AppFakeRpc : RpcTransport {
     }
     init {
         handlers["getGenesisHash"] = { "\"${Cluster.MAINNET.genesisHash}\"" }
+        handlers["getShieldedTransactionsByTags"] = { """{"context":{"slot":8640100},"data":[],"outputTreeId":0,"paginationToken":null}""" }
+        handlers["getEncryptedUtxosByTags"] = { """{"context":{"slot":8640100},"data":[],"outputTreeId":0,"paginationToken":null}""" }
         handlers["getBalance"] = { """{"context":{"slot":1},"value":2000000000}""" }
         handlers["getMinimumBalanceForRentExemption"] = { "890880" }
         handlers["getAccountInfo"] = { b -> """{"context":{"slot":1},"value":${acct(keys(b).first())}}""" }

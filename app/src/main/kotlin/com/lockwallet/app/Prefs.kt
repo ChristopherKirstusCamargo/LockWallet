@@ -204,14 +204,8 @@ class Prefs(context: Context, private val records: SealedRecords? = null) {
 
 val IDLE_LOCK_OPTIONS = listOf(1, 2, 5, 10)
 
-/** Mirrors the native gate (helius_service_url): HTTPS, Helius host and a non-empty api-key query. */
-internal fun isHeliusSprUrl(url: String): Boolean {
-    val u = try { java.net.URI(url.trim()) } catch (_: Exception) { return false }
-    if (u.scheme != "https" || u.rawUserInfo != null || u.rawFragment != null) return false
-    val host = u.host?.lowercase() ?: return false
-    if (host != "helius-rpc.com" && !host.endsWith(".helius-rpc.com")) return false
-    return u.rawQuery?.split('&')?.any { it.startsWith("api-key=") && it.length > "api-key=".length } == true
-}
+/** Mirrors the native gate; RPC and indexer paths are normalized independently. */
+internal fun isHeliusSprUrl(url: String): Boolean = com.lockwallet.data.rpc.PrivacyEndpoint.rpcUrl(url) != null
 
 private const val DAMAGED = "\u0000damaged"
 

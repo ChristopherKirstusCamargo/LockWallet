@@ -120,11 +120,7 @@ The signing certificate SHA-256 must be exactly:
 1705dd89a59e73164e3f5b1a68c8c78b314a2aea143039e26f12c169f1fbab6a
 ```
 
-The app pins the same value. Latest signed release [**LockWallet 5.XX**](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/tag/v5.XX) (`v5.XX`, `versionCode` 41), `LockWallet.apk` SHA-256:
-
-```text
-32e55399ea586cdec345a3fa7859b724635e1f58556957b508eb07451a58a69a
-```
+The app pins the same value. [**LockWallet 5.XXI**](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/tag/v5.XXI) (`v5.XXI`, `versionCode` 42) fixes Helius private balance synchronization and checks private-service access before saving an endpoint. Download the signed APK and its [`LockWallet.apk.sha256`](https://github.com/ChristopherKirstusCamargo/LockWallet/releases/download/v5.XXI/LockWallet.apk.sha256) from that release and verify them with the commands above.
 
 The signing key is kept offline and is never part of the repository, CI or GitHub secrets. To compare a signed APK with the unsigned artifact produced by public CI, follow section 3 of [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md).
 
