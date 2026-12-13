@@ -104,7 +104,11 @@ fun PrivacyTab(c: AppController) {
     } }
 
     Box(Modifier.fillMaxWidth().testTag("privacy-helius")) { Group(PR.HELIUS) {
-        ListRow("Endpoint", Ic.LINK, value = if (currentHost.isNotBlank()) currentHost else PR.NOT_SET, chevron = false, tag = "spr-status")
+        val endpointLabel = tr(
+            "Endpoint", "服务地址", "सेवा का पता", "URL del servicio", "عنوان الخدمة",
+            "Adresse du service", "সেবার ঠিকানা", "URL do serviço", "URL layanan", "سروس کا پتہ",
+        )
+        ListRow(endpointLabel, Ic.LINK, value = if (currentHost.isNotBlank()) currentHost else PR.NOT_SET, chevron = false, tag = "spr-status")
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Field(spr, { spr = it.trim().take(512) }, if (configured) PR.REPLACE_URL else PR.URL_FIELD,
                 keyboard = KeyboardType.Uri, mono = true, secret = true, tag = "spr-field")
@@ -230,8 +234,14 @@ private fun ContactRow(ct: SendPolicy.Contact, onClick: () -> Unit) =
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(ct.name, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (ct.kind == SendPolicy.ContactKind.SHIELDED) { Icon(Ic.RINGS, C.dim, 13.dp); Spacer(Modifier.width(4.dp)) }
-                Text(shortAddress(ct.address) + if (ct.kind == SendPolicy.ContactKind.SHIELDED) " · Shielded" else "",
+                val shielded = ct.kind == SendPolicy.ContactKind.SHIELDED
+                if (shielded) { Icon(Ic.RINGS, C.dim, 13.dp); Spacer(Modifier.width(4.dp)) }
+                val address = shortAddress(ct.address)
+                val shieldedLabel = tr(
+                    "Shielded", "受保护", "शील्डेड", "Protegida", "محمي",
+                    "Protégée", "সুরক্ষিত", "Protegido", "Terlindungi", "محفوظ",
+                )
+                Text(if (shielded) "$address · $shieldedLabel" else address,
                     color = C.dim, fontSize = 13.sp, maxLines = 1, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
         }

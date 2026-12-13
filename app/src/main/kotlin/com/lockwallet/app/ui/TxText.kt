@@ -98,7 +98,18 @@ object TxText {
     }
 
     fun blocker(b: PrepBlocker): String = when (b) {
-        PrepBlocker.BUSY -> tr("A transaction from this wallet is still awaiting final outcome. Wait for confirmation or proven expiry — we never double-send.", "该钱包仍有一笔交易待最终确认，请等待确认或确认过期——绝不重复发送。", "इस वॉलेट का एक ट्रांज़ैक्शन अभी लंबित है। पुष्टि या समाप्ति की प्रतीक्षा करें।", "Hay una transacción pendiente de resultado final. Espera confirmación o expiración.", "توجد معاملة معلقة لهذه المحفظة. انتظر التأكيد أو انتهاء الصلاحية.", "Une transaction est encore en attente. Attendez sa confirmation ou son expiration.", "এই ওয়ালেটের একটি লেনদেন এখনো অমীমাংসিত। নিশ্চিত হওয়া পর্যন্ত অপেক্ষা করুন।", "Há uma transação desta carteira ainda sem resultado final. Aguarde a confirmação ou a expiração comprovada — nunca enviamos em dobro.", "Masih ada transaksi dompet ini yang menunggu hasil akhir.", "اس والیٹ کی ایک ٹرانزیکشن ابھی زیرِ تکمیل ہے۔ تصدیق کا انتظار کریں۔")
+        PrepBlocker.BUSY -> tr(
+            "This wallet has a pending transaction. Wait for confirmation or verified expiry before sending again.",
+            "此钱包有一笔待确认的交易。请等待确认或核实交易已过期后再发送。",
+            "इस वॉलेट का एक लेनदेन लंबित है। दोबारा भेजने से पहले पुष्टि या सत्यापित समाप्ति की प्रतीक्षा करें।",
+            "Esta billetera tiene una transacción pendiente. Espera a que se confirme o se verifique que ha caducado antes de volver a enviar.",
+            "لدى هذه المحفظة معاملة معلقة. انتظر تأكيدها أو التحقق من انتهاء صلاحيتها قبل الإرسال مجددًا.",
+            "Ce portefeuille a une transaction en attente. Attendez sa confirmation ou la vérification de son expiration avant tout nouvel envoi.",
+            "এই ওয়ালেটের একটি লেনদেন অপেক্ষমাণ। আবার পাঠানোর আগে নিশ্চিতকরণ বা মেয়াদ শেষ হওয়ার যাচাই পর্যন্ত অপেক্ষা করুন।",
+            "Esta carteira tem uma transação pendente. Aguarde a confirmação ou a verificação de que ela expirou antes de enviar novamente.",
+            "Dompet ini memiliki transaksi tertunda. Tunggu konfirmasi atau pastikan transaksi sudah kedaluwarsa sebelum mengirim lagi.",
+            "اس والیٹ کی ایک ٹرانزیکشن زیرِ التوا ہے۔ دوبارہ بھیجنے سے پہلے تصدیق یا میعاد ختم ہونے کی توثیق کا انتظار کریں۔",
+        )
         PrepBlocker.TOO_LARGE -> tr("Transaction exceeds maximum wire size.", "交易体积超出上限。", "ट्रांज़ैक्शन बहुत बड़ा है।", "Transacción demasiado grande.", "المعاملة كبيرة جداً.", "Transaction trop volumineuse.", "লেনদেনটি অতিরিক্ত বড়।", "Transação grande demais.", "Transaksi terlalu besar.", "ٹرانزیکشن بہت بڑی ہے۔")
         PrepBlocker.ANALYZER -> tr("Security analyzer refused this transaction.", "安全分析器拒绝了此交易。", "सुरक्षा विश्लेषक ने इसे अस्वीकार किया।", "El analizador de seguridad rechazó esta transacción.", "رفض محلل الأمان هذه المعاملة.", "L’analyseur de sécurité a refusé cette transaction.", "নিরাপত্তা বিশ্লেষক লেনদেনটি প্রত্যাখ্যান করেছে।", "O analisador de segurança recusou esta transação.", "Penganalisis keamanan menolak transaksi ini.", "سیکیورٹی تجزیہ کار نے یہ ٹرانزیکشن مسترد کر دی۔")
         PrepBlocker.FEE_UNAVAILABLE -> tr("Could not calculate fee. Blocked for safety.", "无法计算手续费，已安全拦截。", "शुल्क गणना विफल। सुरक्षा हेतु रोका गया।", "No se pudo calcular la comisión. Bloqueado.", "تعذر حساب الرسوم. تم الحظر للأمان.", "Impossible de calculer les frais. Bloqué.", "ফি গণনা করা যায়নি। ব্লক করা হয়েছে।", "Não foi possível calcular a taxa. Bloqueado por segurança.", "Gagal menghitung biaya. Diblokir.", "فیس کا حساب ممکن نہ ہو سکا۔ بلاک کر دیا گیا۔")
@@ -108,16 +119,36 @@ object TxText {
     }
 
     fun state(s: TransactionState): String = when (s) {
+        TransactionState.DRAFT -> tr(
+            "• draft", "• 草稿", "• मसौदा", "• borrador", "• مسودة",
+            "• brouillon", "• খসড়া", "• rascunho", "• draf", "• مسودہ",
+        )
+        TransactionState.PREPARED -> tr(
+            "• prepared", "• 已准备", "• तैयार", "• preparada", "• جاهزة",
+            "• préparée", "• প্রস্তুত", "• preparada", "• disiapkan", "• تیار شدہ",
+        )
+        TransactionState.SIMULATED -> tr(
+            "• simulated", "• 已模拟", "• सिमुलेशन पूरा", "• simulada", "• تمت المحاكاة",
+            "• simulée", "• সিমুলেশন সম্পন্ন", "• simulada", "• disimulasikan", "• سمولیشن مکمل",
+        )
+        TransactionState.AWAITING_AUTHORIZATION -> tr(
+            "• awaiting authorization", "• 等待授权", "• अनुमति की प्रतीक्षा", "• pendiente de autorización", "• بانتظار التفويض",
+            "• en attente d’autorisation", "• অনুমোদনের অপেক্ষায়", "• aguardando autorização", "• menunggu otorisasi", "• اجازت کا انتظار",
+        )
         TransactionState.SIGNED -> tr("• signed", "• 已签名", "• हस्ताक्षरित", "• firmada", "• موقعة", "• signée", "• স্বাক্ষরিত", "• assinada", "• ditandatangani", "• دستخط شدہ")
         TransactionState.SUBMITTED -> tr("• submitted", "• 已提交", "• भेजा गया", "• enviada", "• مرسلة", "• envoyée", "• প্রেরিত", "• enviada", "• terkirim", "• بھیجا گیا")
         TransactionState.PROCESSED -> tr("• processed", "• 已处理", "• प्रोसेस्ड", "• procesada", "• معالجة", "• traitée", "• প্রক্রিয়াকৃত", "• processada", "• diproses", "• پروسیس شدہ")
         TransactionState.CONFIRMED -> tr("✓ confirmed", "✓ 已确认", "✓ पुष्ट", "✓ confirmada", "✓ مؤكدة", "✓ confirmée", "✓ নিশ্চিত", "✓ confirmada", "✓ dikonfirmasi", "✓ تصدیق شدہ")
         TransactionState.FINALIZED -> tr("✓ finalized", "✓ 已最终确认", "✓ अंतिम", "✓ finalizada", "✓ نهائية", "✓ finalisée", "✓ চূড়ান্ত", "✓ finalizada", "✓ final", "✓ حتمی")
         TransactionState.FAILED -> tr("✕ failed", "✕ 失败", "✕ विफल", "✕ falló", "✕ فشلت", "✕ échouée", "✕ ব্যর্থ", "✕ falhou", "✕ gagal", "✕ ناکام")
-        TransactionState.EXPIRED -> tr("✕ expired (not included)", "✕ 已过期（未打包）", "✕ समाप्त (शामिल नहीं)", "✕ expiró (no incluida)", "✕ انتهت (لم تُدرج)", "✕ expirée (non incluse)", "✕ মেয়াদোত্তীর্ণ", "✕ expirou (não incluída)", "✕ kedaluwarsa", "✕ میعاد ختم")
+        TransactionState.EXPIRED -> tr(
+            "✕ expired (not included)", "✕ 已过期（未上链）", "✕ समय-सीमा समाप्त (ब्लॉक में शामिल नहीं)",
+            "✕ caducada (no incluida)", "✕ انتهت صلاحيتها (لم تُدرج)", "✕ expirée (non incluse)",
+            "✕ মেয়াদ শেষ (ব্লকে অন্তর্ভুক্ত হয়নি)", "✕ expirou (não incluída)", "✕ kedaluwarsa (tidak masuk blok)",
+            "✕ میعاد ختم (بلاک میں شامل نہیں ہوئی)",
+        )
         TransactionState.UNKNOWN -> tr("? awaiting confirmation", "? 等待确认", "? पुष्टि की प्रतीक्षा", "? esperando confirmación", "? بانتظار التأكيد", "? en attente de confirmation", "? নিশ্চিতকরণের অপেক্ষায়", "? aguardando confirmação", "? menunggu konfirmasi", "? تصدیق کا انتظار")
         TransactionState.CANCELLED -> tr("– cancelled", "– 已取消", "– रद्द", "– cancelada", "– ملغاة", "– annulée", "– বাতিল", "– cancelada", "– dibatalkan", "– منسوخ")
-        else -> "• ${s.name.lowercase()}"
     }
 
     fun commitment(c: String) = when (c) {

@@ -113,8 +113,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 internal val PT: Locale = Locale.forLanguageTag("pt-BR")
@@ -761,7 +759,6 @@ fun ActivityList(c: AppController, p: Platform) {
 @Composable
 private fun ActivityRow(a: Activity, onClick: () -> Unit) {
     val incoming = a.amount?.startsWith("+") == true
-    val dateFmt = remember(I18n.lang) { SimpleDateFormat("dd MMM, HH:mm", I18n.lang.locale) }
     Row(Modifier.fillMaxWidth().clip(LwShape.md).pressable(haptic = Haptic.TICK, pressScale = 0.985f) { onClick() }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).clip(CircleShape).background(C.surface).border(1.dp, C.hairline, CircleShape), contentAlignment = Alignment.Center) {
@@ -770,7 +767,7 @@ private fun ActivityRow(a: Activity, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(a.title, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(a.status + (a.timeMs?.let { " · " + dateFmt.format(Date(it)) } ?: ""), color = C.dim, fontSize = 12.sp)
+            Text(a.status + (a.timeMs?.let { " · " + I18n.formatDateTime(it) } ?: ""), color = C.dim, fontSize = 12.sp)
         }
         a.amount?.let { Spacer(Modifier.width(10.dp)); NumberText(it, if (a.failed) C.dim else C.text, 15.sp, FontWeight.SemiBold, Modifier.widthIn(max = 170.dp)) }
     }

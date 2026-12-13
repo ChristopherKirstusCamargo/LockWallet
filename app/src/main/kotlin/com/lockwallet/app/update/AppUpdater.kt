@@ -623,7 +623,21 @@ object AppUpdater {
         val info = inspector.inspect(apkFile)
             ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.CANT_INSPECT)
         if (info.packageName != installedPackageName) {
-            return VerifyResult.Rejected("Identificador de pacote divergente (${info.packageName}).")
+            val packageName = info.packageName
+            return VerifyResult.Rejected(
+                tr(
+                    en = "The update has a different package ID ($packageName).",
+                    zh = "更新包的应用标识符不同（$packageName）。",
+                    hi = "अपडेट की पैकेज आईडी अलग है ($packageName)।",
+                    es = "La actualización tiene un identificador de paquete distinto ($packageName).",
+                    ar = "معرّف حزمة التحديث مختلف ($packageName).",
+                    fr = "L’identifiant de paquet de la mise à jour est différent ($packageName).",
+                    bn = "আপডেটের প্যাকেজ আইডি আলাদা ($packageName)।",
+                    pt = "A atualização tem um identificador de pacote diferente ($packageName).",
+                    id = "Pembaruan memiliki ID paket yang berbeda ($packageName).",
+                    ur = "اپ ڈیٹ کا پیکیج شناخت کنندہ مختلف ہے ($packageName)۔",
+                ),
+            )
         }
         if (info.longVersionCode <= installedVersionCode) {
             return VerifyResult.Rejected(com.lockwallet.app.ui.UP.notNewer(info.longVersionCode, installedVersionCode.toLong()))
@@ -694,7 +708,20 @@ object AppUpdater {
         val installed = installedArchiveInfo(appCtx)
             ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.CANT_READ_CERT)
         val expectedSha = release.expectedSha256Hex
-            ?: return VerifyResult.Rejected("SHA-256 esperado ausente.")
+            ?: return VerifyResult.Rejected(
+                tr(
+                    en = "The expected SHA-256 digest is missing.",
+                    zh = "缺少预期的 SHA-256 摘要。",
+                    hi = "अपेक्षित SHA-256 डाइजेस्ट मौजूद नहीं है।",
+                    es = "Falta el resumen SHA-256 esperado.",
+                    ar = "بصمة SHA-256 المتوقعة مفقودة.",
+                    fr = "L’empreinte SHA-256 attendue est manquante.",
+                    bn = "প্রত্যাশিত SHA-256 ডাইজেস্ট পাওয়া যায়নি।",
+                    pt = "O resumo SHA-256 esperado está ausente.",
+                    id = "Digest SHA-256 yang diharapkan tidak tersedia.",
+                    ur = "متوقع SHA-256 ڈائجسٹ موجود نہیں ہے۔",
+                ),
+            )
         val expectedDigest = hexToBytes(expectedSha)
             ?: return VerifyResult.Rejected(com.lockwallet.app.ui.UP.BAD_DIGEST)
         val tmpDir = File(appCtx.cacheDir, "updates").apply {
